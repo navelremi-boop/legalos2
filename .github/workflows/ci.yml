@@ -154,6 +154,7 @@ jobs:
         run: |
           mkdir -p target
           curl -fsSL -o target/typst.tar.xz https://github.com/typst/typst/releases/download/v0.14.0/typst-x86_64-unknown-linux-musl.tar.xz
+          echo "99816d2982de08d2b091bac56b59b2faa523a10e1378ad3cdd68e35b8eb74b3d  target/typst.tar.xz" | sha256sum -c -
           tar -xJf target/typst.tar.xz -C target
           echo "TYPST=$GITHUB_WORKSPACE/target/typst-x86_64-unknown-linux-musl/typst" >> "$GITHUB_ENV"
       - name: Tests workspace
@@ -276,6 +277,7 @@ jobs:
           curl -fsSL -o target/Saxon-HE-12.5.jar https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/12.5/Saxon-HE-12.5.jar
           curl -fsSL -o target/xmlresolver-5.2.2.jar https://repo1.maven.org/maven2/org/xmlresolver/xmlresolver/5.2.2/xmlresolver-5.2.2.jar
           curl -fsSL -o target/typst.tar.xz https://github.com/typst/typst/releases/download/v0.14.0/typst-x86_64-unknown-linux-musl.tar.xz
+          echo "99816d2982de08d2b091bac56b59b2faa523a10e1378ad3cdd68e35b8eb74b3d  target/typst.tar.xz" | sha256sum -c -
           tar -xJf target/typst.tar.xz -C target
           curl -fsSL -o target/verapdf.zip https://software.verapdf.org/releases/1.28/verapdf-greenfield-1.28.2-installer.zip
           unzip -q target/verapdf.zip -d target/verapdf-inst
