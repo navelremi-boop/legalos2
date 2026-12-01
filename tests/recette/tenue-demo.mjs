@@ -224,7 +224,7 @@ async function assurerMails() {
     `SELECT COUNT(*) FROM messages m JOIN dossiers d ON d.id = m.dossier_id WHERE d.nom LIKE 'Tenue — %'`,
   );
   if (Number(total) < NOMS.length) fail(`mails du jeu : ${total}`);
-  ok(`mails classés du jeu : ${total}${ajoutes ? ` (ajoutés ${ajoutes.split("\n").filter(Boolean).length})` : ""}`);
+  ok(`mails classés du jeu : ${total}${ajoutes ? ` (ajoutés ${ajoutes.split("\n").filter((ligne) => /^[0-9a-f-]{36}$/.test(ligne.trim())).length})` : ""}`);
 }
 
 /**
