@@ -14,6 +14,7 @@ export const SECTIONS_REGLAGES: readonly SectionReglages[] = [
   { id: "cabinet", titre: "Cabinet", disponible: true },
   { id: "collaborateurs", titre: "Collaborateurs et droits", disponible: false },
   { id: "utilisateurs", titre: "Utilisateurs", disponible: true, administrateurs: true },
+  { id: "identite-cabinet", titre: "Identité du cabinet", disponible: true, administrateurs: true },
   { id: "messagerie", titre: "Messagerie", disponible: true },
   { id: "modeles", titre: "Modèles de documents", disponible: true },
   { id: "qualites", titre: "Qualités", disponible: true },

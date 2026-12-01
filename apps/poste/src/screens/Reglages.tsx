@@ -17,6 +17,7 @@ import {
   type ApercuReference,
 } from "@/lib/referenceCabinet";
 import { clearSession } from "@/lib/session/storage";
+import { PanneauIdentiteCabinet } from "@/identite/PanneauIdentiteCabinet";
 import { PanneauUtilisateurs } from "@/identite/PanneauUtilisateurs";
 import { lireMonProfil } from "@/identite/profilApi";
 import type { ProfilMembre } from "@/identite/profilMembre";
@@ -292,6 +293,11 @@ export function Reglages({
           <div id="reglages-utilisateurs" hidden={sectionOuverte !== "utilisateurs"}>
             <PanneauUtilisateurs instanceUrl={instanceUrl} horsLigne={horsLigne} demo={utilisateursDemo} />
           </div>
+          {sectionOuverte === "identite-cabinet" ? (
+            <div id="reglages-identite-cabinet">
+              <PanneauIdentiteCabinet instanceUrl={instanceUrl} horsLigne={horsLigne} />
+            </div>
+          ) : null}
           <div id="reglages-qualites" hidden={sectionOuverte !== "qualites"}>
             <PanneauQualites
               demo={qualitesDemo}
