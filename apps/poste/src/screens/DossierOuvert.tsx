@@ -77,7 +77,7 @@ type DossierOuvertProps = {
   onSaisirTemps: () => void;
   onFacturer: () => void;
   onCalculerDelai: () => void;
-  /** Jeu fictif : galerie et captures seulement, jamais un dossier réel. */
+  /** Jeu de démonstration : galerie et captures seulement, jamais un dossier réel. */
   elementsChrono?: ChronoItem[];
   /**
    * Charge et écrit les intercalaires personnalisés (SQLite).
@@ -467,10 +467,10 @@ export function DossierOuvert({
   );
 }
 
-/** Jeu fictif pour démonstration / captures (trois chemises du prototype). */
+/** Jeu de démonstration pour la galerie et les captures (trois chemises du prototype). */
 export type DossierDemo = DossierVue;
 
-/** Échéance fictive à `jours` du jour courant, pour des captures toujours datées dans le futur. */
+/** Échéance de démonstration à `jours` du jour courant, pour des captures toujours datées dans le futur. */
 function echeanceDemo(jours: number, partEcoulee: number, intitule: string): DossierVue["echeanceDemo"] {
   const jour = decalerJour(jourCivil(new Date()), jours);
   return { joursRestants: jours, partEcoulee, intitule, dateLibelle: `échéance le ${formatDateCourte(jour)}` };

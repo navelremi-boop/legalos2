@@ -30,7 +30,7 @@ type JourneeProps = {
   onSaisirTemps: () => void;
   onOuvrirFacturation?: () => void;
   onOuvrirAgenda?: () => void;
-  /** Affiche le jeu fictif (galerie). Sans cela, les quatre sections viennent de la base locale. */
+  /** Affiche le jeu de démonstration (galerie). Sans cela, les quatre sections viennent de la base locale. */
   donneesDemo?: boolean;
   donnees?: DonneesJournee;
   instanceUrl?: string;

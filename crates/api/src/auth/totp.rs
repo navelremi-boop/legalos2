@@ -8,7 +8,7 @@ use totp_rs::{Algorithm, Builder, Secret, Totp};
 
 const NONCE_LEN: usize = 12;
 
-/// Chiffrement à nonce fixe — **uniquement** pour la migration de démo fictive (004).
+/// Chiffrement à nonce fixe — **uniquement** pour la migration de démonstration (004).
 pub fn chiffrer_secret_totp_demo_fixe(plain: &[u8], key: &[u8; 32]) -> anyhow::Result<String> {
     chiffrer_avec_nonce(plain, key, b"legalos-demo")
 }

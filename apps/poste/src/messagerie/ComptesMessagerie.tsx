@@ -39,7 +39,7 @@ type OauthEnCours = {
 type ComptesMessagerieProps = {
   instanceUrl: string;
   enLigne: boolean;
-  /** Galerie : données fictives, aucun appel. */
+  /** Galerie : données de démonstration, aucun appel. */
   demonstration?: SanteMessagerie;
 };
 

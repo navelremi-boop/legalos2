@@ -23,7 +23,7 @@ enum Commands {
         #[arg(long)]
         scenario: Option<String>,
     },
-    /// Charge les données de démonstration fictives. Refuse hors développement.
+    /// Charge les données de démonstration. Refuse hors développement.
     Demo,
     /// Écrit le `.env` de production et crée le premier administrateur.
     Install,
@@ -225,7 +225,7 @@ fn demo(root: &Path) -> Result<()> {
         sqlx::raw_sql(&sql).execute(&pool).await?;
         Ok::<(), anyhow::Error>(())
     })?;
-    eprintln!("demo : données fictives chargées");
+    eprintln!("demo : données de démonstration chargées");
     Ok(())
 }
 

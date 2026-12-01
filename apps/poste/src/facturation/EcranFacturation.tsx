@@ -15,7 +15,7 @@ type EcranFacturationProps = {
   onNouveauDossier: () => void;
   onNouveauMail: () => void;
   onSaisirTemps: () => void;
-  /** Galerie : jeu fictif, pas d'appel API. */
+  /** Galerie : jeu de démonstration, pas d'appel API. */
   lignes?: LigneFactureDemo[];
 };
 

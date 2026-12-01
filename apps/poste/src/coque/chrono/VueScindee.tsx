@@ -34,7 +34,7 @@ type VueScindeeProps = {
 
 /**
  * Vue scindée de l’intercalaire Chrono (§ 7.4) : liste groupée + aperçu.
- * Sans élément : état vide. Le jeu fictif n’est pas le défaut (galerie seulement).
+ * Sans élément : état vide. Le jeu de démonstration n’est pas le défaut (galerie seulement).
  */
 export function VueScindee({ items = [] }: VueScindeeProps) {
   const [filtre, setFiltre] = useState<ChronoFiltre>("tout");

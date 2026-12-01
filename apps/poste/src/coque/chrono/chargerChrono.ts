@@ -83,7 +83,7 @@ function apercuMail(ligne: LigneMail, titre: string): ApercuChrono {
 
 /**
  * Chrono d'un dossier réel : mails classés, pièces et brouillons de facture
- * présents dans le SQLite synchronisé. Pas de jeu fictif.
+ * présents dans le SQLite synchronisé. Aucun jeu de démonstration.
  */
 export async function chargerChrono(dossierId: string): Promise<ChronoItem[]> {
   const database = await getPowerSyncDatabase();
