@@ -1,7 +1,7 @@
 import { column, Schema, Table } from "@powersync/common";
 
 /**
- * Schéma client PowerSync minimal (miroir stub — phase contrats J0.6).
+ * Schéma client PowerSync minimal (miroir des tables synchronisées — phase contrats J0.6).
  * Aligné avec docs/sync-streams.md ; parité Postgres à valider par test instance.
  */
 
@@ -313,9 +313,27 @@ const factures = new Table(
     numero: column.text,
     montant_ttc_centimes: column.integer,
     statut: column.text,
+    /** Objet saisi à la création du brouillon ; nul s'il n'y en a pas. */
+    objet: column.text,
+    /** Date d'émission (AAAA-MM-JJ, heure de Paris), posée par le serveur à la validation ; nulle sur un brouillon. */
+    date_emission: column.text,
+    /** Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon. */
+    date_echeance: column.text,
   },
   { indexes: { contact: ["contact_id"], dossier: ["dossier_id"] } },
 );
+
+/**
+ * Identité du cabinet pour la facturation (flux `identite_cabinet_cabinet`) : lecture seule côté poste. Seuls la
+ * dénomination et l'indicateur « complète » descendent ; l'IBAN, le BIC et le reste restent sur le serveur et se
+ * lisent en ligne (`GET /cabinet/identite`). L'identité s'écrit en ligne par l'API (`PATCH /cabinet/identite`).
+ */
+const identiteCabinet = new Table({
+  cabinet_id: column.text,
+  denomination: column.text,
+  complete: column.integer,
+  revision: column.integer,
+});
 
 const factureEncaissements = new Table(
   {
@@ -538,6 +556,7 @@ export const AppSchema = new Schema({
   contact_liens: contactLiens,
   qualites,
   factures,
+  identite_cabinet: identiteCabinet,
   facture_encaissements: factureEncaissements,
   contact_notes: contactNotes,
   utilisateurs,

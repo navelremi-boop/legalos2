@@ -16,6 +16,7 @@ pub mod factures;
 pub mod file_envoi;
 pub mod health;
 pub mod identite;
+pub mod identite_cabinet;
 pub mod intercalaires;
 pub mod invitations;
 pub mod messagerie;
@@ -80,6 +81,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/moi/profil",
             get(identite::lire_mon_profil).patch(identite::modifier_mon_profil),
+        )
+        .route(
+            "/cabinet/identite",
+            get(identite_cabinet::lire_identite_cabinet)
+                .patch(identite_cabinet::modifier_identite_cabinet),
         )
         .route("/utilisateurs", get(identite::lister_utilisateurs))
         .route(

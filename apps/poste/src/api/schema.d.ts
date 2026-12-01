@@ -164,6 +164,22 @@ export interface paths {
         patch: operations["patch_brouillon"];
         trace?: never;
     };
+    "/cabinet/identite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lire_identite_cabinet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["modifier_identite_cabinet"];
+        trace?: never;
+    };
     "/cabinets/me": {
         parameters: {
             query?: never;
@@ -1788,6 +1804,13 @@ export interface components {
             slug: string;
             totp_obligatoire: boolean;
         };
+        /** @description Champ exigé encore absent. */
+        ChampManquant: {
+            /** @description Nom du champ de l'API (`siren`, `iban`…). */
+            champ: string;
+            /** @description Libellé français à afficher. */
+            libelle: string;
+        };
         ChronoMailResponse: {
             etat_classement: string;
             expediteur: string;
@@ -2139,15 +2162,27 @@ export interface components {
             references?: string[];
         };
         CreerFactureRequest: {
+            /**
+             * Format: uuid
+             * @description Fiche du client (annuaire du cabinet). Absente : le client du dossier (intervenant de qualité « client »)
+             *     est retenu à la validation, s'il est unique.
+             */
+            contact_id?: string | null;
             /** Format: uuid */
             dossier_id: string;
             /** Format: uuid */
             id: string;
             lignes: components["schemas"]["LigneFacture"][];
+            /** @description Objet de la facture, affiché sur le PDF (300 caractères au plus). */
+            objet?: string | null;
             /** Format: int32 */
             taux_tva_bp: number;
-            /** @description professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : professionnel. */
-            type_client?: string;
+            /**
+             * @description professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : celui de la fiche du client si
+             *     `contact_id` est donné (un type différent est refusé), sinon professionnel. À la validation, il doit être
+             *     celui de la fiche du client.
+             */
+            type_client?: string | null;
         };
         CreerIntercalaireRequest: {
             /** Format: uuid */
@@ -2429,6 +2464,10 @@ export interface components {
             montant_centimes: number;
         };
         FactureResponse: {
+            /** @description Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon. */
+            date_echeance?: string | null;
+            /** @description Date d'émission (AAAA-MM-JJ, heure de Paris), posée à la validation ; nulle sur un brouillon. */
+            date_emission?: string | null;
             /** Format: uuid */
             id: string;
             /** Format: int64 */
@@ -2439,6 +2478,8 @@ export interface components {
             montant_tva_centimes: number;
             /** Format: int64 */
             numero?: number | null;
+            /** @description Objet de la facture, s'il a été saisi. */
+            objet?: string | null;
             statut: string;
         };
         FileEnvoiResponse: {
@@ -2494,6 +2535,33 @@ export interface components {
             smtp_hote: string;
             /** Format: int32 */
             smtp_port: number;
+        };
+        /** @description Identité du cabinet telle qu'enregistrée ; un champ non saisi est nul. */
+        IdentiteCabinetResponse: {
+            adresse_ligne?: string | null;
+            bic?: string | null;
+            /** @description Champs exigés encore absents, dans l'ordre de l'écran. */
+            champs_manquants: components["schemas"]["ChampManquant"][];
+            code_postal?: string | null;
+            /** @description Vrai quand tous les champs exigés d'un vendeur sont renseignés (hors mentions de paiement). */
+            complete: boolean;
+            /**
+             * Format: int32
+             * @description Délai de paiement en jours, entre 0 et 365 : l'échéance d'une facture est sa date d'émission plus ce délai.
+             */
+            delai_paiement_jours?: number | null;
+            denomination?: string | null;
+            forme_juridique?: string | null;
+            iban?: string | null;
+            /** @description Texte libre ajouté aux conditions de paiement (pénalités, escompte…). */
+            mentions_paiement?: string | null;
+            numero_tva?: string | null;
+            /** @description Code pays à deux lettres (`FR`). */
+            pays?: string | null;
+            /** Format: int64 */
+            revision: number;
+            siren?: string | null;
+            ville?: string | null;
         };
         ImportEnregistre: {
             importe_le: string;
@@ -2676,6 +2744,28 @@ export interface components {
             port: number;
             tls?: boolean | null;
             utilisateur: string;
+        };
+        /**
+         * @description Modification partielle. Un champ absent reste tel quel ; `null` ou une chaîne vide l'efface. Les contrôles
+         *     (SIREN, n° de TVA, IBAN, BIC…) portent sur l'identité résultante.
+         */
+        ModifierIdentiteCabinetRequest: {
+            adresse_ligne?: string | null;
+            /** Format: int64 */
+            base_revision: number;
+            bic?: string | null;
+            code_postal?: string | null;
+            /** Format: int32 */
+            delai_paiement_jours?: number | null;
+            denomination?: string | null;
+            forme_juridique?: string | null;
+            iban?: string | null;
+            idempotence_cle: string;
+            mentions_paiement?: string | null;
+            numero_tva?: string | null;
+            pays?: string | null;
+            siren?: string | null;
+            ville?: string | null;
         };
         /**
          * @description Modification d'identité. Un champ absent reste tel quel ; `null` ou une chaîne vide l'efface (NULL).
@@ -3629,6 +3719,86 @@ export interface operations {
             };
             /** @description Erreur interne */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    lire_identite_cabinet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Identité du cabinet pour la facturation (vendeur des factures), lisible par tout membre du cabinet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentiteCabinetResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    modifier_identite_cabinet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModifierIdentiteCabinetRequest"];
+            };
+        };
+        responses: {
+            /** @description Identité modifiée, ou déjà dans cet état (rejeu) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentiteCabinetResponse"];
+                };
+            };
+            /** @description Valeur refusée (SIREN, n° de TVA, IBAN, BIC, pays, code postal, délai, longueur), version de base, clé d'idempotence, corps vide */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -268,19 +268,210 @@ const brouillonTemps = await json("/brouillons-facture", jeton, "POST", {
 if (brouillonTemps.numero !== null) fail("brouillon synchronisé a déjà un numéro");
 console.log("s9: taux paramétrable, HT calculé, numéro nul sur brouillon sync");
 
+// ---------- identité du cabinet et fiches des clients : valeurs d'essai, clés de contrôle calculées ----------
+function luhnValide(chiffres) {
+  let somme = 0;
+  [...chiffres].reverse().forEach((c, i) => {
+    let n = Number(c);
+    if (i % 2 === 1) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    somme += n;
+  });
+  return somme % 10 === 0;
+}
+function sirenDepuis(prefixe) {
+  const base = String(prefixe).padStart(8, "0");
+  for (let d = 0; d < 10; d += 1) if (luhnValide(`${base}${d}`)) return `${base}${d}`;
+  throw new Error("aucun chiffre de contrôle");
+}
+function tvaFr(siren) {
+  const cle = (12 + 3 * (Number(siren) % 97)) % 97;
+  return `FR${String(cle).padStart(2, "0")}${siren}`;
+}
+function ibanFr(bban) {
+  const converti = `${bban}FR00`.replace(/[A-Z]/g, (l) => String(l.charCodeAt(0) - 55));
+  let reste = 0;
+  for (const c of converti) reste = (reste * 10 + Number(c)) % 97;
+  return `FR${String(98 - reste).padStart(2, "0")}${bban}`;
+}
+function parisAujourdhui() {
+  return new Intl.DateTimeFormat("fr-CA", {
+    timeZone: "Europe/Paris",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+async function ligneSql(requete) {
+  const r = await sqlServeur(requete);
+  if (r.code !== 0) fail(`SQL ${requete.slice(0, 60)} → ${r.err.slice(0, 120)}`);
+  return r.out.split("|");
+}
+
+const sirenCabinet = sirenDepuis(90_000_001);
+const identiteEssai = {
+  denomination: "Cabinet de recette S9",
+  forme_juridique: "SELARL",
+  siren: sirenCabinet,
+  numero_tva: tvaFr(sirenCabinet),
+  adresse_ligne: "10 rue de la Recette",
+  code_postal: "75008",
+  ville: "Paris",
+  pays: "FR",
+  iban: ibanFr("98765432109876543210987"),
+  bic: "RECEFRPP",
+  delai_paiement_jours: 30,
+  mentions_paiement: "Pénalités de retard : trois fois le taux d'intérêt légal.",
+};
+async function ecrireIdentite(champs) {
+  const actuelle = await json("/cabinet/identite", jeton, "GET");
+  return json("/cabinet/identite", jeton, "PATCH", {
+    base_revision: actuelle.revision,
+    idempotence_cle: `s9-identite-${randomUUID()}`,
+    ...champs,
+  });
+}
+const profilDemo = await json("/moi/profil", jeton, "GET");
+if (profilDemo.role !== "administrateur") fail("le compte de recette n'est pas administrateur du cabinet");
+
+async function creerFiche({ nature, nom, prenoms, siren, numero_tva, type_client, adresses }) {
+  const id = randomUUID();
+  await json("/contacts", jeton, "POST", {
+    id,
+    idempotence_cle: `${id}:contact`,
+    nature,
+    nom,
+    prenoms: prenoms ?? null,
+    siren: siren ?? null,
+    numero_tva: numero_tva ?? null,
+    type_client,
+  });
+  for (const [usage, valeur] of adresses) {
+    const coordonnee = randomUUID();
+    await json(`/contacts/${id}/coordonnees`, jeton, "POST", {
+      id: coordonnee,
+      idempotence_cle: `${coordonnee}:coordonnee`,
+      genre: "adresse",
+      usage,
+      valeur,
+      principale: true,
+    });
+  }
+  return id;
+}
+const sirenClient = sirenDepuis(90_000_501);
+const clientPro = await creerFiche({
+  nature: "morale",
+  nom: `Société Cerise ${Date.now()}`,
+  siren: sirenClient,
+  numero_tva: tvaFr(sirenClient),
+  type_client: "professionnel",
+  adresses: [["siege", "12 avenue Foch\n69006 Lyon"]],
+});
+const clientParticulier = await creerFiche({
+  nature: "physique",
+  nom: "Martin",
+  prenoms: "Camille",
+  type_client: "particulier",
+  adresses: [["domicile", "7 rue des Lilas 33000 Bordeaux"]],
+});
+{
+  const qualite = (
+    await sqlServeur(
+      `SELECT id FROM qualites WHERE code = 'client' AND cabinet_id = (SELECT cabinet_id FROM dossiers WHERE id = '${dossierId}')`,
+    )
+  ).out;
+  const intervenant = randomUUID();
+  await json(`/dossiers/${dossierId}/intervenants`, jeton, "POST", {
+    id: intervenant,
+    idempotence_cle: `${intervenant}:intervenant`,
+    contact_id: clientPro,
+    qualite_id: qualite,
+  });
+}
+
 async function brouillon(ht, extras = {}) {
   const id = randomUUID();
+  const typeClient = extras.type_client ?? "professionnel";
   const cree = await json("/factures", jeton, "POST", {
     id,
     dossier_id: dossierId,
     taux_tva_bp: 2000,
-    type_client: extras.type_client ?? "professionnel",
+    type_client: typeClient,
+    contact_id: extras.contact_id ?? (typeClient === "particulier" ? clientParticulier : clientPro),
+    objet: extras.objet ?? "Assistance de la société cliente",
     lignes: extras.lignes ?? [
-      { libelle: "Honoraires fictifs", nature: "honoraires", montant_ht_centimes: ht },
+      { libelle: "Honoraires de consultation", nature: "honoraires", montant_ht_centimes: ht },
     ],
   });
   if (cree.numero !== null || cree.statut !== "brouillon") fail("le brouillon a déjà un numéro");
+  if (cree.date_emission !== null) fail("une date d'émission est posée avant la validation");
   return id;
+}
+
+// Identité sans IBAN : la validation est refusée en français, sans consommer de numéro ; puis l'IBAN la complète.
+await ecrireIdentite({ ...identiteEssai, iban: null });
+const sansIban = await brouillon(7_000);
+const refusIdentite = await fetch(`${api}/factures/${sansIban}/valider`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${jeton}` },
+});
+const refusIdentiteCorps = await refusIdentite.json();
+if (refusIdentite.status !== 400 || !String(refusIdentiteCorps.message).includes("IBAN")) {
+  fail(`validation sans IBAN : ${refusIdentite.status} ${JSON.stringify(refusIdentiteCorps)}`);
+}
+if ((await ligneSql(`SELECT COALESCE(numero::text, 'nul') FROM factures WHERE id = '${sansIban}'`))[0] !== "nul") {
+  fail("un refus a consommé un numéro");
+}
+await ecrireIdentite({ iban: identiteEssai.iban });
+console.log("s9: validation refusée sans IBAN (400, message en français, aucun numéro), identité complétée");
+
+/** Compare le CII d'une facture aux données lues en base (vendeur, acheteur, dates, lignes, totaux). */
+async function comparerCiiEtBase(id, xmlFacture, particulier) {
+  const [denomination, siren, tva, iban, bic, adresse, codePostal, ville, delai] = await ligneSql(
+    `SELECT i.denomination, i.siren, i.numero_tva, i.iban, i.bic, i.adresse_ligne, i.code_postal, i.ville, i.delai_paiement_jours FROM identite_cabinet i JOIN factures f ON f.cabinet_id = i.cabinet_id WHERE f.id = '${id}'`,
+  );
+  for (const attendu of [denomination, siren, tva, iban, bic, adresse, codePostal, ville]) {
+    if (!xmlFacture.includes(attendu)) fail(`CII sans la valeur du vendeur en base : ${attendu}`);
+  }
+  const [nom, sirenAcheteur, tvaAcheteur, typeClient] = await ligneSql(
+    `SELECT c.nom, COALESCE(c.siren, ''), COALESCE(c.numero_tva, ''), c.type_client FROM contacts c JOIN factures f ON f.contact_id = c.id WHERE f.id = '${id}'`,
+  );
+  if ((typeClient === "particulier") !== particulier) fail("type de client inattendu");
+  if (!xmlFacture.includes(nom)) fail("CII sans le nom de l'acheteur en base");
+  if (particulier) {
+    const acheteur = xmlFacture.slice(xmlFacture.indexOf("<ram:BuyerTradeParty>"), xmlFacture.indexOf("</ram:BuyerTradeParty>"));
+    if (acheteur.includes("schemeID=\"VA\"") || acheteur.includes("schemeID=\"0002\"")) fail("un particulier porte un n° de TVA ou un SIREN");
+  } else if (!xmlFacture.includes(sirenAcheteur) || !xmlFacture.includes(tvaAcheteur)) {
+    fail("CII sans le SIREN ou le n° de TVA de l'acheteur en base");
+  }
+  const [emission, echeance] = await ligneSql(
+    `SELECT to_char(date_emission, 'YYYY-MM-DD'), to_char(date_echeance, 'YYYY-MM-DD') FROM factures WHERE id = '${id}'`,
+  );
+  if (emission !== parisAujourdhui()) fail(`date d'émission ${emission} (attendu ${parisAujourdhui()}, heure de Paris)`);
+  const jours = Math.round((Date.parse(echeance) - Date.parse(emission)) / 86_400_000);
+  if (jours !== Number(delai)) fail(`échéance à ${jours} jours (délai du cabinet : ${delai})`);
+  for (const date of [emission, echeance]) {
+    if (!xmlFacture.includes(`>${date.replaceAll("-", "")}<`)) fail(`CII sans la date ${date}`);
+  }
+  const lignes = (
+    await sqlServeur(`SELECT libelle FROM facture_lignes WHERE facture_id = '${id}' ORDER BY rang`)
+  ).out.split("\n").filter(Boolean);
+  let curseur = 0;
+  for (const libelle of lignes) {
+    const position = xmlFacture.indexOf(`<ram:Name>${libelle}</ram:Name>`, curseur);
+    if (position < 0) fail(`ligne absente ou hors ordre dans le CII : ${libelle}`);
+    curseur = position;
+  }
+  const [ttc, tvaMontant] = await ligneSql(`SELECT montant_ttc_centimes, montant_tva_centimes FROM factures WHERE id = '${id}'`);
+  const euros = (c) => `${Math.floor(Number(c) / 100)}.${String(Number(c) % 100).padStart(2, "0")}`;
+  if (!xmlFacture.includes(`<ram:GrandTotalAmount>${euros(ttc)}</ram:GrandTotalAmount>`)) fail("total TTC du CII différent de la base");
+  if (!xmlFacture.includes(`>${euros(tvaMontant)}</ram:TaxTotalAmount>`)) fail("TVA du CII différente de la base");
+  for (const interdit of ["fictif", "fictive", "123456789", "FR7630006000011234567890189"]) {
+    if (xmlFacture.includes(interdit)) fail(`CII avec une valeur d'amorçage : ${interdit}`);
+  }
 }
 
 const a = await brouillon(10_000);
@@ -315,21 +506,29 @@ writeFileSync(pdfApi, pdfBuf);
 schematron(ciiApi, join(root, "target/svrl-s9-api.xml"));
 veraPdf(pdfApi);
 console.log("s9: numéros continus ; PDF+CII produits à la validation (schematron + veraPDF)");
+await comparerCiiEtBase(a, xml, false);
+const ciiDeNouveau = await fetch(`${api}/factures/${a}/cii`, { headers: { authorization: `Bearer ${jeton}` } }).then((r) => r.text());
+const pdfDeNouveau = Buffer.from(
+  await fetch(`${api}/factures/${a}/pdf`, { headers: { authorization: `Bearer ${jeton}` } }).then((r) => r.arrayBuffer()),
+);
+if (ciiDeNouveau !== xml || !pdfDeNouveau.equals(pdfBuf)) fail("une relecture des artefacts donne un autre fichier");
+console.log("s9: CII comparé aux données en base (vendeur, acheteur, dates à Paris, lignes, totaux) ; relecture identique à l'octet");
 
 const deboursId = await brouillon(0, {
   lignes: [
-    { libelle: "Honoraires fictifs", nature: "honoraires", montant_ht_centimes: 10_000 },
-    { libelle: "Débours fictifs", nature: "debours", montant_ht_centimes: 1_000 },
+    { libelle: "Honoraires de consultation", nature: "honoraires", montant_ht_centimes: 10_000 },
+    { libelle: "Droit de plaidoirie", nature: "debours", montant_ht_centimes: 1_000 },
   ],
 });
 await json(`/factures/${deboursId}/valider`, jeton, "POST");
 const ciiDebours = await fetch(`${api}/factures/${deboursId}/cii`, {
   headers: { authorization: `Bearer ${jeton}` },
 }).then((r) => r.text());
-if (!ciiDebours.includes("Débours") || !ciiDebours.includes("10.00")) {
-  fail("CII sans débours réels (debours_centimes forcé à 0 ?)");
+if (!ciiDebours.includes("Débours") || !ciiDebours.includes("10.00") || !ciiDebours.includes("Droit de plaidoirie")) {
+  fail("CII sans débours réels (debours_centimes forcé à 0 ?) ou sans leur libellé");
 }
-console.log("s9: CII porte les débours réels des lignes");
+await comparerCiiEtBase(deboursId, ciiDebours, false);
+console.log("s9: CII porte les débours réels des lignes, avec leur libellé");
 
 const cle = `emission-${a}`;
 await json(`/factures/${a}/emettre`, jeton, "POST", { cle_idempotence: cle });
@@ -340,6 +539,11 @@ console.log("s9: dépôt répété, une seule fiche plateforme");
 
 const particulierId = await brouillon(10_000, { type_client: "particulier" });
 await json(`/factures/${particulierId}/valider`, jeton, "POST");
+await comparerCiiEtBase(
+  particulierId,
+  await fetch(`${api}/factures/${particulierId}/cii`, { headers: { authorization: `Bearer ${jeton}` } }).then((r) => r.text()),
+  true,
+);
 await json(`/factures/${particulierId}/emettre`, jeton, "POST", {
   cle_idempotence: `e-report-${particulierId}`,
 });
@@ -392,6 +596,16 @@ const lignesSource = await sqlServeur(
 if (lignesAvoir.out !== lignesSource.out || Number(lignesAvoir.out) < 1) {
   fail(`avoir sans lignes copiées (avoir=${lignesAvoir.out} source=${lignesSource.out})`);
 }
+const ciiAvoir = await fetch(`${api}/factures/${avoirId}/cii`, { headers: { authorization: `Bearer ${jeton}` } }).then((r) => r.text());
+if (!ciiAvoir.includes("<ram:TypeCode>381</ram:TypeCode>") || !ciiAvoir.includes(`<ram:IssuerAssignedID>${va.numero}</ram:IssuerAssignedID>`)) {
+  fail("le CII de l'avoir ne cite pas le numéro de la facture corrigée");
+}
+// Une modification de l'identité du cabinet après la validation n'altère ni le CII ni le PDF déjà émis.
+await ecrireIdentite({ denomination: "Cabinet de recette S9 renommé" });
+const ciiApresChangement = await fetch(`${api}/factures/${a}/cii`, { headers: { authorization: `Bearer ${jeton}` } }).then((r) => r.text());
+if (ciiApresChangement !== xml || ciiApresChangement.includes("renommé")) fail("le CII d'une facture validée suit l'identité courante du cabinet");
+await ecrireIdentite({ denomination: identiteEssai.denomination });
+console.log("s9: avoir citant la facture corrigée ; identité figée à la validation");
 const modif = await fetch(`${api}/factures/${a}/valider`, {
   method: "POST",
   headers: { authorization: `Bearer ${jeton}` },
@@ -401,11 +615,22 @@ const inchange = await json(`/factures/${a}/valider`, jeton, "POST");
 if (inchange.numero !== va.numero && inchange.numero !== vb.numero) fail("numéro réattribué");
 console.log("s9: avoir numéroté avec lignes, facture validée non renumérotée");
 
-const entete = await sqlServeur(
-  `UPDATE factures SET montant_ht_centimes = montant_ht_centimes WHERE id = '${a}'`,
-);
-if (entete.code === 0 || !entete.err.includes("facture validee immuable")) {
-  fail(`entête validée encore mutable (${entete.code} ${entete.err.slice(0, 120)})`);
+// Depuis la migration 062 le déclencheur laisse passer une écriture qui ne change aucune valeur (la visibilité suit le
+// dossier) : l'essai porte donc sur une vraie modification, du montant, puis de la date d'émission et de l'objet.
+for (const modification of [
+  "montant_ht_centimes = montant_ht_centimes + 1",
+  "date_emission = date_emission + 1",
+  "date_echeance = date_echeance + 1",
+  "objet = 'autre objet'",
+]) {
+  const entete = await sqlServeur(`UPDATE factures SET ${modification} WHERE id = '${a}'`);
+  if (entete.code === 0 || !entete.err.includes("facture validee immuable")) {
+    fail(`entête validée encore mutable (${modification} : ${entete.code} ${entete.err.slice(0, 120)})`);
+  }
+}
+const mentionsMutables = await sqlServeur(`DELETE FROM facture_mentions WHERE facture_id = '${a}'`);
+if (mentionsMutables.code === 0 || !mentionsMutables.err.includes("mentions de facture immuables")) {
+  fail("les copies figées des identités d'une facture validée se suppriment");
 }
 const lignes = await sqlServeur(
   `UPDATE facture_lignes SET libelle = 'mutation-interdite' WHERE facture_id = '${a}' RETURNING libelle`,

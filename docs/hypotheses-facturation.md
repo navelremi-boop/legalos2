@@ -1,6 +1,6 @@
 # Hypothèses — facturation
 
-Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La revue par l'avocat avant toute mise en service réelle reste ouverte (B10, dette « Avant J17 »). Le cahier § 3.7 impose les centimes, l'arrondi EN 16931 par catégorie, la numérotation serveur, l'immutabilité et l'avoir. F11, F12 et F13, ajoutées le 30/10/2026, sont à valider par l'avocat avant J17, comme F0 à F10.
+Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La revue par l'avocat avant toute mise en service réelle reste ouverte (B10, dette « Avant J17 »). Le cahier § 3.7 impose les centimes, l'arrondi EN 16931 par catégorie, la numérotation serveur, l'immutabilité et l'avoir. F11, F12 et F13, ajoutées le 30/10/2026, sont à valider par l'avocat avant J17, comme F0 à F10. F14 et F15, ajoutées par le lot correctif Factur-X (J8 rouvert), le sont aussi ; F5 est remplacée par elles.
 
 ## F0 — Taux horaire paramétrable
 
@@ -27,9 +27,9 @@ Deux types distincts :
 
 Factures et avoirs partagent la même séquence continue du cabinet. **À valider par l'avocat.**
 
-## F5 — Identités du XML
+## F5 — Identités du XML (remplacée par F14 et F15)
 
-Vendeur « Cabinet fictif LEGAL OS », SIREN 123456789, n° TVA FR32123456789, acheteur « Client fictif », IBAN de test. Ce ne sont pas des données réelles. **À valider par l'avocat** pour un vrai cabinet.
+Les premières versions du XML portaient des identités écrites dans le code (vendeur, acheteur, IBAN d'essai), pour produire un fichier valide au schematron avant que le cabinet et l'annuaire ne les fournissent. Ce choix est retiré (J8, lot correctif Factur-X) : le vendeur vient de l'identité du cabinet (F14), l'acheteur de la fiche du client (F15), et une mention absente refuse la validation au lieu d'être remplacée. Les jeux d'essai des tests portent seuls des identités fictives.
 
 ## F6 — Profil CII
 
@@ -62,3 +62,25 @@ La liste livrée porte des prix par défaut modifiables par le cabinet, jamais d
 ## F13 — Déplacement
 
 Une diligence de temps passé déplacée vers un autre dossier prend le taux applicable au dossier d'arrivée, selon la précédence des taux ; les autres diligences gardent leur prix. Décision de l'architecte du 30/10/2026, à confirmer par l'avocat. **À valider par l'avocat.**
+
+## F14 — Identité du cabinet : le vendeur d'une facture
+
+Le vendeur du Factur-X et du PDF est l'identité du cabinet saisie dans Réglages (table `identite_cabinet`, une ligne par cabinet, créée vide avec le cabinet). Aucune valeur par défaut ni déduite : un champ non saisi reste absent.
+
+- **Champs exigés** pour valider une facture : dénomination, forme juridique, SIREN, n° de TVA intracommunautaire, adresse (rue, code postal, ville, pays), IBAN, BIC, délai de paiement en jours. Les mentions de paiement (texte libre : pénalités de retard, escompte) sont facultatives. Tant qu'un champ exigé manque, la validation est refusée (400), avec un message qui nomme chaque champ manquant et renvoie vers Réglages ; aucun numéro n'est consommé.
+- **Contrôles** refaits par l'API à chaque écriture : SIREN (clé de Luhn) et n° de TVA FR (clé de F9, mêmes fonctions que les fiches de contact) ; IBAN (forme, 27 caractères pour la France, clé mod 97) ; BIC (8 ou 11 caractères) ; pays à deux lettres ; code postal à cinq chiffres pour la France ; délai entre 0 et 365 jours.
+- **Écriture** réservée au rôle administrateur, en ligne par l'API ; lecture par tout membre. Le détail (dont l'IBAN) ne descend pas vers les postes : seuls la dénomination et l'indicateur « identité complète » sont synchronisés. Les modifications ne passent pas par le journal des modifications, synchronisé vers tous les postes, qui recopierait l'IBAN.
+- **Échéance** d'une facture = date d'émission + délai de paiement du cabinet (calendrier civil). Le délai de paiement et ses pénalités sont ceux que le cabinet saisit ; aucun délai légal n'est supposé.
+- **Information juridique du vendeur** : la forme juridique est portée dans le CII (information juridique complémentaire du vendeur) et sur le PDF. Le capital social, le numéro d'inscription au RCS ou le barreau, l'assurance de responsabilité professionnelle et les autres mentions légales d'une facture d'avocat ne sont pas modélisés : à décider avec l'avocat. **À valider par l'avocat.**
+
+## F15 — Acheteur, dates et copies figées
+
+- **Client de la facture** : la fiche (contact) donnée à la création du brouillon ; à défaut, l'unique intervenant de qualité « client » du dossier (fiche non retirée) ; aucun ou plusieurs : validation refusée. Le type de client de la facture (professionnel, particulier, étranger) doit être celui de la fiche.
+- **Nom** : dénomination pour une personne morale ; « prénoms nom » pour une personne physique (sans civilité).
+- **Adresse** : celle de la fiche, d'usage facturation, à défaut siège, puis domicile (l'adresse principale d'abord) ; les adresses d'usage correspondance, cabinet, étude ou autre ne servent pas. L'adresse de la fiche est un texte libre : elle est décomposée en rue, code postal, ville et pays. France (pays absent ou FR) : le dernier groupe de cinq chiffres suivi d'une ville est le code postal ; un « France » final est retiré. Autre pays : pays explicite sur la coordonnée, dernière ligne « code ville ». Une adresse qui ne se décompose pas ainsi refuse la validation, rien n'est deviné. Pays absent avec un code postal à cinq chiffres : France.
+- **Identifiants** : professionnel → SIREN et n° de TVA exigés et valides (un professionnel français non assujetti à la TVA ne peut donc pas être facturé tant qu'une règle n'est pas décidée avec l'avocat) ; particulier → ni SIREN ni n° de TVA, même si la fiche en porte ; client étranger → n° de TVA repris s'il est saisi. Les messages de refus nomment les champs manquants, jamais le nom du client.
+- **Date d'émission** : date civile à Paris (base de fuseaux de PostgreSQL) de l'instant de validation, posée une seule fois par le serveur ; la base refuse qu'une facture passe à « validée » sans elle, puis refuse de la modifier. Le CII reprend cette date pour l'émission et, faute de date de prestation distincte, pour la date de livraison. À défaut de règle écrite, **à valider par l'avocat**.
+- **Avoir** : reprend le vendeur, l'acheteur et l'objet de la facture corrigée (copies figées), porte sa propre date d'émission et le numéro de la facture corrigée en référence ; son échéance est sa date d'émission (un avoir ne se règle pas). Une facture validée avant ce lot n'a pas de copie figée : son avoir retombe sur l'identité courante et la fiche du client, avec les mêmes refus.
+- **Copies figées** : à la validation, le vendeur et l'acheteur sont copiés dans `facture_mentions` (immuable, jamais synchronisée), avec les règlements connus (aucun en pratique : un règlement suppose une facture validée). Toute régénération du PDF et du CII relit ces copies, les lignes (dans l'ordre fixé à la création, `rang`) et les dates : une modification ultérieure de l'identité du cabinet ou de la fiche n'altère pas une facture émise, et deux générations produisent les mêmes octets (la date du document PDF est la date d'émission). Une facture validée avant ce lot n'a ni date ni copies : ses artefacts déjà produits sont conservés, une régénération est refusée (409).
+- **Fusion de fiches** : elle ne modifie que les brouillons ; une facture validée garde sa fiche d'origine (archivée, jamais supprimée) et sa copie figée.
+- **Objet** : texte libre de 300 caractères au plus saisi à la création du brouillon, affiché sur le PDF et synchronisé vers le poste ; il n'est pas repris dans le CII. **À valider par l'avocat.**

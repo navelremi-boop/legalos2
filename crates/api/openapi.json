@@ -614,6 +614,104 @@
         ]
       }
     },
+    "/cabinet/identite": {
+      "get": {
+        "tags": [
+          "identite"
+        ],
+        "operationId": "lire_identite_cabinet",
+        "responses": {
+          "200": {
+            "description": "Identité du cabinet pour la facturation (vendeur des factures), lisible par tout membre du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentiteCabinetResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "identite"
+        ],
+        "operationId": "modifier_identite_cabinet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModifierIdentiteCabinetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Identité modifiée, ou déjà dans cet état (rejeu)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentiteCabinetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Valeur refusée (SIREN, n° de TVA, IBAN, BIC, pays, code postal, délai, longueur), version de base, clé d'idempotence, corps vide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/cabinets/me": {
       "get": {
         "tags": [
@@ -7523,6 +7621,24 @@
           }
         }
       },
+      "ChampManquant": {
+        "type": "object",
+        "description": "Champ exigé encore absent.",
+        "required": [
+          "champ",
+          "libelle"
+        ],
+        "properties": {
+          "champ": {
+            "type": "string",
+            "description": "Nom du champ de l'API (`siren`, `iban`…)."
+          },
+          "libelle": {
+            "type": "string",
+            "description": "Libellé français à afficher."
+          }
+        }
+      },
       "ChronoMailResponse": {
         "type": "object",
         "required": [
@@ -8794,6 +8910,14 @@
           "lignes"
         ],
         "properties": {
+          "contact_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Fiche du client (annuaire du cabinet). Absente : le client du dossier (intervenant de qualité « client »)\nest retenu à la validation, s'il est unique."
+          },
           "dossier_id": {
             "type": "string",
             "format": "uuid"
@@ -8808,13 +8932,23 @@
               "$ref": "#/components/schemas/LigneFacture"
             }
           },
+          "objet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Objet de la facture, affiché sur le PDF (300 caractères au plus)."
+          },
           "taux_tva_bp": {
             "type": "integer",
             "format": "int32"
           },
           "type_client": {
-            "type": "string",
-            "description": "professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : professionnel."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : celui de la fiche du client si\n`contact_id` est donné (un type différent est refusé), sinon professionnel. À la validation, il doit être\ncelui de la fiche du client."
           }
         }
       },
@@ -9774,6 +9908,20 @@
           "montant_ttc_centimes"
         ],
         "properties": {
+          "date_echeance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon."
+          },
+          "date_emission": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date d'émission (AAAA-MM-JJ, heure de Paris), posée à la validation ; nulle sur un brouillon."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -9796,6 +9944,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "objet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Objet de la facture, s'il a été saisi."
           },
           "statut": {
             "type": "string"
@@ -10007,6 +10162,108 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "IdentiteCabinetResponse": {
+        "type": "object",
+        "description": "Identité du cabinet telle qu'enregistrée ; un champ non saisi est nul.",
+        "required": [
+          "complete",
+          "champs_manquants",
+          "revision"
+        ],
+        "properties": {
+          "adresse_ligne": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "champs_manquants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChampManquant"
+            },
+            "description": "Champs exigés encore absents, dans l'ordre de l'écran."
+          },
+          "code_postal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "Vrai quand tous les champs exigés d'un vendeur sont renseignés (hors mentions de paiement)."
+          },
+          "delai_paiement_jours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Délai de paiement en jours, entre 0 et 365 : l'échéance d'une facture est sa date d'émission plus ce délai."
+          },
+          "denomination": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "forme_juridique": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "iban": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions_paiement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Texte libre ajouté aux conditions de paiement (pénalités, escompte…)."
+          },
+          "numero_tva": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pays": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Code pays à deux lettres (`FR`)."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "siren": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ville": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -10547,6 +10804,96 @@
             }
           }
         ]
+      },
+      "ModifierIdentiteCabinetRequest": {
+        "type": "object",
+        "description": "Modification partielle. Un champ absent reste tel quel ; `null` ou une chaîne vide l'efface. Les contrôles\n(SIREN, n° de TVA, IBAN, BIC…) portent sur l'identité résultante.",
+        "required": [
+          "base_revision",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "adresse_ligne": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_postal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delai_paiement_jours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "denomination": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "forme_juridique": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "iban": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "mentions_paiement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "numero_tva": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pays": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "siren": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ville": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "ModifierProfilRequest": {
         "type": "object",

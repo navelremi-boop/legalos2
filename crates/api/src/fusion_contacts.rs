@@ -299,7 +299,11 @@ async fn reporter_references(
     .execute(&mut **tx)
     .await
     .map_err(|_| ApiError::internal("coordonnées"))?;
-    sqlx::query("UPDATE factures SET contact_id = $1 WHERE contact_id = $2 AND cabinet_id = $3")
+    // Seuls les brouillons changent de fiche : une facture validée reste immuable (déclencheur) et garde la copie
+    // figée de son acheteur ; la fiche absorbée est archivée, jamais supprimée, la référence reste valide.
+    sqlx::query(
+        "UPDATE factures SET contact_id = $1 WHERE contact_id = $2 AND cabinet_id = $3 AND statut = 'brouillon'",
+    )
         .bind(conservee)
         .bind(absorbee)
         .bind(cabinet_id)

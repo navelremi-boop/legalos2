@@ -1,6 +1,8 @@
 //! TVA en centimes. Taux en points de base : 2000 = 20,00 %.
 //! Arrondi moitié vers le haut, à valider (docs/hypotheses-facturation.md).
 
+use time::Date;
+
 /// Montant HT d'une saisie de temps : (minutes × taux_centimes_heure) / 60.
 /// Le taux vient des paramètres (client, dossier, intervenant), pas d'une constante F0.
 pub fn ht_temps_centimes(minutes: i32, taux_centimes_heure: i64) -> Option<i64> {
@@ -15,22 +17,151 @@ pub fn tva_centimes(base_ht_centimes: i64, taux_bp: i32) -> i64 {
     (produit + 5_000) / 10_000
 }
 
+/// Une partie de la facture (vendeur ou acheteur) telle que figée à la validation.
+pub struct PartieCii<'a> {
+    pub nom: &'a str,
+    /// Forme juridique (vendeur seulement) : information juridique complémentaire du vendeur.
+    pub forme_juridique: Option<&'a str>,
+    pub siren: Option<&'a str>,
+    pub numero_tva: Option<&'a str>,
+    pub adresse_ligne: &'a str,
+    pub code_postal: &'a str,
+    pub ville: &'a str,
+    pub pays: &'a str,
+}
+
+/// Une ligne de facture, dans l'ordre d'affichage. Les débours sont hors base de TVA (F3).
+pub struct LigneCii<'a> {
+    pub libelle: &'a str,
+    pub debours: bool,
+    pub montant_ht_centimes: i64,
+}
+
 pub struct FactureCii<'a> {
     pub numero: i64,
     pub avoir: bool,
     pub acompte: bool,
-    pub date_aaaammjj: &'a str,
-    pub libelle: &'a str,
-    pub ht_centimes: i64,
+    /// Numéro de la facture corrigée, pour un avoir.
+    pub reference_origine: Option<i64>,
+    pub date_emission: Date,
+    pub date_echeance: Date,
+    pub lignes: &'a [LigneCii<'a>],
+    /// TVA et total TTC tels qu'enregistrés sur la facture (calculés une fois, à la création du brouillon).
     pub tva_centimes: i64,
     pub ttc_centimes: i64,
     pub taux_bp: i32,
-    pub acheteur_tva: Option<&'a str>,
-    pub debours_centimes: i64,
     pub deja_paye_centimes: i64,
+    pub vendeur: PartieCii<'a>,
+    pub acheteur: PartieCii<'a>,
+    pub iban: &'a str,
+    pub bic: Option<&'a str>,
+    pub mentions_paiement: Option<&'a str>,
 }
 
-/// CII D16B, profil EN 16931. Identités fictives : docs/hypotheses-facturation.md.
+impl FactureCii<'_> {
+    /// Somme des lignes soumises à la TVA.
+    pub fn base_taxable_centimes(&self) -> i64 {
+        self.lignes
+            .iter()
+            .filter(|l| !l.debours)
+            .map(|l| l.montant_ht_centimes)
+            .sum()
+    }
+
+    /// Somme des débours.
+    pub fn debours_centimes(&self) -> i64 {
+        self.lignes
+            .iter()
+            .filter(|l| l.debours)
+            .map(|l| l.montant_ht_centimes)
+            .sum()
+    }
+}
+
+/// Date au format CII 102 (AAAAMMJJ).
+pub fn aaaammjj(date: Date) -> String {
+    format!(
+        "{:04}{:02}{:02}",
+        date.year(),
+        date.month() as u8,
+        date.day()
+    )
+}
+
+fn partie_xml(partie: &PartieCii<'_>) -> String {
+    let forme = partie
+        .forme_juridique
+        .map(|f| format!("<ram:Description>{}</ram:Description>", echapper(f)))
+        .unwrap_or_default();
+    let siren = partie
+        .siren
+        .map(|s| {
+            format!(
+                "<ram:SpecifiedLegalOrganization><ram:ID schemeID=\"0002\">{}</ram:ID></ram:SpecifiedLegalOrganization>",
+                echapper(s)
+            )
+        })
+        .unwrap_or_default();
+    let tva = partie
+        .numero_tva
+        .map(|t| {
+            format!(
+                "<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"VA\">{}</ram:ID></ram:SpecifiedTaxRegistration>",
+                echapper(t)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"<ram:Name>{nom}</ram:Name>
+        {forme}
+        {siren}
+        <ram:PostalTradeAddress>
+          <ram:PostcodeCode>{code_postal}</ram:PostcodeCode>
+          <ram:LineOne>{ligne}</ram:LineOne>
+          <ram:CityName>{ville}</ram:CityName>
+          <ram:CountryID>{pays}</ram:CountryID>
+        </ram:PostalTradeAddress>
+        {tva}"#,
+        nom = echapper(partie.nom),
+        code_postal = echapper(partie.code_postal),
+        ligne = echapper(partie.adresse_ligne),
+        ville = echapper(partie.ville),
+        pays = echapper(partie.pays),
+    )
+}
+
+fn ligne_xml(rang: usize, ligne: &LigneCii<'_>, taux_bp: i32) -> String {
+    let montant = montant(ligne.montant_ht_centimes);
+    let taxe = if ligne.debours {
+        "<ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>E</ram:CategoryCode><ram:RateApplicablePercent>0</ram:RateApplicablePercent><ram:ExemptionReason>Débours</ram:ExemptionReason>".to_owned()
+    } else {
+        format!(
+            "<ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent>",
+            taux(taux_bp)
+        )
+    };
+    format!(
+        r#"    <ram:IncludedSupplyChainTradeLineItem>
+      <ram:AssociatedDocumentLineDocument><ram:LineID>{rang}</ram:LineID></ram:AssociatedDocumentLineDocument>
+      <ram:SpecifiedTradeProduct><ram:Name>{libelle}</ram:Name></ram:SpecifiedTradeProduct>
+      <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{montant}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
+      <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="H87">1</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
+      <ram:SpecifiedLineTradeSettlement>
+        <ram:ApplicableTradeTax>{taxe}</ram:ApplicableTradeTax>
+        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{montant}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
+      </ram:SpecifiedLineTradeSettlement>
+    </ram:IncludedSupplyChainTradeLineItem>
+"#,
+        libelle = echapper(ligne.libelle),
+    )
+}
+
+fn taux(taux_bp: i32) -> String {
+    format!("{}.{:02}", taux_bp / 100, taux_bp % 100)
+}
+
+/// CII D16B, profil EN 16931. Tout vient des paramètres : aucune valeur n'est écrite ici (identités, adresses, IBAN,
+/// dates, libellés). Deux appels avec les mêmes paramètres produisent le même texte à l'octet.
 pub fn cii_en16931(facture: &FactureCii<'_>) -> String {
     let type_code = if facture.avoir {
         "381"
@@ -39,50 +170,67 @@ pub fn cii_en16931(facture: &FactureCii<'_>) -> String {
     } else {
         "380"
     };
-    let ht = montant(facture.ht_centimes);
+    let base_taxable = facture.base_taxable_centimes();
+    let debours = facture.debours_centimes();
+    let ht = montant(base_taxable);
     let tva = montant(facture.tva_centimes);
     let ttc = montant(facture.ttc_centimes);
-    let taux = format!("{}.{:02}", facture.taux_bp / 100, facture.taux_bp % 100);
-    let libelle = echapper(facture.libelle);
-    let tva_acheteur = match facture.acheteur_tva {
-        Some(id) => format!(
-            "<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"VA\">{id}</ram:ID></ram:SpecifiedTaxRegistration>"
-        ),
-        None => String::new(),
-    };
-    let debours = if facture.debours_centimes > 0 {
-        let montant_debours = montant(facture.debours_centimes);
-        format!(
-            r#"<ram:IncludedSupplyChainTradeLineItem>
-      <ram:AssociatedDocumentLineDocument><ram:LineID>2</ram:LineID></ram:AssociatedDocumentLineDocument>
-      <ram:SpecifiedTradeProduct><ram:Name>Débours fictifs</ram:Name></ram:SpecifiedTradeProduct>
-      <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{montant_debours}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
-      <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="H87">1</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
-      <ram:SpecifiedLineTradeSettlement>
-        <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>E</ram:CategoryCode><ram:RateApplicablePercent>0</ram:RateApplicablePercent><ram:ExemptionReason>Débours</ram:ExemptionReason></ram:ApplicableTradeTax>
-        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{montant_debours}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
-      </ram:SpecifiedLineTradeSettlement>
-    </ram:IncludedSupplyChainTradeLineItem>"#
-        )
-    } else {
-        String::new()
-    };
-    let taxe_debours = if facture.debours_centimes > 0 {
+    let taux_tva = taux(facture.taux_bp);
+    let lignes: String = facture
+        .lignes
+        .iter()
+        .enumerate()
+        .map(|(i, l)| ligne_xml(i + 1, l, facture.taux_bp))
+        .collect();
+    let taxe_debours = if debours > 0 {
         format!(
             r#"<ram:ApplicableTradeTax><ram:CalculatedAmount>0.00</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode><ram:ExemptionReason>Débours</ram:ExemptionReason><ram:BasisAmount>{}</ram:BasisAmount><ram:CategoryCode>E</ram:CategoryCode><ram:RateApplicablePercent>0</ram:RateApplicablePercent></ram:ApplicableTradeTax>"#,
-            montant(facture.debours_centimes)
+            montant(debours)
         )
     } else {
         String::new()
     };
-    let ligne_totale = montant(facture.ht_centimes + facture.debours_centimes);
+    let taxe_taxable = if base_taxable > 0 || debours == 0 {
+        format!(
+            r#"<ram:ApplicableTradeTax>
+        <ram:CalculatedAmount>{tva}</ram:CalculatedAmount>
+        <ram:TypeCode>VAT</ram:TypeCode>
+        <ram:BasisAmount>{ht}</ram:BasisAmount>
+        <ram:CategoryCode>S</ram:CategoryCode>
+        <ram:RateApplicablePercent>{taux_tva}</ram:RateApplicablePercent>
+      </ram:ApplicableTradeTax>"#
+        )
+    } else {
+        String::new()
+    };
+    let ligne_totale = montant(base_taxable + debours);
     let deja_paye = montant(facture.deja_paye_centimes);
     let reste = montant(facture.ttc_centimes - facture.deja_paye_centimes);
-    let reference_avoir = if facture.avoir {
-        "<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>1</ram:IssuerAssignedID></ram:InvoiceReferencedDocument>"
-    } else {
-        ""
-    };
+    let reference_avoir = facture
+        .reference_origine
+        .map(|numero| {
+            format!(
+                "<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>{numero}</ram:IssuerAssignedID></ram:InvoiceReferencedDocument>"
+            )
+        })
+        .unwrap_or_default();
+    let bic = facture
+        .bic
+        .map(|b| {
+            format!(
+                "<ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>{}</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>",
+                echapper(b)
+            )
+        })
+        .unwrap_or_default();
+    let conditions = facture
+        .mentions_paiement
+        .map(|m| format!("<ram:Description>{}</ram:Description>", echapper(m)))
+        .unwrap_or_default();
+    let vendeur = partie_xml(&facture.vendeur);
+    let acheteur = partie_xml(&facture.acheteur);
+    let emission = aaaammjj(facture.date_emission);
+    let echeance = aaaammjj(facture.date_echeance);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
@@ -95,68 +243,22 @@ pub fn cii_en16931(facture: &FactureCii<'_>) -> String {
     <ram:ID>{numero}</ram:ID>
     <ram:TypeCode>{type_code}</ram:TypeCode>
     <ram:IssueDateTime>
-      <udt:DateTimeString format="102">{date}</udt:DateTimeString>
+      <udt:DateTimeString format="102">{emission}</udt:DateTimeString>
     </ram:IssueDateTime>
   </rsm:ExchangedDocument>
   <rsm:SupplyChainTradeTransaction>
-    <ram:IncludedSupplyChainTradeLineItem>
-      <ram:AssociatedDocumentLineDocument>
-        <ram:LineID>1</ram:LineID>
-      </ram:AssociatedDocumentLineDocument>
-      <ram:SpecifiedTradeProduct>
-        <ram:Name>{libelle}</ram:Name>
-      </ram:SpecifiedTradeProduct>
-      <ram:SpecifiedLineTradeAgreement>
-        <ram:NetPriceProductTradePrice>
-          <ram:ChargeAmount>{ht}</ram:ChargeAmount>
-        </ram:NetPriceProductTradePrice>
-      </ram:SpecifiedLineTradeAgreement>
-      <ram:SpecifiedLineTradeDelivery>
-        <ram:BilledQuantity unitCode="H87">1</ram:BilledQuantity>
-      </ram:SpecifiedLineTradeDelivery>
-      <ram:SpecifiedLineTradeSettlement>
-        <ram:ApplicableTradeTax>
-          <ram:TypeCode>VAT</ram:TypeCode>
-          <ram:CategoryCode>S</ram:CategoryCode>
-          <ram:RateApplicablePercent>{taux}</ram:RateApplicablePercent>
-        </ram:ApplicableTradeTax>
-        <ram:SpecifiedTradeSettlementLineMonetarySummation>
-          <ram:LineTotalAmount>{ht}</ram:LineTotalAmount>
-        </ram:SpecifiedTradeSettlementLineMonetarySummation>
-      </ram:SpecifiedLineTradeSettlement>
-    </ram:IncludedSupplyChainTradeLineItem>
-    {debours}
-    <ram:ApplicableHeaderTradeAgreement>
+{lignes}    <ram:ApplicableHeaderTradeAgreement>
       <ram:SellerTradeParty>
-        <ram:Name>Cabinet fictif LEGAL OS</ram:Name>
-        <ram:SpecifiedLegalOrganization>
-          <ram:ID schemeID="0002">123456789</ram:ID>
-        </ram:SpecifiedLegalOrganization>
-        <ram:PostalTradeAddress>
-          <ram:PostcodeCode>69001</ram:PostcodeCode>
-          <ram:LineOne>1 rue Fictive</ram:LineOne>
-          <ram:CityName>Lyon</ram:CityName>
-          <ram:CountryID>FR</ram:CountryID>
-        </ram:PostalTradeAddress>
-        <ram:SpecifiedTaxRegistration>
-          <ram:ID schemeID="VA">FR32123456789</ram:ID>
-        </ram:SpecifiedTaxRegistration>
+        {vendeur}
       </ram:SellerTradeParty>
       <ram:BuyerTradeParty>
-        <ram:Name>Client fictif</ram:Name>
-        {tva_acheteur}
-        <ram:PostalTradeAddress>
-          <ram:PostcodeCode>69002</ram:PostcodeCode>
-          <ram:LineOne>2 rue Imaginaire</ram:LineOne>
-          <ram:CityName>Lyon</ram:CityName>
-          <ram:CountryID>FR</ram:CountryID>
-        </ram:PostalTradeAddress>
+        {acheteur}
       </ram:BuyerTradeParty>
     </ram:ApplicableHeaderTradeAgreement>
     <ram:ApplicableHeaderTradeDelivery>
       <ram:ActualDeliverySupplyChainEvent>
         <ram:OccurrenceDateTime>
-          <udt:DateTimeString format="102">{date}</udt:DateTimeString>
+          <udt:DateTimeString format="102">{emission}</udt:DateTimeString>
         </ram:OccurrenceDateTime>
       </ram:ActualDeliverySupplyChainEvent>
     </ram:ApplicableHeaderTradeDelivery>
@@ -165,21 +267,16 @@ pub fn cii_en16931(facture: &FactureCii<'_>) -> String {
       <ram:SpecifiedTradeSettlementPaymentMeans>
         <ram:TypeCode>30</ram:TypeCode>
         <ram:PayeePartyCreditorFinancialAccount>
-          <ram:IBANID>FR7630006000011234567890189</ram:IBANID>
+          <ram:IBANID>{iban}</ram:IBANID>
         </ram:PayeePartyCreditorFinancialAccount>
+        {bic}
       </ram:SpecifiedTradeSettlementPaymentMeans>
-      {reference_avoir}
-      <ram:ApplicableTradeTax>
-        <ram:CalculatedAmount>{tva}</ram:CalculatedAmount>
-        <ram:TypeCode>VAT</ram:TypeCode>
-        <ram:BasisAmount>{ht}</ram:BasisAmount>
-        <ram:CategoryCode>S</ram:CategoryCode>
-        <ram:RateApplicablePercent>{taux}</ram:RateApplicablePercent>
-      </ram:ApplicableTradeTax>
+      {taxe_taxable}
       {taxe_debours}
       <ram:SpecifiedTradePaymentTerms>
+        {conditions}
         <ram:DueDateDateTime>
-          <udt:DateTimeString format="102">{date}</udt:DateTimeString>
+          <udt:DateTimeString format="102">{echeance}</udt:DateTimeString>
         </ram:DueDateDateTime>
       </ram:SpecifiedTradePaymentTerms>
       <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
@@ -190,12 +287,13 @@ pub fn cii_en16931(facture: &FactureCii<'_>) -> String {
         <ram:TotalPrepaidAmount>{deja_paye}</ram:TotalPrepaidAmount>
         <ram:DuePayableAmount>{reste}</ram:DuePayableAmount>
       </ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+      {reference_avoir}
     </ram:ApplicableHeaderTradeSettlement>
   </rsm:SupplyChainTradeTransaction>
 </rsm:CrossIndustryInvoice>
 "#,
         numero = facture.numero,
-        date = facture.date_aaaammjj,
+        iban = echapper(facture.iban),
     )
 }
 
@@ -210,11 +308,20 @@ fn echapper(texte: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
-    use super::{ht_temps_centimes, tva_centimes};
+    use super::{
+        aaaammjj, cii_en16931, ht_temps_centimes, tva_centimes, FactureCii, LigneCii, PartieCii,
+    };
+    use time::{Date, Month};
+
+    fn jour(annee: i32, mois: Month, jour: u8) -> Date {
+        Date::from_calendar_date(annee, mois, jour).expect("date valide")
+    }
 
     #[test]
     fn ht_temps_utilise_le_taux_parametre() {
@@ -239,21 +346,66 @@ mod tests {
     }
 
     #[test]
-    fn cii_contient_le_total() {
-        let xml = super::cii_en16931(&super::FactureCii {
+    fn la_date_cii_est_au_format_102() {
+        assert_eq!(aaaammjj(jour(2027, Month::January, 5)), "20270105");
+    }
+
+    const LIGNES: [LigneCii<'static>; 1] = [LigneCii {
+        libelle: "Honoraires de consultation",
+        debours: false,
+        montant_ht_centimes: 10_000,
+    }];
+
+    fn vendeur() -> PartieCii<'static> {
+        PartieCii {
+            nom: "Cabinet Exemple & Associés",
+            forme_juridique: Some("SELARL"),
+            siren: Some("100000009"),
+            numero_tva: Some("FR88100000009"),
+            adresse_ligne: "1 rue de l'Exemple",
+            code_postal: "75001",
+            ville: "Paris",
+            pays: "FR",
+        }
+    }
+
+    fn acheteur(professionnel: bool) -> PartieCii<'static> {
+        PartieCii {
+            nom: "Client Exemple",
+            forme_juridique: None,
+            siren: professionnel.then_some("100000017"),
+            numero_tva: professionnel.then_some("FR15100000017"),
+            adresse_ligne: "2 rue d'Essai",
+            code_postal: "69002",
+            ville: "Lyon",
+            pays: "FR",
+        }
+    }
+
+    fn base(lignes: &'static [LigneCii<'static>]) -> FactureCii<'static> {
+        FactureCii {
             numero: 1,
             avoir: false,
-            date_aaaammjj: "20260925",
-            libelle: "Honoraires fictifs",
-            ht_centimes: 10_000,
+            acompte: false,
+            reference_origine: None,
+            date_emission: jour(2026, Month::September, 25),
+            date_echeance: jour(2026, Month::October, 25),
+            lignes,
             tva_centimes: 2_000,
             ttc_centimes: 12_000,
             taux_bp: 2_000,
-            acheteur_tva: Some("FR32876543210"),
-            debours_centimes: 0,
             deja_paye_centimes: 0,
-            acompte: false,
-        });
+            vendeur: vendeur(),
+            acheteur: acheteur(true),
+            iban: "FR1420041010050500013M02606",
+            bic: Some("PSSTFRPPXXX"),
+            mentions_paiement: None,
+        }
+    }
+
+    #[test]
+    fn cii_contient_le_total() {
+        let xml = cii_en16931(&base(&LIGNES));
         assert!(xml.contains("<ram:GrandTotalAmount>120.00</ram:GrandTotalAmount>"));
         assert!(xml.contains("urn:cen.eu:en16931:2017"));
         let chemin =
@@ -261,49 +413,141 @@ mod tests {
         assert!(std::fs::write(chemin, &xml).is_ok());
     }
 
-    fn base() -> super::FactureCii<'static> {
-        super::FactureCii {
-            numero: 1,
-            avoir: false,
-            acompte: false,
-            date_aaaammjj: "20260925",
-            libelle: "Honoraires fictifs",
-            ht_centimes: 10_000,
-            tva_centimes: 2_000,
-            ttc_centimes: 12_000,
-            taux_bp: 2_000,
-            acheteur_tva: None,
-            debours_centimes: 0,
-            deja_paye_centimes: 0,
+    #[test]
+    fn le_cii_reprend_chaque_valeur_des_parametres() {
+        let xml = cii_en16931(&base(&LIGNES));
+        for attendu in [
+            "<ram:ID>1</ram:ID>",
+            "Cabinet Exemple &amp; Associés",
+            "<ram:Description>SELARL</ram:Description>",
+            "<ram:ID schemeID=\"0002\">100000009</ram:ID>",
+            "<ram:ID schemeID=\"VA\">FR88100000009</ram:ID>",
+            "<ram:LineOne>1 rue de l'Exemple</ram:LineOne>",
+            "<ram:Name>Client Exemple</ram:Name>",
+            "<ram:ID schemeID=\"0002\">100000017</ram:ID>",
+            "<ram:ID schemeID=\"VA\">FR15100000017</ram:ID>",
+            "<ram:CityName>Lyon</ram:CityName>",
+            "<ram:IBANID>FR1420041010050500013M02606</ram:IBANID>",
+            "<ram:BICID>PSSTFRPPXXX</ram:BICID>",
+            "<udt:DateTimeString format=\"102\">20260925</udt:DateTimeString>",
+            "<udt:DateTimeString format=\"102\">20261025</udt:DateTimeString>",
+            "<ram:Name>Honoraires de consultation</ram:Name>",
+        ] {
+            assert!(xml.contains(attendu), "absent : {attendu}\n{xml}");
         }
+        for interdit in [
+            "123456789",
+            "fictif",
+            "Fictif",
+            "FR7630006000011234567890189",
+        ] {
+            assert!(!xml.contains(interdit), "valeur d'amorçage : {interdit}");
+        }
+        assert_eq!(xml, cii_en16931(&base(&LIGNES)), "même entrée, même texte");
+    }
+
+    #[test]
+    fn un_particulier_ne_porte_ni_siren_ni_tva() {
+        let mut facture = base(&LIGNES);
+        facture.acheteur = acheteur(false);
+        let xml = cii_en16931(&facture);
+        assert!(!xml.contains("100000017"));
+        assert!(!xml.contains("FR15100000017"));
+        assert!(xml.contains("<ram:Name>Client Exemple</ram:Name>"));
+    }
+
+    #[test]
+    fn chaque_ligne_a_son_libelle_et_les_debours_sont_hors_tva() {
+        static LIGNES_DEBOURS: [LigneCii<'static>; 3] = [
+            LigneCii {
+                libelle: "Rédaction de conclusions",
+                debours: false,
+                montant_ht_centimes: 10_000,
+            },
+            LigneCii {
+                libelle: "Frais de dossier",
+                debours: false,
+                montant_ht_centimes: 2_500,
+            },
+            LigneCii {
+                libelle: "Droit de plaidoirie",
+                debours: true,
+                montant_ht_centimes: 1_300,
+            },
+        ];
+        let mut facture = base(&LIGNES_DEBOURS);
+        facture.tva_centimes = 2_500;
+        facture.ttc_centimes = 15_800;
+        let xml = cii_en16931(&facture);
+        for libelle in [
+            "Rédaction de conclusions",
+            "Frais de dossier",
+            "Droit de plaidoirie",
+        ] {
+            assert!(
+                xml.contains(&format!("<ram:Name>{libelle}</ram:Name>")),
+                "{libelle}"
+            );
+        }
+        assert!(xml.contains("<ram:LineID>3</ram:LineID>"));
+        assert!(!xml.contains("Débours fictifs"));
+        assert!(xml.contains("<ram:BasisAmount>125.00</ram:BasisAmount>"));
+        assert!(xml.contains("<ram:BasisAmount>13.00</ram:BasisAmount>"));
+        assert!(xml.contains("<ram:TaxBasisTotalAmount>138.00</ram:TaxBasisTotalAmount>"));
+        assert!(xml.contains("<ram:GrandTotalAmount>158.00</ram:GrandTotalAmount>"));
+    }
+
+    #[test]
+    fn un_avoir_cite_le_numero_de_la_facture_corrigee() {
+        let mut facture = base(&LIGNES);
+        facture.avoir = true;
+        facture.numero = 7;
+        facture.reference_origine = Some(4);
+        let xml = cii_en16931(&facture);
+        assert!(xml.contains("<ram:TypeCode>381</ram:TypeCode>"));
+        assert!(xml.contains("<ram:IssuerAssignedID>4</ram:IssuerAssignedID>"));
+        assert!(!xml.contains("<ram:IssuerAssignedID>1</ram:IssuerAssignedID>"));
     }
 
     #[test]
     fn ecrire_jeu_cahier() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/jeu");
         assert!(std::fs::create_dir_all(&dir).is_ok());
-        let mut professionnel = base();
-        professionnel.acheteur_tva = Some("FR32876543210");
-        let mut avoir = base();
+        static DEBOURS: [LigneCii<'static>; 2] = [
+            LigneCii {
+                libelle: "Honoraires de consultation",
+                debours: false,
+                montant_ht_centimes: 10_000,
+            },
+            LigneCii {
+                libelle: "Droit de plaidoirie",
+                debours: true,
+                montant_ht_centimes: 1_000,
+            },
+        ];
+        let professionnel = base(&LIGNES);
+        let mut particulier = base(&LIGNES);
+        particulier.acheteur = acheteur(false);
+        let mut avoir = base(&LIGNES);
         avoir.avoir = true;
         avoir.numero = 2;
-        let mut acompte = base();
+        avoir.reference_origine = Some(1);
+        let mut acompte = base(&LIGNES);
         acompte.acompte = true;
-        let mut debours = base();
-        debours.debours_centimes = 1_000;
+        let mut debours = base(&DEBOURS);
         debours.ttc_centimes = 13_000;
-        let mut partiel = base();
+        let mut partiel = base(&LIGNES);
         partiel.deja_paye_centimes = 6_000;
         let cas = [
             ("professionnel", professionnel),
-            ("particulier", base()),
+            ("particulier", particulier),
             ("avoir", avoir),
             ("acompte", acompte),
             ("debours", debours),
             ("paiement-partiel", partiel),
         ];
         for (nom, facture) in cas {
-            let xml = super::cii_en16931(&facture);
+            let xml = cii_en16931(&facture);
             assert!(std::fs::write(dir.join(format!("{nom}.xml")), xml).is_ok());
         }
     }

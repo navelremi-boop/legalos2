@@ -212,7 +212,7 @@ async fn facture_validee(
         appel(app, "POST", "/factures", jeton, corps_facture(id, dossier)).await;
     assert_eq!(statut, StatusCode::OK, "{reponse:?}");
     assert_eq!(reponse["statut"], "brouillon");
-    sqlx::query("UPDATE factures SET statut = 'validee', numero = (SELECT COALESCE(MAX(numero), 0) + 1 FROM factures f2 WHERE f2.cabinet_id = factures.cabinet_id) WHERE id = $1")
+    sqlx::query("UPDATE factures SET statut = 'validee', date_emission = CURRENT_DATE, date_echeance = CURRENT_DATE, numero = (SELECT COALESCE(MAX(numero), 0) + 1 FROM factures f2 WHERE f2.cabinet_id = factures.cabinet_id) WHERE id = $1")
         .bind(id)
         .execute(pool)
         .await

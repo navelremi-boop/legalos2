@@ -63,6 +63,7 @@ const fluxAttendus = [
   "encaissements_restreints",
   "contact_notes_cabinet",
   "utilisateurs_cabinet",
+  "identite_cabinet_cabinet",
   "intervenants_publics",
   "intervenants_restreints",
   "dossier_liens_publics",
@@ -607,6 +608,63 @@ const utilisateurs = blocFlux("utilisateurs_cabinet");
 }
 if (/password_hash|totp_secret|codes_secours/.test(yaml)) {
   fail("sync-config : un secret d'authentification ne se synchronise jamais");
+}
+
+/**
+ * Identité du cabinet pour la facturation : un seau par cabinet, sans jointure, et seulement la dénomination et
+ * l'indicateur « complète ». L'IBAN, le BIC, le SIREN, le n° de TVA, l'adresse et les conditions de paiement restent
+ * sur le serveur (lus en ligne par `GET /cabinet/identite`). Renvoie les manquements du bloc.
+ */
+function manquementsIdentiteCabinet(bloc) {
+  const manques = [];
+  if (!/\bFROM identite_cabinet\b/.test(bloc)) manques.push("table identite_cabinet requise");
+  if (!/WHERE\s+cabinet_id::text\s*=\s*auth\.parameter\('cabinet_id'\)/.test(bloc)) {
+    manques.push("cabinet du jeton requis (un seau par cabinet)");
+  }
+  if (/\bJOIN\b/i.test(bloc)) manques.push("jointure interdite (un seau par cabinet)");
+  const colonnes = (bloc.match(/SELECT([\s\S]*?)\bFROM\b/i) ?? ["", ""])[1];
+  if (colonnes.includes("*")) manques.push("SELECT * interdit : colonnes explicites");
+  if (/iban|bic|siren|tva|adresse|code_postal|ville|pays|mentions|delai|forme/i.test(colonnes)) {
+    manques.push("détail de l'identité (IBAN, BIC, SIREN, TVA, adresse, conditions) exposé au poste");
+  }
+  for (const colonne of ["id", "cabinet_id", "denomination", "complete"]) {
+    if (!new RegExp(`\\b${colonne}\\b`).test(colonnes)) manques.push(`colonne ${colonne} requise`);
+  }
+  return manques;
+}
+
+const identiteCabinet = blocFlux("identite_cabinet_cabinet");
+{
+  const reel = manquementsIdentiteCabinet(identiteCabinet);
+  if (reel.length > 0) fail(`identite_cabinet_cabinet : ${reel.join(" ; ")}`);
+  const derives = {
+    "sans cabinet": identiteCabinet.replace(/WHERE cabinet_id::text = auth\.parameter\('cabinet_id'\)/, "WHERE TRUE"),
+    "avec jointure": identiteCabinet.replace(
+      "FROM identite_cabinet",
+      "FROM identite_cabinet INNER JOIN cabinets ON cabinets.id = identite_cabinet.cabinet_id",
+    ),
+    "IBAN exposé": identiteCabinet.replace("denomination,", "denomination, iban,"),
+    "BIC exposé": identiteCabinet.replace("denomination,", "denomination, bic,"),
+    "SIREN exposé": identiteCabinet.replace("denomination,", "denomination, siren,"),
+    "adresse exposée": identiteCabinet.replace("denomination,", "denomination, adresse_ligne,"),
+    "tous les champs": identiteCabinet.replace(/SELECT [^F]*FROM/, "SELECT * FROM"),
+    "indicateur retiré": identiteCabinet.replace(/CAST\(complete AS INTEGER\) AS complete, /, ""),
+  };
+  for (const [nom, bloc] of Object.entries(derives)) {
+    if (bloc === identiteCabinet) fail(`essai négatif identite_cabinet_cabinet (${nom}) : dérive non appliquée`);
+    if (manquementsIdentiteCabinet(bloc).length === 0) {
+      fail(`essai négatif identite_cabinet_cabinet (${nom}) : le contrôle n'a pas refusé la dérive`);
+    }
+  }
+}
+if (/\bFROM facture_mentions\b/.test(yaml)) {
+  fail("sync-config : les copies figées des identités d'une facture (facture_mentions) ne se synchronisent pas");
+}
+for (const nom of ["factures_publics", "factures_restreints"]) {
+  const bloc = blocFlux(nom);
+  for (const colonne of ["objet", "date_emission", "date_echeance"]) {
+    if (!new RegExp(`\\b${colonne}\\b`).test(bloc)) fail(`${nom} : colonne ${colonne} requise (date et objet vers le poste)`);
+  }
 }
 
 console.log(

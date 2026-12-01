@@ -9,8 +9,12 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::error::ApiError;
-use crate::facturation::{cii_en16931, tva_centimes, FactureCii};
-use crate::pdf_facturx;
+use crate::facturation::{cii_en16931, tva_centimes, FactureCii, LigneCii, PartieCii};
+use crate::mentions_facture::{
+    acheteur_depuis_fiche, charger_fiche_client, client_du_dossier, date_paris, echeance,
+    vendeur_du_cabinet, Acheteur, MentionsFigees,
+};
+use crate::pdf_facturx::{self, LignePdf};
 use crate::plateforme::{
     DepotFacture, EncaissementPa, ErreurPlateforme, HttpPlateformeAgreee, PlateformeAgreee,
 };
@@ -39,13 +43,33 @@ pub struct CreerFactureRequest {
     pub dossier_id: Uuid,
     pub taux_tva_bp: i32,
     pub lignes: Vec<LigneFacture>,
-    /// professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : professionnel.
-    #[serde(default = "type_client_defaut")]
-    pub type_client: String,
+    /// professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : celui de la fiche du client si
+    /// `contact_id` est donné (un type différent est refusé), sinon professionnel. À la validation, il doit être
+    /// celui de la fiche du client.
+    #[serde(default)]
+    pub type_client: Option<String>,
+    /// Fiche du client (annuaire du cabinet). Absente : le client du dossier (intervenant de qualité « client »)
+    /// est retenu à la validation, s'il est unique.
+    #[serde(default)]
+    pub contact_id: Option<Uuid>,
+    /// Objet de la facture, affiché sur le PDF (300 caractères au plus).
+    #[serde(default)]
+    pub objet: Option<String>,
 }
 
-fn type_client_defaut() -> String {
-    "professionnel".to_owned()
+const LONGUEUR_OBJET: usize = 300;
+
+/// Texte rogné de l'objet ; vide devient absent ; trop long refusé.
+fn objet_net(objet: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(objet) = objet.map(str::trim).filter(|o| !o.is_empty()) else {
+        return Ok(None);
+    };
+    if objet.chars().count() > LONGUEUR_OBJET {
+        return Err(ApiError::bad_request(
+            "Objet trop long (300 caractères au plus)",
+        ));
+    }
+    Ok(Some(objet.to_owned()))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -56,6 +80,12 @@ pub struct FactureResponse {
     pub montant_ht_centimes: i64,
     pub montant_tva_centimes: i64,
     pub montant_ttc_centimes: i64,
+    /// Objet de la facture, s'il a été saisi.
+    pub objet: Option<String>,
+    /// Date d'émission (AAAA-MM-JJ, heure de Paris), posée à la validation ; nulle sur un brouillon.
+    pub date_emission: Option<String>,
+    /// Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon.
+    pub date_echeance: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -101,24 +131,56 @@ pub async fn creer_brouillon(
 ) -> Result<Json<FactureResponse>, ApiError> {
     // La validation ne crée jamais de dossier : refus si absent.
     exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
-    if !matches!(
-        body.type_client.as_str(),
-        "professionnel" | "particulier" | "etranger"
-    ) {
-        return Err(ApiError::bad_request("type_client inconnu"));
+    if let Some(type_client) = body.type_client.as_deref() {
+        if !matches!(type_client, "professionnel" | "particulier" | "etranger") {
+            return Err(ApiError::bad_request("type_client inconnu"));
+        }
     }
+    let objet = objet_net(body.objet.as_deref())?;
     let montants = montants(&body.lignes, body.taux_tva_bp)?;
     let mut tx = state
         .pool
         .begin()
         .await
         .map_err(|_| ApiError::internal("transaction"))?;
+    // Ni client ni type donnés : le client du dossier (intervenant de qualité « client ») s'il est unique, avec le type
+    // de sa fiche. Sinon la facture reste sans client et le choix se fait à la validation.
+    let contact_choisi = match (body.contact_id, body.type_client.as_deref()) {
+        (None, None) => client_du_dossier(&mut tx, claims.cabinet_id, body.dossier_id)
+            .await
+            .ok(),
+        (contact, _) => contact,
+    };
+    // Fiche du client donnée : elle existe dans ce cabinet, et son type est celui de la facture.
+    let type_client = match contact_choisi {
+        Some(contact_id) => {
+            let type_fiche = sqlx::query_scalar::<_, String>(
+                "SELECT type_client FROM contacts WHERE id = $1 AND cabinet_id = $2",
+            )
+            .bind(contact_id)
+            .bind(claims.cabinet_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| ApiError::internal("lecture du client"))?
+            .ok_or_else(|| ApiError::not_found("Contact introuvable"))?;
+            if body.type_client.as_deref().is_some_and(|t| t != type_fiche) {
+                return Err(ApiError::bad_request(
+                    "Le type de client ne correspond pas à celui de la fiche du client",
+                ));
+            }
+            type_fiche
+        }
+        None => body
+            .type_client
+            .clone()
+            .unwrap_or_else(|| "professionnel".to_owned()),
+    };
     sqlx::query(
         r#"
         INSERT INTO factures (
             id, cabinet_id, dossier_id, type, statut, montant_ht_centimes,
-            montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client
-        ) VALUES ($1, $2, $3, 'facture', 'brouillon', $4, $5, $6, $7, $8)
+            montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client, contact_id, objet
+        ) VALUES ($1, $2, $3, 'facture', 'brouillon', $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (id) DO NOTHING
         "#,
     )
@@ -129,7 +191,9 @@ pub async fn creer_brouillon(
     .bind(montants.1)
     .bind(montants.2)
     .bind(body.taux_tva_bp)
-    .bind(&body.type_client)
+    .bind(&type_client)
+    .bind(contact_choisi)
+    .bind(objet.as_deref())
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("brouillon"))?;
@@ -160,15 +224,16 @@ pub async fn creer_brouillon(
             .map_err(|_| ApiError::internal("commit"))?;
         return charger(&state, claims.cabinet_id, body.id).await.map(Json);
     }
-    for ligne in &body.lignes {
+    for (rang, ligne) in body.lignes.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO facture_lignes (id, facture_id, libelle, nature, montant_ht_centimes) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO facture_lignes (id, facture_id, libelle, nature, montant_ht_centimes, rang) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING",
         )
         .bind(Uuid::now_v7())
         .bind(body.id)
         .bind(ligne.libelle.trim())
         .bind(&ligne.nature)
         .bind(ligne.montant_ht_centimes)
+        .bind(i32::try_from(rang).map_err(|_| ApiError::bad_request("Trop de lignes"))?)
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal("ligne"))?;
@@ -197,25 +262,48 @@ pub async fn valider(
     AuthAccess(claims): AuthAccess,
     axum::extract::Path(id): axum::extract::Path<Uuid>,
 ) -> Result<Json<FactureResponse>, ApiError> {
+    valider_a(
+        &state,
+        claims.cabinet_id,
+        claims.sub,
+        id,
+        time::OffsetDateTime::now_utc(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Validation d'une facture à l'instant donné (l'horloge est un paramètre : les essais la fixent).
+///
+/// Dans une même transaction : contrôle de l'identité du cabinet et de la fiche du client (refus en 400 qui nomme
+/// les champs manquants), numéro définitif, date d'émission (date civile à Paris), échéance, copie figée des deux
+/// identités. Le PDF et le CII sont produits ensuite, à partir de ces seules copies.
+pub async fn valider_a(
+    state: &AppState,
+    cabinet_id: Uuid,
+    utilisateur_id: Uuid,
+    id: Uuid,
+    instant: time::OffsetDateTime,
+) -> Result<FactureResponse, ApiError> {
     let mut tx = state
         .pool
         .begin()
         .await
         .map_err(|_| ApiError::internal("transaction"))?;
-    let actuelle = sqlx::query_as::<_, (String, Option<i64>, Uuid)>(
-        "SELECT statut, numero, dossier_id FROM factures WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
+    let actuelle = sqlx::query_as::<_, (String, Option<i64>, Uuid, String, Option<Uuid>)>(
+        "SELECT statut, numero, dossier_id, type_client, contact_id FROM factures WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
     )
     .bind(id)
-    .bind(claims.cabinet_id)
+    .bind(cabinet_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("lecture facture"))?
     .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
     // Facture d'un dossier restreint hors `dossier_acces` : même réponse qu'une facture absente.
     exiger_visible_pour(
-        &state,
-        claims.cabinet_id,
-        claims.sub,
+        state,
+        cabinet_id,
+        utilisateur_id,
         actuelle.2,
         "Facture introuvable",
     )
@@ -224,9 +312,19 @@ pub async fn valider(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("commit"))?;
-        assurer_artefacts(&state, claims.cabinet_id, claims.sub, id).await?;
-        return charger(&state, claims.cabinet_id, id).await.map(Json);
+        assurer_artefacts(state, cabinet_id, utilisateur_id, id).await?;
+        return charger(state, cabinet_id, id).await;
     }
+    // Les deux identités d'abord : un refus ne consomme aucun numéro.
+    let vendeur = vendeur_du_cabinet(&mut tx, cabinet_id).await?;
+    let contact_id = match actuelle.4 {
+        Some(contact_id) => contact_id,
+        None => client_du_dossier(&mut tx, cabinet_id, actuelle.2).await?,
+    };
+    let fiche = charger_fiche_client(&mut tx, cabinet_id, contact_id).await?;
+    let acheteur = acheteur_depuis_fiche(&fiche, &actuelle.3)?;
+    let date_emission = date_paris(&mut *tx, instant).await?;
+    let date_echeance = echeance(date_emission, vendeur.delai_paiement_jours)?;
     let numero = sqlx::query_as::<_, (i64,)>(
         r#"
         INSERT INTO sequences_factures (cabinet_id, prochain) VALUES ($1, 2)
@@ -235,17 +333,40 @@ pub async fn valider(
         RETURNING prochain - 1
         "#,
     )
-    .bind(claims.cabinet_id)
+    .bind(cabinet_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("numéro"))?
     .0;
-    sqlx::query("UPDATE factures SET statut = 'validee', numero = $2 WHERE id = $1 AND statut = 'brouillon'")
-        .bind(id)
-        .bind(numero)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| ApiError::internal("validation"))?;
+    sqlx::query(
+        "UPDATE factures SET statut = 'validee', numero = $2, date_emission = $3, date_echeance = $4, contact_id = $5 WHERE id = $1 AND statut = 'brouillon'",
+    )
+    .bind(id)
+    .bind(numero)
+    .bind(date_emission)
+    .bind(date_echeance)
+    .bind(contact_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("validation"))?;
+    let deja_paye = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(SUM(montant_centimes), 0)::bigint FROM facture_encaissements WHERE facture_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("déjà payé"))?;
+    figer_mentions(
+        &mut tx,
+        cabinet_id,
+        id,
+        &MentionsFigees {
+            vendeur,
+            acheteur,
+            deja_paye_centimes: deja_paye,
+        },
+    )
+    .await?;
     // Numéro attribué uniquement à la validation ; copie sur le brouillon synchronisé.
     sqlx::query("UPDATE brouillons_facture SET numero = $2 WHERE id = $1 AND numero IS NULL")
         .bind(id)
@@ -257,8 +378,57 @@ pub async fn valider(
         .await
         .map_err(|_| ApiError::internal("commit validation"))?;
     // PDF + Factur-X figés après attribution du numéro (cahier § 3.7).
-    assurer_artefacts(&state, claims.cabinet_id, claims.sub, id).await?;
-    charger(&state, claims.cabinet_id, id).await.map(Json)
+    assurer_artefacts(state, cabinet_id, utilisateur_id, id).await?;
+    charger(state, cabinet_id, id).await
+}
+
+/// Enregistre la copie figée des identités (une seule fois par facture ; la base refuse toute modification).
+async fn figer_mentions(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    facture_id: Uuid,
+    mentions: &MentionsFigees,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO facture_mentions (facture_id, cabinet_id, vendeur, acheteur, deja_paye_centimes) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(facture_id)
+    .bind(cabinet_id)
+    .bind(sqlx::types::Json(&mentions.vendeur))
+    .bind(sqlx::types::Json(&mentions.acheteur))
+    .bind(mentions.deja_paye_centimes)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("mentions de la facture"))?;
+    Ok(())
+}
+
+/// Copies figées à la validation, si la facture en a (les factures validées avant leur introduction n'en ont pas).
+pub async fn charger_mentions(
+    pool: &sqlx::PgPool,
+    facture_id: Uuid,
+) -> Result<Option<MentionsFigees>, ApiError> {
+    let ligne = sqlx::query_as::<
+        _,
+        (
+            sqlx::types::Json<crate::identite_cabinet::Vendeur>,
+            sqlx::types::Json<Acheteur>,
+            i64,
+        ),
+    >(
+        "SELECT vendeur, acheteur, deja_paye_centimes FROM facture_mentions WHERE facture_id = $1",
+    )
+    .bind(facture_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::internal("lecture des mentions"))?;
+    Ok(
+        ligne.map(|(vendeur, acheteur, deja_paye_centimes)| MentionsFigees {
+            vendeur: vendeur.0,
+            acheteur: acheteur.0,
+            deja_paye_centimes,
+        }),
+    )
 }
 
 #[utoipa::path(
@@ -452,13 +622,44 @@ pub async fn avoir(
         assurer_artefacts(&state, claims.cabinet_id, claims.sub, body.id).await?;
         return charger(&state, claims.cabinet_id, body.id).await.map(Json);
     }
+    // Les deux identités de l'avoir sont celles de la facture corrigée, telles qu'elles étaient à son émission
+    // (F15). Une facture validée avant l'introduction des copies figées n'en a pas : l'avoir retombe alors sur
+    // l'identité courante du cabinet et la fiche du client, avec les mêmes refus qu'une validation.
+    let (contact_origine, objet_origine) = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(
+        "SELECT contact_id, objet FROM factures WHERE id = $1",
+    )
+    .bind(origine)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture facture source"))?;
+    let (mentions, contact_id) = match charger_mentions(&state.pool, origine).await? {
+        Some(mentions) => (mentions, contact_origine),
+        None => {
+            let vendeur = vendeur_du_cabinet(&mut tx, claims.cabinet_id).await?;
+            let contact = match contact_origine {
+                Some(contact) => contact,
+                None => client_du_dossier(&mut tx, claims.cabinet_id, source.dossier_id).await?,
+            };
+            let fiche = charger_fiche_client(&mut tx, claims.cabinet_id, contact).await?;
+            let acheteur = acheteur_depuis_fiche(&fiche, &source.type_client)?;
+            (
+                MentionsFigees {
+                    vendeur,
+                    acheteur,
+                    deja_paye_centimes: 0,
+                },
+                Some(contact),
+            )
+        }
+    };
     // Brouillon d'abord : le déclencheur d'immutabilité refuse les lignes si déjà validée.
     sqlx::query(
         r#"
         INSERT INTO factures (
             id, cabinet_id, dossier_id, type, statut, facture_origine_id,
-            montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client
-        ) VALUES ($1, $2, $3, 'avoir', 'brouillon', $4, $5, $6, $7, $8, $9)
+            montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client,
+            contact_id, objet
+        ) VALUES ($1, $2, $3, 'avoir', 'brouillon', $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(body.id)
@@ -470,30 +671,35 @@ pub async fn avoir(
     .bind(source.montant_ttc_centimes)
     .bind(source.taux_tva_bp)
     .bind(&source.type_client)
+    .bind(contact_id)
+    .bind(objet_origine.as_deref())
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("création avoir"))?;
     let lignes = sqlx::query_as::<_, (String, String, i64)>(
-        "SELECT libelle, nature, montant_ht_centimes FROM facture_lignes WHERE facture_id = $1 ORDER BY id",
+        "SELECT libelle, nature, montant_ht_centimes FROM facture_lignes WHERE facture_id = $1 ORDER BY rang NULLS LAST, id",
     )
     .bind(origine)
     .fetch_all(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("lignes source"))?;
-    for (libelle, nature, montant) in lignes {
+    for (rang, (libelle, nature, montant)) in lignes.into_iter().enumerate() {
         // Logique avoir existante : mêmes montants, type document 381 (CII) ; pas d'invention fiscale.
         sqlx::query(
-            "INSERT INTO facture_lignes (id, facture_id, libelle, nature, montant_ht_centimes) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO facture_lignes (id, facture_id, libelle, nature, montant_ht_centimes, rang) VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(Uuid::now_v7())
         .bind(body.id)
         .bind(libelle)
         .bind(nature)
         .bind(montant)
+        .bind(i32::try_from(rang).map_err(|_| ApiError::internal("rang de ligne"))?)
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal("ligne avoir"))?;
     }
+    // Un avoir ne se règle pas : son échéance est sa date d'émission (F15).
+    let date_emission = date_paris(&mut *tx, time::OffsetDateTime::now_utc()).await?;
     let numero = sqlx::query_as::<_, (i64,)>(
         r#"
         INSERT INTO sequences_factures (cabinet_id, prochain) VALUES ($1, 2)
@@ -508,13 +714,24 @@ pub async fn avoir(
     .map_err(|_| ApiError::internal("numéro avoir"))?
     .0;
     sqlx::query(
-        "UPDATE factures SET statut = 'validee', numero = $2 WHERE id = $1 AND statut = 'brouillon'",
+        "UPDATE factures SET statut = 'validee', numero = $2, date_emission = $3, date_echeance = $3 WHERE id = $1 AND statut = 'brouillon'",
     )
     .bind(body.id)
     .bind(numero)
+    .bind(date_emission)
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("validation avoir"))?;
+    figer_mentions(
+        &mut tx,
+        claims.cabinet_id,
+        body.id,
+        &MentionsFigees {
+            deja_paye_centimes: 0,
+            ..mentions
+        },
+    )
+    .await?;
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("commit avoir"))?;
@@ -669,63 +886,209 @@ pub async fn annuaire(
     Ok(Json(fiche))
 }
 
-/// Construit le CII à partir des lignes et encaissements réels (pas de zéros forcés).
-async fn construire_cii(
-    state: &AppState,
+struct LigneLue {
+    libelle: String,
+    debours: bool,
+    montant_ht_centimes: i64,
+}
+
+/// Tout ce qu'il faut pour écrire le CII et le PDF, lu en base : les montants et les lignes de la facture, ses dates
+/// et les copies figées des identités. Rien n'est recalculé à partir de l'identité courante du cabinet ni de la
+/// fiche du client, ni de l'horloge : une régénération produit le même fichier, à l'octet.
+pub struct DonneesFacture {
+    numero: i64,
+    avoir: bool,
+    reference_origine: Option<i64>,
+    objet: Option<String>,
+    date_emission: time::Date,
+    date_echeance: time::Date,
+    lignes: Vec<LigneLue>,
+    taux_bp: i32,
+    tva_centimes: i64,
+    ttc_centimes: i64,
+    mentions: MentionsFigees,
+}
+
+/// Lit les données d'une facture validée. Une facture validée avant l'introduction des mentions figées n'a ni date
+/// d'émission ni copies : son PDF et son CII ne peuvent plus être régénérés (409), rien n'est inventé.
+pub async fn lire_donnees_facture(
+    pool: &sqlx::PgPool,
     id: Uuid,
-    facture: &FactureLue,
-) -> Result<String, ApiError> {
-    let libelle = sqlx::query_as::<_, (String,)>(
-        "SELECT libelle FROM facture_lignes WHERE facture_id = $1 ORDER BY id LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("ligne"))?
-    .map(|row| row.0)
-    .unwrap_or_else(|| "Honoraires".to_owned());
-    let debours = sqlx::query_as::<_, (i64,)>(
-        "SELECT COALESCE(SUM(montant_ht_centimes), 0)::bigint FROM facture_lignes WHERE facture_id = $1 AND nature = 'debours'",
-    )
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("débours"))?
-    .0;
-    let deja_paye = sqlx::query_as::<_, (i64,)>(
-        "SELECT COALESCE(SUM(montant_centimes), 0)::bigint FROM facture_encaissements WHERE facture_id = $1",
-    )
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("déjà payé"))?
-    .0;
-    let ht_taxable = facture.montant_ht_centimes - debours;
-    let acheteur_tva = match facture.type_client.as_str() {
-        "professionnel" => Some("FR32876543210"),
-        _ => None,
-    };
-    let aujourd_hui = time::OffsetDateTime::now_utc().date();
-    let date = format!(
-        "{:04}{:02}{:02}",
-        aujourd_hui.year(),
-        aujourd_hui.month() as u8,
-        aujourd_hui.day()
+) -> Result<DonneesFacture, ApiError> {
+    type Ligne = (
+        String,
+        Option<i64>,
+        i32,
+        i64,
+        i64,
+        Option<String>,
+        Option<time::Date>,
+        Option<time::Date>,
+        Option<Uuid>,
     );
-    Ok(cii_en16931(&FactureCii {
-        numero: facture.numero.unwrap_or(0),
-        avoir: facture.type_document == "avoir",
+    let ligne = sqlx::query_as::<_, Ligne>(
+        "SELECT type, numero, taux_tva_bp, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, facture_origine_id FROM factures WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::internal("lecture facture"))?
+    .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
+    let (
+        type_document,
+        numero,
+        taux_bp,
+        tva_centimes,
+        ttc_centimes,
+        objet,
+        emission,
+        echeance,
+        origine,
+    ) = ligne;
+    let (Some(numero), Some(date_emission), Some(date_echeance), Some(mentions)) = (
+        numero,
+        emission,
+        echeance,
+        charger_mentions(pool, id).await?,
+    ) else {
+        return Err(ApiError::conflict(
+            "Cette facture a été validée avant l'enregistrement de sa date d'émission et de ses mentions : son PDF et son CII ne peuvent plus être régénérés.",
+        ));
+    };
+    let reference_origine = match origine {
+        Some(origine) => {
+            sqlx::query_scalar::<_, Option<i64>>("SELECT numero FROM factures WHERE id = $1")
+                .bind(origine)
+                .fetch_one(pool)
+                .await
+                .map_err(|_| ApiError::internal("lecture facture d'origine"))?
+        }
+        None => None,
+    };
+    let lignes = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT libelle, nature, montant_ht_centimes FROM facture_lignes WHERE facture_id = $1 ORDER BY rang NULLS LAST, id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(|_| ApiError::internal("lignes"))?
+    .into_iter()
+    .map(|(libelle, nature, montant_ht_centimes)| LigneLue {
+        libelle,
+        debours: nature == "debours",
+        montant_ht_centimes,
+    })
+    .collect();
+    Ok(DonneesFacture {
+        numero,
+        avoir: type_document == "avoir",
+        reference_origine,
+        objet,
+        date_emission,
+        date_echeance,
+        lignes,
+        taux_bp,
+        tva_centimes,
+        ttc_centimes,
+        mentions,
+    })
+}
+
+/// CII de la facture d'après les seules données lues en base.
+pub fn cii_depuis_donnees(donnees: &DonneesFacture) -> String {
+    let lignes: Vec<LigneCii<'_>> = donnees
+        .lignes
+        .iter()
+        .map(|l| LigneCii {
+            libelle: &l.libelle,
+            debours: l.debours,
+            montant_ht_centimes: l.montant_ht_centimes,
+        })
+        .collect();
+    let vendeur = &donnees.mentions.vendeur;
+    let acheteur = &donnees.mentions.acheteur;
+    cii_en16931(&FactureCii {
+        numero: donnees.numero,
+        avoir: donnees.avoir,
         acompte: false,
-        date_aaaammjj: &date,
-        libelle: &libelle,
-        ht_centimes: ht_taxable,
-        tva_centimes: facture.montant_tva_centimes,
-        ttc_centimes: facture.montant_ttc_centimes,
-        taux_bp: facture.taux_tva_bp,
-        acheteur_tva,
-        debours_centimes: debours,
-        deja_paye_centimes: deja_paye,
-    }))
+        reference_origine: donnees.reference_origine,
+        date_emission: donnees.date_emission,
+        date_echeance: donnees.date_echeance,
+        lignes: &lignes,
+        tva_centimes: donnees.tva_centimes,
+        ttc_centimes: donnees.ttc_centimes,
+        taux_bp: donnees.taux_bp,
+        deja_paye_centimes: donnees.mentions.deja_paye_centimes,
+        vendeur: PartieCii {
+            nom: &vendeur.denomination,
+            forme_juridique: Some(&vendeur.forme_juridique),
+            siren: Some(&vendeur.siren),
+            numero_tva: Some(&vendeur.numero_tva),
+            adresse_ligne: &vendeur.adresse_ligne,
+            code_postal: &vendeur.code_postal,
+            ville: &vendeur.ville,
+            pays: &vendeur.pays,
+        },
+        acheteur: PartieCii {
+            nom: &acheteur.nom,
+            forme_juridique: None,
+            siren: acheteur.siren.as_deref(),
+            numero_tva: acheteur.numero_tva.as_deref(),
+            adresse_ligne: &acheteur.adresse.ligne,
+            code_postal: &acheteur.adresse.code_postal,
+            ville: &acheteur.adresse.ville,
+            pays: &acheteur.adresse.pays,
+        },
+        iban: &vendeur.iban,
+        bic: Some(&vendeur.bic),
+        mentions_paiement: vendeur.mentions_paiement.as_deref(),
+    })
+}
+
+/// PDF/A-3b de la facture, avec le CII joint, d'après les seules données lues en base.
+pub fn pdf_depuis_donnees(donnees: &DonneesFacture, cii_xml: &str) -> Result<Vec<u8>, String> {
+    let lignes: Vec<LignePdf<'_>> = donnees
+        .lignes
+        .iter()
+        .map(|l| LignePdf {
+            libelle: &l.libelle,
+            debours: l.debours,
+            montant_ht_centimes: l.montant_ht_centimes,
+        })
+        .collect();
+    pdf_facturx::generer_pdf_a3b(&pdf_facturx::DonneesPdf {
+        cii_xml,
+        numero: donnees.numero,
+        avoir: donnees.avoir,
+        reference_origine: donnees.reference_origine,
+        objet: donnees.objet.as_deref(),
+        date_emission: donnees.date_emission,
+        date_echeance: donnees.date_echeance,
+        vendeur: &donnees.mentions.vendeur,
+        acheteur: &donnees.mentions.acheteur,
+        lignes: &lignes,
+        taux_bp: donnees.taux_bp,
+        tva_centimes: donnees.tva_centimes,
+        ttc_centimes: donnees.ttc_centimes,
+        deja_paye_centimes: donnees.mentions.deja_paye_centimes,
+    })
+}
+
+/// CII d'une facture validée, régénéré depuis la base (sans toucher aux artefacts stockés).
+pub async fn cii_depuis_base(pool: &sqlx::PgPool, id: Uuid) -> Result<String, ApiError> {
+    Ok(cii_depuis_donnees(&lire_donnees_facture(pool, id).await?))
+}
+
+/// PDF d'une facture validée, régénéré depuis la base (sans toucher aux artefacts stockés).
+pub async fn pdf_depuis_base(pool: &sqlx::PgPool, id: Uuid) -> Result<Vec<u8>, ApiError> {
+    let donnees = lire_donnees_facture(pool, id).await?;
+    tokio::task::spawn_blocking(move || {
+        let xml = cii_depuis_donnees(&donnees);
+        pdf_depuis_donnees(&donnees, &xml)
+    })
+    .await
+    .map_err(|_| ApiError::internal("tâche PDF"))?
+    .map_err(|err| ApiError::internal(format!("PDF Factur-X : {err}")))
 }
 
 async fn assurer_artefacts(
@@ -744,31 +1107,11 @@ async fn assurer_artefacts(
     if existe > 0 {
         return Ok(());
     }
-    let facture = facture_validee(state, cabinet_id, utilisateur_id, id).await?;
-    let xml = construire_cii(state, id, &facture).await?;
-    let numero = facture.numero.unwrap_or(0);
-    let libelle = sqlx::query_as::<_, (String,)>(
-        "SELECT libelle FROM facture_lignes WHERE facture_id = $1 ORDER BY id LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("ligne"))?
-    .map(|row| row.0)
-    .unwrap_or_else(|| "Honoraires".to_owned());
-    let ht = facture.montant_ht_centimes;
-    let tva = facture.montant_tva_centimes;
-    let ttc = facture.montant_ttc_centimes;
-    let xml_clone = xml.clone();
-    let pdf = tokio::task::spawn_blocking(move || {
-        pdf_facturx::generer_pdf_a3b(&pdf_facturx::DonneesPdf {
-            cii_xml: &xml_clone,
-            numero,
-            libelle: &libelle,
-            ht_centimes: ht,
-            tva_centimes: tva,
-            ttc_centimes: ttc,
-        })
+    facture_validee(state, cabinet_id, utilisateur_id, id).await?;
+    let donnees = lire_donnees_facture(&state.pool, id).await?;
+    let (xml, pdf) = tokio::task::spawn_blocking(move || {
+        let xml = cii_depuis_donnees(&donnees);
+        pdf_depuis_donnees(&donnees, &xml).map(|pdf| (xml, pdf))
     })
     .await
     .map_err(|_| ApiError::internal("tâche PDF"))?
@@ -812,8 +1155,18 @@ async fn charger(
     cabinet_id: Uuid,
     id: Uuid,
 ) -> Result<FactureResponse, ApiError> {
-    let row = sqlx::query_as::<_, (String, Option<i64>, i64, i64, i64)>(
-        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes FROM factures WHERE id = $1 AND cabinet_id = $2",
+    type Ligne = (
+        String,
+        Option<i64>,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<time::Date>,
+        Option<time::Date>,
+    );
+    let row = sqlx::query_as::<_, Ligne>(
+        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance FROM factures WHERE id = $1 AND cabinet_id = $2",
     )
     .bind(id)
     .bind(cabinet_id)
@@ -821,6 +1174,14 @@ async fn charger(
     .await
     .map_err(|_| ApiError::internal("lecture facture"))?
     .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
+    let iso = |date: time::Date| {
+        format!(
+            "{:04}-{:02}-{:02}",
+            date.year(),
+            date.month() as u8,
+            date.day()
+        )
+    };
     Ok(FactureResponse {
         id,
         statut: row.0,
@@ -828,5 +1189,8 @@ async fn charger(
         montant_ht_centimes: row.2,
         montant_tva_centimes: row.3,
         montant_ttc_centimes: row.4,
+        objet: row.5,
+        date_emission: row.6.map(iso),
+        date_echeance: row.7.map(iso),
     })
 }
