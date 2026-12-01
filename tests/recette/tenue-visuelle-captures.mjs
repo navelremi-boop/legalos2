@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Captures Tenue visuelle : jour et nuit, 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440,
- * pour Dossiers, un dossier, Mails, Agenda, La journée, Temps, Réglages et Contacts
- * (liste avec fiche affichée, fiche d'une société, fiche d'une personne, création par SIREN),
- * soit 11 écrans × 2 thèmes × 3 tailles = 66 captures sous design/captures/tenue/.
+ * pour Dossiers, un dossier, Mails, Agenda, La journée, Temps, Réglages, Réglages (section « Identité du cabinet »,
+ * J8) et Contacts (liste avec fiche affichée, fiche d'une société, fiche d'une personne, création par SIREN),
+ * soit 12 écrans × 2 thèmes × 3 tailles = 72 captures sous design/captures/tenue/.
  * Usage : node tests/recette/tenue-visuelle-captures.mjs
  * Prérequis : l'instance de démonstration (port 8188) chargée par `node tests/recette/tenue-demo.mjs`.
  * Création par SIREN : le registre n'est jamais le service public. Un petit serveur local répond avec une société
@@ -40,6 +40,12 @@ const ECRANS = [
   { id: "journee", nav: "nav-journee", testid: "ecran-journee" },
   { id: "temps", menu: "menu-compte-temps", testid: "ecran-temps" },
   { id: "reglages", menu: "menu-reglages", testid: "ecran-reglages" },
+  {
+    id: "reglages-identite",
+    menu: "menu-reglages",
+    section: "reglages-section-identite-cabinet",
+    testid: "identite-cabinet-complete",
+  },
   { id: "contacts-liste", nav: "nav-contacts", testid: "ecran-contacts", contacts: "liste" },
   { id: "contacts-societe", nav: "nav-contacts", testid: "ecran-contacts", contacts: "societe" },
   { id: "contacts-personne", nav: "nav-contacts", testid: "ecran-contacts", contacts: "personne" },
@@ -195,6 +201,10 @@ async function aller(ecran) {
     await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
     await attendre(ecran.menu, `Boolean(document.querySelector("[data-testid=${ecran.menu}]"))`, 5_000);
     await evaluate(send, `document.querySelector("[data-testid=${ecran.menu}]")?.click()`);
+    if (ecran.section) {
+      await attendre(ecran.section, `Boolean(document.querySelector("[data-testid=${ecran.section}]"))`, 10_000);
+      await evaluate(send, `document.querySelector("[data-testid=${ecran.section}]")?.click()`);
+    }
   } else {
     await evaluate(send, `document.querySelector("[data-testid=${ecran.nav}]")?.click()`);
   }

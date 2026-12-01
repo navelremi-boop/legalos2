@@ -9,6 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const demoApi = process.env.LEGALOS_DEMO_API ?? "http://127.0.0.1:8188/api";
 const recetteApi = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -42,6 +43,44 @@ function sql(requete) {
       else reject(new Error(erreur.slice(0, 200) || `psql ${code}`));
     });
   });
+}
+
+/**
+ * Identité du cabinet de démonstration (Réglages, section « Identité du cabinet ») : valeurs d'essai dont les clés de
+ * contrôle sont calculées. Rien n'est écrit si l'identité est déjà complète.
+ */
+async function assurerIdentite() {
+  const entetes = { authorization: `Bearer ${jeton}`, "content-type": "application/json" };
+  const lecture = await fetch(`${demoApi}/cabinet/identite`, { headers: entetes });
+  if (!lecture.ok) fail(`/cabinet/identite → ${lecture.status}`);
+  const actuelle = await lecture.json();
+  if (actuelle.complete === true) {
+    ok("identité du cabinet déjà complète");
+    return;
+  }
+  const siren = sirenDepuis(90_000_021);
+  const ecriture = await fetch(`${demoApi}/cabinet/identite`, {
+    method: "PATCH",
+    headers: entetes,
+    body: JSON.stringify({
+      base_revision: actuelle.revision,
+      idempotence_cle: "tenue-demo-identite",
+      denomination: "Cabinet Vasseur et associés",
+      forme_juridique: "SELARL",
+      siren,
+      numero_tva: tvaFr(siren),
+      adresse_ligne: "14 quai de la Pêcherie",
+      code_postal: "69001",
+      ville: "Lyon",
+      pays: "FR",
+      iban: ibanFr("12345678901234567890123"),
+      bic: "DEMOFRPP",
+      delai_paiement_jours: 30,
+      mentions_paiement: "Pénalités de retard : trois fois le taux d'intérêt légal.",
+    }),
+  });
+  if (!ecriture.ok) fail(`identité du cabinet → ${ecriture.status} ${(await ecriture.text()).slice(0, 180)}`);
+  ok("identité du cabinet de démonstration renseignée");
 }
 
 const NOMS = [
@@ -106,6 +145,7 @@ if (presents >= NOMS.length) {
   ok(`jeu déjà chargé (${presents} dossiers)`);
 }
 const jeton = await demoAccessToken(demoApi, "tenue-demo");
+await assurerIdentite();
 await assurerMails();
 await assurerContacts();
 if (presents >= NOMS.length) process.exit(0);
