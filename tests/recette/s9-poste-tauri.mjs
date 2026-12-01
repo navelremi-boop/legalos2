@@ -324,14 +324,6 @@ const identiteSaisie = {
 async function renseignerIdentiteDansReglages(send) {
   await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
   await attendreDom(send, `Boolean(document.querySelector("[data-testid=menu-reglages]"))`, 10_000, "entrée Réglages du menu");
-  // Réglages se rejoint par le menu du compte : l'entrée n'existe dans le DOM qu'une fois le menu ouvert.
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-  await attendreDom(
-    send,
-    `Boolean(document.querySelector("[data-testid=menu-reglages]"))`,
-    10_000,
-    "entrée Réglages du menu du compte",
-  );
   await evaluate(send, `document.querySelector("[data-testid=menu-reglages]")?.click()`);
   await attendreDom(
     send,
@@ -368,6 +360,14 @@ async function renseignerIdentiteDansReglages(send) {
         "",
     );
     throw new Error(`${error instanceof Error ? error.message : String(error)} (${message})`);
+  }
+  // Contrôle visuel facultatif : LEGALOS_CAPTURE_IDENTITE=<fichier.png> enregistre la section telle qu'affichée.
+  const fichierCapture = process.env.LEGALOS_CAPTURE_IDENTITE;
+  if (fichierCapture) {
+    await sleep(400);
+    const capture = await send("Page.captureScreenshot", { format: "png" });
+    if (!capture.result?.data) fail("capture de la section Identité du cabinet absente");
+    writeFileSync(fichierCapture, Buffer.from(capture.result.data, "base64"));
   }
 }
 
