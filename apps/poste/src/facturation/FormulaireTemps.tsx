@@ -16,6 +16,16 @@ import {
 } from "@/facturation/ecrireTemps";
 import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
 import { getPowerSyncDatabase } from "@/sync/database";
+import { messageErreurHttp } from "@/messagerie/erreursHttp";
+
+/** Corps JSON d'une réponse, ou null s'il est vide ou illisible. */
+async function lireJson(reponse: Response): Promise<unknown> {
+  try {
+    return await reponse.json();
+  } catch {
+    return null;
+  }
+}
 
 function champ(form: FormData, nom: string): string {
   const valeur = form.get(nom);
@@ -202,21 +212,20 @@ export function FormulaireTemps({
       }),
     });
     if (!cree.ok) {
-      const texte = await cree.text();
-      if (texte.includes("Dossier introuvable") || cree.status === 400 || cree.status === 404) {
-        setMessage(fr("Dossier introuvable — validation refusée."));
-        return;
-      }
-      setMessage(fr("Brouillon refusé."));
+      // Le serveur nomme la cause en français (dossier introuvable, client à désigner, objet trop long…).
+      setMessage(fr(messageErreurHttp(cree.status, await lireJson(cree))));
       return;
     }
     const validee = await fetch(apiUrl(instanceUrl, `/factures/${brouillon.factureId}/valider`), {
       method: "POST",
       headers: entetes,
     });
-    const corps = (await validee.json()) as { numero?: number };
-    if (!validee.ok || typeof corps.numero !== "number") {
-      setMessage(fr("Validation refusée."));
+    const corps = await lireJson(validee);
+    const numero = (corps as { numero?: unknown } | null)?.numero;
+    if (!validee.ok || typeof numero !== "number") {
+      // Identité du cabinet incomplète, fiche du client à compléter, client absent ou multiple : le message du serveur
+      // dit quoi renseigner, et où.
+      setMessage(fr(messageErreurHttp(validee.status, corps)));
       return;
     }
     const xml = await fetch(apiUrl(instanceUrl, `/factures/${brouillon.factureId}/cii`), {
@@ -229,11 +238,11 @@ export function FormulaireTemps({
     }
     const database = await getPowerSyncDatabase();
     await database.execute("UPDATE brouillons_facture SET numero = ? WHERE id = ?", [
-      corps.numero,
+      numero,
       brouillon.factureId,
     ]);
     setCii(texte);
-    setMessage(`numéro ${String(corps.numero)}`);
+    setMessage(`numéro ${String(numero)}`);
   }
 
   return (
