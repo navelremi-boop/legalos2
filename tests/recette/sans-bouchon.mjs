@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 const racine = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
 const RACINES = ["apps", "crates", "instance", "xtask", "scripts"];
-const EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".sql", ".typ", ".sh"]);
+const EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".sql", ".typ", ".sh", ".yaml", ".yml", ".toml"]);
 const DOSSIERS_IGNORES = new Set(["node_modules", "target", ".git", ".worktrees"]);
 
 const EXCLUSIONS = [
@@ -241,6 +241,9 @@ function essaiNegatif() {
       "crates/x/src/iban.rs": "pub const IBAN: &str = \"FR7630006000011234567890189\";\n",
       "crates/x/src/iban_espaces.rs": "pub const IBAN: &str = \"FR76 3000 6000 0112 3456 7890 189\";\n",
       "crates/x/src/litteral_brut.rs": "pub const X: &str = r#\"<id>FR32123456789</id>\"#;\n",
+      "instance/x/regles.yaml": "iban: \"FR7630006000011234567890189\"\n",
+      "instance/x/mot.yml": "# stub de la plateforme\nchamp: 1\n",
+      "crates/x/config.toml": "siren = \"123456789\"\n",
       "crates/x/src/apres_tests.rs":
         "#[cfg(test)]\nmod tests {\n    fn a() { let _ = \"{\"; }\n}\n\npub fn production() { todo!() }\n",
     };
@@ -259,6 +262,8 @@ function essaiNegatif() {
         "pub fn a() -> i64 { 123_456_789 + 1234567890 }\n// numéro 12345 et FR plus tard\npub const UUID: &str = \"0195f5a0-1234-7000-8000-000000000001\";\n",
       "crates/x/src/duree_de_vie.rs":
         "pub fn a<'a>(x: &'a str) -> &'a str { x }\n#[cfg(test)]\nmod tests { fn b() { let c = '{'; } }\n",
+      "instance/demo/regles.yaml": "iban: \"FR7630006000011234567890189\"\n",
+      "instance/x/propre.yaml": "colonnes: [id, cabinet_id]\nversion: \"0195f5a0-1234-7000-8000-000000000001\"\n",
       "node_modules/m/index.js": "// TODO\n",
       "crates/x/target/debug/a.rs": "todo!()\n",
       ".worktrees/branche/crates/x/src/lib.rs": "todo!()\n",
