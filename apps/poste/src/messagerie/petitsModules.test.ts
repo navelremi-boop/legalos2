@@ -27,6 +27,14 @@ describe("réponse à une invitation : message d'erreur en français", () => {
     assert.equal(messageEchecReponse(401, null), "La session a expiré. Reconnectez-vous.");
     assert.equal(messageErreurHttp(403, null), "Vous n'avez pas le droit de faire cela.");
   });
+
+  it("validation de facture refusée : le message du serveur nomme les champs, quel que soit le statut", () => {
+    const corps = { code: "validation", message: "Identité du cabinet incomplète : IBAN, BIC." };
+    for (const statut of [400, 404, 409, 422]) {
+      assert.equal(messageErreurHttp(statut, corps), "Identité du cabinet incomplète : IBAN, BIC.");
+    }
+    assert.equal(messageErreurHttp(400, { message: "  " }), "Le serveur n'a pas pu répondre.");
+  });
 });
 
 describe("expéditeurs et destinataires", () => {

@@ -6,7 +6,7 @@
  *   - les mots « stub », « TODO », « FIXME », « bouchon », « fictif », « fictive » (commentaires compris) ;
  *   - un littéral de chaîne qui a la forme d'un n° de TVA français, d'un SIREN, d'un SIRET ou d'un IBAN.
  *
- * Périmètre : fichiers de code (.rs, .ts, .tsx, .js, .mjs, .sql, .typ, .sh) sous apps/, crates/, instance/, xtask/ et
+ * Périmètre : fichiers de code (.rs, .ts, .tsx, .js, .mjs, .sql, .typ, .sh) et de configuration (.yaml, .yml, .toml) sous apps/, crates/, instance/, xtask/ et
  * scripts/. Hors périmètre, sans exception de motif :
  *   - tout fichier de test : dossiers `tests/` ou `__tests__/`, fichiers `*.test.*` et `*.spec.*`, et en Rust le bloc
  *     qui suit `#[cfg(test)]` (module de tests, délimité par accolades, pas « jusqu'à la fin du fichier ») ;
