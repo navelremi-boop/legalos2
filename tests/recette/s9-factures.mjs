@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -269,33 +270,6 @@ if (brouillonTemps.numero !== null) fail("brouillon synchronisé a déjà un num
 console.log("s9: taux paramétrable, HT calculé, numéro nul sur brouillon sync");
 
 // ---------- identité du cabinet et fiches des clients : valeurs d'essai, clés de contrôle calculées ----------
-function luhnValide(chiffres) {
-  let somme = 0;
-  [...chiffres].reverse().forEach((c, i) => {
-    let n = Number(c);
-    if (i % 2 === 1) {
-      n *= 2;
-      if (n > 9) n -= 9;
-    }
-    somme += n;
-  });
-  return somme % 10 === 0;
-}
-function sirenDepuis(prefixe) {
-  const base = String(prefixe).padStart(8, "0");
-  for (let d = 0; d < 10; d += 1) if (luhnValide(`${base}${d}`)) return `${base}${d}`;
-  throw new Error("aucun chiffre de contrôle");
-}
-function tvaFr(siren) {
-  const cle = (12 + 3 * (Number(siren) % 97)) % 97;
-  return `FR${String(cle).padStart(2, "0")}${siren}`;
-}
-function ibanFr(bban) {
-  const converti = `${bban}FR00`.replace(/[A-Z]/g, (l) => String(l.charCodeAt(0) - 55));
-  let reste = 0;
-  for (const c of converti) reste = (reste * 10 + Number(c)) % 97;
-  return `FR${String(98 - reste).padStart(2, "0")}${bban}`;
-}
 function parisAujourdhui() {
   return new Intl.DateTimeFormat("fr-CA", {
     timeZone: "Europe/Paris",

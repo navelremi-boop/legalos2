@@ -2,6 +2,8 @@
 /**
  * S9 — temps saisi dans l'app Tauri sur un dossier existant, brouillon local sans numéro,
  * taux paramétrable ; validation en ligne sans créer de dossier.
+ * J8 : l'identité du cabinet (vendeur) se renseigne dans Réglages, section « Identité du cabinet », et la
+ * facture se valide ensuite pour le client unique du dossier (fiche de l'Annuaire).
  */
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -10,6 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken, demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const poste = join(root, "apps/poste");
@@ -238,6 +241,136 @@ print(json.dumps(rows))`,
   });
 }
 
+async function appelApi(chemin, jeton, methode, corps) {
+  const reponse = await fetch(`${api}${chemin}`, {
+    method: methode,
+    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
+    body: corps === undefined ? undefined : JSON.stringify(corps),
+  });
+  const texte = await reponse.text();
+  if (!reponse.ok) fail(`${methode} ${chemin} → ${reponse.status} ${texte.slice(0, 200)}`);
+  return texte ? JSON.parse(texte) : {};
+}
+
+function sqlServeur(requete) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "docker",
+      [
+        "compose",
+        "-f",
+        "instance/docker-compose.yml",
+        "--env-file",
+        ".env",
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-U",
+        "legalos",
+        "-d",
+        "legalos",
+        "-tAc",
+        requete,
+      ],
+      { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => {
+      out += c.toString();
+    });
+    child.stderr.on("data", (c) => {
+      err += c.toString();
+    });
+    child.on("exit", (code) => {
+      if (code === 0) resolve(out.trim());
+      else reject(new Error(err.slice(-300) || "psql"));
+    });
+  });
+}
+
+async function attendreDom(send, expression, delaiMs, libelle) {
+  const debut = Date.now();
+  while (Date.now() - debut < delaiMs) {
+    if (await evaluate(send, expression)) return;
+    await sleep(250);
+  }
+  const presents = await evaluate(
+    send,
+    `JSON.stringify([...document.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")).slice(0, 40))`,
+  );
+  throw new Error(`${libelle} absent (data-testid présents : ${String(presents)})`);
+}
+
+/** Valeurs d'essai de l'identité du cabinet, saisies dans Réglages. */
+const sirenCabinet = sirenDepuis(90_000_011);
+const identiteSaisie = {
+  denomination: "Cabinet de recette poste",
+  forme_juridique: "SELARL",
+  siren: sirenCabinet,
+  numero_tva: tvaFr(sirenCabinet),
+  adresse_ligne: "10 rue de la Recette",
+  code_postal: "75008",
+  ville: "Paris",
+  pays: "FR",
+  iban: ibanFr("98765432109876543210987"),
+  bic: "RECEFRPP",
+  delai_paiement_jours: "30",
+  mentions_paiement: "Pénalités de retard : trois fois le taux d'intérêt légal.",
+};
+
+/** Réglages, section « Identité du cabinet » : les mentions manquantes s'affichent, la saisie les complète. */
+async function renseignerIdentiteDansReglages(send) {
+  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
+  await attendreDom(send, `Boolean(document.querySelector("[data-testid=menu-reglages]"))`, 10_000, "entrée Réglages du menu");
+  // Réglages se rejoint par le menu du compte : l'entrée n'existe dans le DOM qu'une fois le menu ouvert.
+  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
+  await attendreDom(
+    send,
+    `Boolean(document.querySelector("[data-testid=menu-reglages]"))`,
+    10_000,
+    "entrée Réglages du menu du compte",
+  );
+  await evaluate(send, `document.querySelector("[data-testid=menu-reglages]")?.click()`);
+  await attendreDom(
+    send,
+    `Boolean(document.querySelector("[data-testid=reglages-section-identite-cabinet]"))`,
+    30_000,
+    "section Identité du cabinet",
+  );
+  await evaluate(send, `document.querySelector("[data-testid=reglages-section-identite-cabinet]")?.click()`);
+  await attendreDom(
+    send,
+    `Boolean(document.querySelector("[data-testid=identite-cabinet-manquants]"))`,
+    30_000,
+    "liste des mentions manquantes",
+  );
+  const manquants = String(
+    (await evaluate(send, `document.querySelector("[data-testid=identite-cabinet-manquants]")?.textContent ?? ""`)) ??
+      "",
+  );
+  if (!manquants.includes("IBAN")) fail(`mentions manquantes sans IBAN (${manquants})`);
+  for (const [champ, valeur] of Object.entries(identiteSaisie)) {
+    await setField(send, `identite-cabinet-${champ}`, valeur);
+  }
+  await evaluate(send, `document.querySelector("[data-testid=identite-cabinet-formulaire]")?.requestSubmit()`);
+  try {
+    await attendreDom(
+      send,
+      `Boolean(document.querySelector("[data-testid=identite-cabinet-complete]"))`,
+      30_000,
+      "identité complète",
+    );
+  } catch (error) {
+    const message = String(
+      (await evaluate(send, `document.querySelector("[data-testid=identite-cabinet-message]")?.textContent ?? ""`)) ??
+        "",
+    );
+    throw new Error(`${error instanceof Error ? error.message : String(error)} (${message})`);
+  }
+}
+
 function lireSqlite() {
   return Promise.all([
     sqliteLocal(
@@ -266,6 +399,49 @@ const creation = await fetch(`${api}/dossiers`, {
   }),
 });
 if (!creation.ok) fail(`création dossier ${creation.status}`);
+// J8 : le client unique du dossier est une fiche de l'Annuaire (SIREN, n° de TVA, adresse du siège) ; l'identité
+// du cabinet est vidée de son IBAN pour que la saisie dans Réglages soit nécessaire.
+{
+  const sirenClient = sirenDepuis(90_000_601);
+  const contactId = randomUUID();
+  await appelApi("/contacts", jeton, "POST", {
+    id: contactId,
+    idempotence_cle: `${contactId}:contact`,
+    nature: "morale",
+    nom: `Société Poste ${String(Date.now()).slice(-6)}`,
+    siren: sirenClient,
+    numero_tva: tvaFr(sirenClient),
+    type_client: "professionnel",
+  });
+  const coordonneeId = randomUUID();
+  await appelApi(`/contacts/${contactId}/coordonnees`, jeton, "POST", {
+    id: coordonneeId,
+    idempotence_cle: `${coordonneeId}:coordonnee`,
+    genre: "adresse",
+    usage: "siege",
+    valeur: "12 avenue Foch\n69006 Lyon",
+    principale: true,
+  });
+  const qualiteClient = await sqlServeur(
+    `SELECT id FROM qualites WHERE code = 'client' AND cabinet_id = (SELECT cabinet_id FROM dossiers WHERE id = '${dossierId}')`,
+  );
+  if (!/^[0-9a-f-]{36}$/.test(qualiteClient)) fail(`qualité client introuvable (${qualiteClient})`);
+  const intervenantId = randomUUID();
+  await appelApi(`/dossiers/${dossierId}/intervenants`, jeton, "POST", {
+    id: intervenantId,
+    idempotence_cle: `${intervenantId}:intervenant`,
+    contact_id: contactId,
+    qualite_id: qualiteClient,
+  });
+  const profil = await appelApi("/moi/profil", jeton, "GET");
+  if (profil.role !== "administrateur") fail("le compte de recette n'est pas administrateur du cabinet");
+  const identite = await appelApi("/cabinet/identite", jeton, "GET");
+  await appelApi("/cabinet/identite", jeton, "PATCH", {
+    base_revision: identite.revision,
+    idempotence_cle: `s9-poste-${randomUUID()}`,
+    iban: null,
+  });
+}
 const tauxId = randomUUID();
 await fetch(`${api}/taux-horaires`, {
   method: "POST",
@@ -299,6 +475,12 @@ try {
     await sleep(1000);
   }
   if (!syncOk) fail(`dossier non synchronisé en SQLite locale (${dossierId})`);
+
+  await renseignerIdentiteDansReglages(send);
+  const identiteServeur = await appelApi("/cabinet/identite", jeton, "GET");
+  if (identiteServeur.complete !== true || identiteServeur.iban !== identiteSaisie.iban) {
+    fail("identité saisie dans Réglages absente ou incomplète côté serveur");
+  }
 
   // Remonter le panneau pour forcer le rechargement de FormulaireTemps.
   await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
@@ -387,7 +569,7 @@ try {
     fail(`numéro local resté vide (${brouillonApres})`);
   }
   console.log(
-    "s9-poste: OK — dossier existant, taux paramétrable, brouillon sync sans numéro, puis numéro serveur",
+    "s9-poste: OK — identité du cabinet saisie dans Réglages, dossier existant, taux paramétrable, brouillon sync sans numéro, puis numéro serveur",
   );
   ws.close();
 } catch (error) {
