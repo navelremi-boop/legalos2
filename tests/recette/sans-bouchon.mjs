@@ -21,6 +21,13 @@
  * Aucun référentiel de codes ne porte aujourd'hui de littéral de ces formes : s'il en apparaît un, il se déclare ici
  * avec sa justification, après décision de l'architecte.
  *
+ * Les fichiers de GALERIE ne sont pas contrôlés, mais aucun fichier de production ne peut en dépendre : le script échoue
+ * si un fichier de production (hors tests, hors GALERIE) importe un fichier de GALERIE, par `import`, `export … from`,
+ * `import()` ou `require()` (spécificateurs relatifs ou `@/`). Seuls les `import()` listés un à un dans
+ * IMPORTS_DYNAMIQUES_AUTORISES échappent à la règle : la galerie chargée à la demande en développement, dont l'absence du
+ * bundle distribué est prouvée par `galerie-absente.mjs`. L'identifiant du cabinet, par exemple, ne vient jamais d'une
+ * constante de démonstration (voir `apps/poste/src/lib/session/cabinetCourant.ts`).
+ *
  * Essai négatif : avant de contrôler le dépôt, le script contrôle un arbre factice qui contient chaque défaut et chaque
  * cas toléré, et exige de les voir ou de ne pas les voir.
  *
@@ -28,7 +35,7 @@
  */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -50,6 +57,15 @@ const GALERIE = [
   "apps/poste/src/screens/journeeDemo.ts",
   "apps/poste/src/sync/demoCabinet.ts",
 ];
+/** `import()` d'un fichier de GALERIE toléré depuis un fichier de production : [importeur, fichier de GALERIE]. */
+const IMPORTS_DYNAMIQUES_AUTORISES = [
+  ["apps/poste/src/main.tsx", "apps/poste/src/screens/GalerieDemo.tsx"],
+  ["apps/poste/src/coque/CoqueApp.tsx", "apps/poste/src/screens/GalerieDemo.tsx"],
+];
+const EXTENSIONS_IMPORT = new Set([".ts", ".tsx", ".js", ".mjs"]);
+const SUFFIXES_RESOLUTION = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx"];
+/** Racine de l'alias `@/` (tsconfig et vite du poste). */
+const RACINE_ALIAS = "apps/poste/src/";
 
 const MOTS = [
   [/\btodo!\s*[([{]/, "todo!()"],
@@ -168,6 +184,37 @@ function litteraux(texte) {
   return trouves;
 }
 
+/** Spécificateurs d'import d'un fichier TypeScript ou JavaScript, avec leur ligne et leur nature (statique ou dynamique). */
+function imports(source) {
+  // Lignes entièrement en commentaire (`//`, `/*`, ` * `) écartées ; les numéros de ligne restent ceux du fichier.
+  const texte = source
+    .split("\n")
+    .map((l) => (/^\s*(\/\/|\/\*|\*)/.test(l) ? "" : l))
+    .join("\n");
+  const trouves = [];
+  const motifs = [
+    [/\b(?:import|export)\s+(?:type\s+)?(?:[^'"`;]*?\sfrom\s*)?["']([^"']+)["']/g, false],
+    [/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g, true],
+    [/\brequire\s*\(\s*["']([^"']+)["']\s*\)/g, false],
+  ];
+  for (const [motif, dynamique] of motifs) {
+    let m;
+    while ((m = motif.exec(texte)) !== null) {
+      trouves.push({ specifieur: m[1], dynamique, ligne: texte.slice(0, m.index).split("\n").length });
+    }
+  }
+  return trouves;
+}
+
+/** Fichier de GALERIE désigné par un spécificateur relatif ou `@/`, ou `null`. */
+function fichierGalerieVise(depuis, specifieur, galerie) {
+  let chemin;
+  if (specifieur.startsWith("@/")) chemin = RACINE_ALIAS + specifieur.slice(2);
+  else if (specifieur.startsWith(".")) chemin = posix.normalize(posix.join(posix.dirname(depuis), specifieur));
+  else return null;
+  return SUFFIXES_RESOLUTION.map((s) => chemin + s).find((c) => galerie.includes(c)) ?? null;
+}
+
 function* fichiers(base, dossier) {
   for (const nom of readdirSync(dossier)) {
     if (DOSSIERS_IGNORES.has(nom) || nom.startsWith("dist")) continue;
@@ -182,7 +229,12 @@ function* fichiers(base, dossier) {
 }
 
 /** Contrôle un arbre ; renvoie la liste des défauts « fichier:ligne motif ». */
-export function controler(base, exclusions = EXCLUSIONS, galerie = GALERIE) {
+export function controler(
+  base,
+  exclusions = EXCLUSIONS,
+  galerie = GALERIE,
+  dynamiquesAutorises = IMPORTS_DYNAMIQUES_AUTORISES,
+) {
   const defauts = [];
   for (const dossierRacine of RACINES) {
     let existe = true;
@@ -196,6 +248,14 @@ export function controler(base, exclusions = EXCLUSIONS, galerie = GALERIE) {
       if (estTest(rel) || galerie.includes(rel) || exclusions.some((e) => rel.startsWith(e))) continue;
       let texte = readFileSync(chemin, "utf8");
       if (rel.endsWith(".rs")) texte = retirerBlocsDeTest(texte);
+      if (EXTENSIONS_IMPORT.has(rel.slice(rel.lastIndexOf(".")))) {
+        for (const { specifieur, dynamique, ligne } of imports(texte)) {
+          const vise = fichierGalerieVise(rel, specifieur, galerie);
+          if (vise === null) continue;
+          if (dynamique && dynamiquesAutorises.some(([de, vers]) => de === rel && vers === vise)) continue;
+          defauts.push(`${rel}:${ligne} import d'un fichier de GALERIE depuis la production — ${specifieur}`);
+        }
+      }
       texte.split("\n").forEach((ligne, k) => {
         for (const [motif, nom] of MOTS) {
           if (motif.test(ligne)) defauts.push(`${rel}:${k + 1} ${nom} — ${ligne.trim().slice(0, 100)}`);
@@ -246,6 +306,18 @@ function essaiNegatif() {
       "crates/x/config.toml": "siren = \"123456789\"\n",
       "crates/x/src/apres_tests.rs":
         "#[cfg(test)]\nmod tests {\n    fn a() { let _ = \"{\"; }\n}\n\npub fn production() { todo!() }\n",
+      // Import d'un fichier de GALERIE depuis la production, sous toutes ses formes.
+      "apps/poste/src/ecran_alias.tsx": "import { DEMO_CABINET_ID } from \"@/sync/demoCabinet\";\nexport const x = DEMO_CABINET_ID;\n",
+      "apps/poste/src/sync/relatif.ts": "import { DEMO_CABINET_ID } from \"./demoCabinet.ts\";\nexport const x = DEMO_CABINET_ID;\n",
+      "apps/poste/src/lib/remonte.ts": "import { DEMO_CABINET_ID } from \"../sync/demoCabinet\";\nexport const x = DEMO_CABINET_ID;\n",
+      "apps/poste/src/sync/reexport.ts": "export { DEMO_CABINET_ID } from \"./demoCabinet\";\n",
+      "apps/poste/src/sync/multiligne.ts": "import {\n  DEMO_CABINET_ID,\n  type Autre,\n} from '@/sync/demoCabinet';\nexport const x = DEMO_CABINET_ID;\n",
+      "apps/poste/src/sync/effet.ts": "import \"@/sync/demoCabinet\";\n",
+      "apps/poste/src/sync/dynamique.ts": "export const charger = () => import(\"@/sync/demoCabinet\");\n",
+      "apps/poste/src/screens/Autre.tsx": "export const g = () => import(\"@/screens/GalerieDemo\");\n",
+      "apps/poste/src/sync/commonjs.js": "const { DEMO_CABINET_ID } = require(\"./demoCabinet.ts\");\n",
+      "apps/poste/src/coque/Statique.tsx": "import { GalerieDemo } from \"@/screens/GalerieDemo\";\nexport const g = GalerieDemo;\n",
+      "apps/poste/src/coque/chrono/Chrono.tsx": "import { CHRONO_DEMO } from \"./donneesDemo\";\nexport const c = CHRONO_DEMO;\n",
     };
     const toleres = {
       "crates/x/src/tests_en_fin.rs":
@@ -258,6 +330,14 @@ function essaiNegatif() {
       "instance/demo/seed.sql": "INSERT INTO cabinets VALUES ('Cabinet fictif', 'FR32123456789');\n",
       "instance/simulateur-pa/serveur.mjs": "// Données fictives\nconst iban = 'FR7630006000011234567890189';\n",
       "apps/poste/src/sync/demoCabinet.ts": "/** Cabinet fictif */\n",
+      // La galerie se sert de ses propres fichiers ; les tests peuvent les importer ; la galerie chargée à la demande
+      // en développement est déclarée ; un import sans rapport avec la galerie passe.
+      "apps/poste/src/screens/GalerieDemo.tsx": "import { DEMO_CABINET_ID } from \"@/sync/demoCabinet\";\nexport const x = DEMO_CABINET_ID;\n",
+      "apps/poste/src/sync/cabinet.test.ts": "import { DEMO_CABINET_ID } from \"./demoCabinet.ts\";\nexport const x = DEMO_CABINET_ID;\n",
+      "apps/poste/src/main.tsx": "export const monter = async () => (await import(\"@/screens/GalerieDemo\")).GalerieDemo;\n",
+      "apps/poste/src/coque/CoqueApp.tsx": "export const G = () => import(\"@/screens/GalerieDemo\").then((m) => m.GalerieDemo);\n",
+      "apps/poste/src/sync/cabinetCourant.ts": "import { resoudre } from \"@/lib/session/cabinetCourant\";\nimport { autre } from \"./demoCabinetBis\";\nexport const x = [resoudre, autre];\n",
+      "apps/poste/src/sync/commentaire.ts": "// import { DEMO_CABINET_ID } from \"@/sync/demoCabinet\" : interdit en production\nexport const x = 1;\n",
       "crates/x/src/propre.rs":
         "pub fn a() -> i64 { 123_456_789 + 1234567890 }\n// numéro 12345 et FR plus tard\npub const UUID: &str = \"0195f5a0-1234-7000-8000-000000000001\";\n",
       "crates/x/src/duree_de_vie.rs":

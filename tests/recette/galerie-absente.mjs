@@ -51,6 +51,8 @@ const INTERDITS = [
   "galerie-commandes",
   "galerie-scene",
   "?galerie=1",
+  // Identifiant du cabinet de démonstration : l'identifiant du cabinet vient du jeton, jamais d'une constante.
+  "01950000-0000-7000-8000-000000000001",
   // Point d'extension de recette de la connexion OAuth (le « navigateur » de la recette) : jamais dans le bundle distribué.
   "__legalosRecette",
   "adressesOuvertes",

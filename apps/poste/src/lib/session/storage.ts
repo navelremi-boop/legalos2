@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { cabinetIdDepuisJeton, estIdentifiantCabinet } from "@/lib/session/cabinetCourant";
 
 const STORAGE_INSTANCE = "legalos.instance_url";
 const STORAGE_ACCOUNT_EMAIL = "legalos.account_email";
+const STORAGE_CABINET_ID = "legalos.cabinet_id";
 const LEGACY_ACCESS = "legalos.access_token";
 const LEGACY_REFRESH = "legalos.refresh_token";
 
@@ -40,8 +42,16 @@ export function loadSessionTokens(): {
   };
 }
 
+/** Identifiant du cabinet conservé avec la session (pas un secret) : reprise hors ligne sans jeton en mémoire. */
+export function loadCabinetId(): string | null {
+  const id = localStorage.getItem(STORAGE_CABINET_ID);
+  return estIdentifiantCabinet(id) ? id : null;
+}
+
 export async function saveSessionTokens(access: string, refresh: string): Promise<void> {
   accessToken = access;
+  const cabinetId = cabinetIdDepuisJeton(access);
+  if (cabinetId !== null) localStorage.setItem(STORAGE_CABINET_ID, cabinetId);
   purgeBrowserTokens();
   await invoke("keyring_store_refresh", { token: refresh });
 }
@@ -50,6 +60,7 @@ export async function clearSession(): Promise<void> {
   accessToken = null;
   purgeBrowserTokens();
   localStorage.removeItem(STORAGE_ACCOUNT_EMAIL);
+  localStorage.removeItem(STORAGE_CABINET_ID);
   await invoke("keyring_clear_refresh");
 }
 

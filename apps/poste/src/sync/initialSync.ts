@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
-import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
+import { MESSAGE_CABINET_INCONNU } from "@/lib/session/cabinetCourant";
+import { cabinetLocalPresent } from "@/sync/cabinetCourant";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 export type InitialSyncProgress = {
@@ -42,13 +43,11 @@ export async function runInitialSync(
     detail: "Téléchargement des données autorisées…",
   });
 
+  // Le cabinet attendu est celui du jeton (ou, à défaut, la seule ligne reçue) : jamais une constante.
+  // Attente bornée par l'échéance : « cabinet pas encore connu » ne boucle pas indéfiniment.
   const deadline = Date.now() + SYNC_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    const rows = await database.getAll<{ id: string }>(
-      "SELECT id FROM cabinets WHERE id = ? LIMIT 1",
-      [DEMO_CABINET_ID],
-    );
-    if (rows.length > 0) {
+    if (await cabinetLocalPresent()) {
       onProgress({
         phase: "termine",
         detail: "Synchronisation initiale terminée.",
@@ -60,5 +59,7 @@ export async function runInitialSync(
     });
   }
 
-  throw new Error("Délai dépassé : aucune donnée cabinet reçue depuis PowerSync");
+  throw new Error(
+    `Délai dépassé : aucune donnée du cabinet reçue du serveur de synchronisation. ${MESSAGE_CABINET_INCONNU}`,
+  );
 }

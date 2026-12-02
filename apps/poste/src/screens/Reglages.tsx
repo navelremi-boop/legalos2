@@ -16,6 +16,7 @@ import {
   enregistrerReferenceCabinet,
   type ApercuReference,
 } from "@/lib/referenceCabinet";
+import { MESSAGE_CABINET_INCONNU } from "@/lib/session/cabinetCourant";
 import { clearSession } from "@/lib/session/storage";
 import { PanneauIdentiteCabinet } from "@/identite/PanneauIdentiteCabinet";
 import { PanneauUtilisateurs } from "@/identite/PanneauUtilisateurs";
@@ -26,8 +27,8 @@ import { PanneauModeles } from "@/modeles/PanneauModeles";
 import { ConstructeurReference } from "@/screens/ConstructeurReference";
 import { PanneauQualites, type QualiteReglage } from "@/screens/PanneauQualites";
 import { sectionsVisibles } from "@/screens/sectionsReglages";
-import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
-import { getPowerSyncDatabase } from "@/sync/database";
+import { enregistrerIdentiteCabinet, lireCabinetReglages, lireEtatSynchro } from "@/sync/reglagesLocal";
+import { useCabinetCourant } from "@/sync/useCabinetCourant";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -47,6 +48,8 @@ type ReglagesProps = {
   qualitesDemo?: readonly QualiteReglage[];
   /** Galerie : membres du cabinet figés pour la rubrique Utilisateurs. */
   utilisateursDemo?: readonly ProfilMembre[];
+  /** Galerie seulement : cabinet imposé (aucune base locale derrière la galerie). */
+  cabinetIdDemo?: string;
 };
 
 function estRemise(valeur: string): valeur is RemiseAZero {
@@ -66,6 +69,7 @@ export function Reglages({
   messagerieDemo,
   qualitesDemo,
   utilisateursDemo,
+  cabinetIdDemo,
 }: ReglagesProps) {
   const [nom, setNom] = useState("");
   const [slug, setSlug] = useState("");
@@ -87,30 +91,19 @@ export function Reglages({
   );
   const baseNomRef = useRef("");
   const baseSlugRef = useRef("");
+  /** Cabinet du poste (jeton, session, ou seule ligne locale) ; `null` jusqu'à la première synchronisation. */
+  const cabinetCourant = useCabinetCourant();
+  const cabinetId = cabinetIdDemo ?? cabinetCourant;
 
   useEffect(() => {
     let stop = false;
     const tick = () => {
-      void getPowerSyncDatabase()
-        .then((database) =>
-          Promise.all([
-            database.getAll<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM journal_modifications WHERE conflit = 1",
-            ),
-            database.getAll<{ nom: string; slug: string }>(
-              "SELECT nom, slug FROM cabinets WHERE id = ? LIMIT 1",
-              [DEMO_CABINET_ID],
-            ),
-            database.getAll<{ message: string }>(
-              "SELECT message FROM refus_sync ORDER BY cree_le DESC LIMIT 1",
-            ),
-          ]),
-        )
-        .then(([conflitRows, cabinetRows, refusRows]) => {
+      void lireEtatSynchro(cabinetId)
+        .then((etat) => {
           if (stop) return;
-          setConflits(conflitRows[0]?.n ?? 0);
-          setRefusMessage(refusRows[0]?.message ?? null);
-          const cabinet = cabinetRows[0];
+          setConflits(etat.conflits);
+          setRefusMessage(etat.refus);
+          const cabinet = etat.cabinet;
           if (!cabinet) return;
           const nomBase = baseNomRef.current;
           const slugBase = baseSlugRef.current;
@@ -134,47 +127,37 @@ export function Reglages({
       stop = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [cabinetId]);
 
   useEffect(() => {
+    if (cabinetId === null) return;
     let stop = false;
-    void getPowerSyncDatabase()
-      .then((database) =>
-        database.getAll<{
-          nom: string;
-          slug: string;
-          reference_modele: string | null;
-          reference_remise_a_zero: string | null;
-        }>(
-          "SELECT nom, slug, reference_modele, reference_remise_a_zero FROM cabinets WHERE id = ? LIMIT 1",
-          [DEMO_CABINET_ID],
-        ),
-      )
-      .then((rows) => {
-        if (stop || rows.length === 0) return;
-        const nomLu = rows[0]?.nom ?? "";
-        const slugLu = rows[0]?.slug ?? "";
+    void lireCabinetReglages(cabinetId)
+      .then((ligne) => {
+        if (stop || ligne === null) return;
+        const nomLu = ligne.nom;
+        const slugLu = ligne.slug;
         setNom(nomLu);
         setSlug(slugLu);
         baseNomRef.current = nomLu;
         baseSlugRef.current = slugLu;
         setBaseNom(nomLu);
         setBaseSlug(slugLu);
-        const modeleLu = rows[0]?.reference_modele?.trim() ?? "";
+        const modeleLu = ligne.reference_modele?.trim() ?? "";
         if (modeleLu.length > 0) setModeleReference(modeleLu);
-        const remiseLue = rows[0]?.reference_remise_a_zero ?? "";
+        const remiseLue = ligne.reference_remise_a_zero ?? "";
         if (estRemise(remiseLue)) setRemiseAZero(remiseLue);
       })
       .catch(() => undefined);
     return () => {
       stop = true;
     };
-  }, []);
+  }, [cabinetId]);
 
   useEffect(() => {
-    if (horsLigne) return;
+    if (horsLigne || cabinetId === null) return;
     let stop = false;
-    void chargerReferenceCabinet(instanceUrl, DEMO_CABINET_ID).then((resultat) => {
+    void chargerReferenceCabinet(instanceUrl, cabinetId).then((resultat) => {
       if (stop) return;
       if (resultat.ok) {
         setModeleReference(resultat.etat.modele);
@@ -189,7 +172,7 @@ export function Reglages({
     return () => {
       stop = true;
     };
-  }, [horsLigne, instanceUrl]);
+  }, [horsLigne, instanceUrl, cabinetId]);
 
   useEffect(() => {
     if (horsLigne || utilisateursDemo !== undefined) return;
@@ -229,7 +212,12 @@ export function Reglages({
       setNumeroDepartMinimal(null);
       return;
     }
-    const resultat = await enregistrerReferenceCabinet(instanceUrl, DEMO_CABINET_ID, {
+    if (cabinetId === null) {
+      setMessageReference(fr(MESSAGE_CABINET_INCONNU));
+      setNumeroDepartMinimal(null);
+      return;
+    }
+    const resultat = await enregistrerReferenceCabinet(instanceUrl, cabinetId, {
       modele: modeleReference,
       remise_a_zero: remiseAZero,
       numero_depart: numero,
@@ -353,36 +341,12 @@ export function Reglages({
               const slugBrut = formulaire.get("slug");
               const nomSaisi = typeof nomBrut === "string" ? nomBrut : nom;
               const slugSaisi = typeof slugBrut === "string" ? slugBrut : slug;
-              const colonnes: string[] = [];
-              const valeurs: string[] = [];
-              if (nomSaisi !== baseNom) {
-                colonnes.push("nom = ?");
-                valeurs.push(nomSaisi);
-              }
-              if (slugSaisi !== baseSlug) {
-                colonnes.push("slug = ?");
-                valeurs.push(slugSaisi);
-              }
-              if (colonnes.length === 0) return;
-              void (async () => {
-                const database = await getPowerSyncDatabase();
-                const actuels = await database.getAll<{ revision: number | null }>(
-                  "SELECT revision FROM cabinets WHERE id = ?",
-                  [DEMO_CABINET_ID],
-                );
-                const revision = actuels[0]?.revision ?? 1;
-                await database.execute(
-                  "CREATE TABLE IF NOT EXISTS revision_edition (id TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
-                );
-                await database.execute(
-                  "INSERT INTO revision_edition (id, revision) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision",
-                  [DEMO_CABINET_ID, revision],
-                );
-                await database.execute(`UPDATE cabinets SET ${colonnes.join(", ")} WHERE id = ?`, [
-                  ...valeurs,
-                  DEMO_CABINET_ID,
-                ]);
-              })();
+              if (cabinetId === null) return;
+              const changements: { nom?: string; slug?: string } = {};
+              if (nomSaisi !== baseNom) changements.nom = nomSaisi;
+              if (slugSaisi !== baseSlug) changements.slug = slugSaisi;
+              if (changements.nom === undefined && changements.slug === undefined) return;
+              void enregistrerIdentiteCabinet(cabinetId, changements);
               setNom(nomSaisi);
               setSlug(slugSaisi);
               baseNomRef.current = nomSaisi;
@@ -421,9 +385,19 @@ export function Reglages({
                 setSlug(event.target.value);
               }}
             />
+            {cabinetId === null ? (
+              <p
+                className="message-info mb-4"
+                role="status"
+                data-testid="reglages-cabinet-inconnu"
+              >
+                {fr(MESSAGE_CABINET_INCONNU)}
+              </p>
+            ) : null}
             <button
               type="submit"
               className="bouton bouton--prim"
+              disabled={cabinetId === null}
             >
               {fr("Enregistrer")}
             </button>

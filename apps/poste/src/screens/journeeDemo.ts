@@ -1,31 +1,7 @@
 import { delaiAffiche } from "@/screens/assemblerJournee";
 import { decalerJour } from "@/agenda/navigationAgenda";
 import { htTempsCentimes, TAUX_PAR_DEFAUT_CENTIMES } from "@/facturation/ecrireTemps";
-import type { ChemiseId } from "@/lib/chemise";
-
-export type LigneJournee = {
-  id: string;
-  titre: string;
-  meta: string;
-  dossier?: { nom: string; chemise: ChemiseId; reference?: string | null };
-  urgent?: boolean;
-  calcule?: boolean;
-  classer?: { messageId: string; dossierId: string };
-  extrait?: string;
-  saisir?: { minutes: number };
-  heure?: string;
-  jours?: number;
-  tache?: boolean;
-};
-
-export type DonneesJournee = {
-  jourPage?: string;
-  audiences: LigneJournee[];
-  delais: LigneJournee[];
-  mails: LigneJournee[];
-  temps: LigneJournee[];
-  nonFacture: { minutes: number; htCentimes: number };
-};
+import type { DonneesJournee } from "@/screens/typesJournee";
 
 const JOUR_PAGE_GALERIE = "2026-10-28";
 const APPEL_GALERIE = delaiAffiche(JOUR_PAGE_GALERIE, decalerJour(JOUR_PAGE_GALERIE, 2));

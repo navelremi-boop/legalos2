@@ -36,6 +36,8 @@ import {
 import { QUALITES_LIVREES } from "@/contacts/intervenants";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { Reglages } from "@/screens/Reglages";
+import { JOURNEE_DEMO } from "@/screens/journeeDemo";
+import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
 
@@ -910,7 +912,7 @@ export function GalerieDemo() {
           ) : null}
           {vue === "journee" ? (
             <Journee
-              donneesDemo
+              donnees={JOURNEE_DEMO}
               onNouveauDossier={() => undefined}
               onNouveauMail={() => undefined}
               onSaisirTemps={() => undefined}
@@ -991,6 +993,7 @@ export function GalerieDemo() {
               }}
               instanceUrl="http://127.0.0.1:8088"
               horsLigne
+              cabinetIdDemo={DEMO_CABINET_ID}
               qualitesDemo={QUALITES_LIVREES.map((qualite) => ({
                 id: qualite.code,
                 code: qualite.code,

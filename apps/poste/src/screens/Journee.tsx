@@ -10,7 +10,7 @@ import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
 import { propositionTemps } from "@/messagerie/tempsMail";
 import { isChemiseId, type ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
-import { JOURNEE_DEMO, type DonneesJournee, type LigneJournee } from "@/screens/journeeDemo";
+import type { DonneesJournee, LigneJournee } from "@/screens/typesJournee";
 import { formatDateLongue, formatDuree, formatMontant } from "@/lib/format";
 import { getPowerSyncDatabase } from "@/sync/database";
 import {
@@ -30,8 +30,7 @@ type JourneeProps = {
   onSaisirTemps: () => void;
   onOuvrirFacturation?: () => void;
   onOuvrirAgenda?: () => void;
-  /** Affiche le jeu de démonstration (galerie). Sans cela, les quatre sections viennent de la base locale. */
-  donneesDemo?: boolean;
+  /** Jeu figé (galerie, tests). Sans cela, les quatre sections viennent de la base locale. */
   donnees?: DonneesJournee;
   instanceUrl?: string;
 };
@@ -299,11 +298,10 @@ export function Journee({
   onSaisirTemps,
   onOuvrirFacturation,
   onOuvrirAgenda,
-  donneesDemo,
   donnees,
   instanceUrl,
 }: JourneeProps) {
-  const fixe = donnees ?? (donneesDemo ? JOURNEE_DEMO : null);
+  const fixe = donnees ?? null;
   const [reelles, setReelles] = useState<DonneesJournee | null>(null);
   const jeu = fixe ?? reelles;
   const audiences = jeu?.audiences ?? [];

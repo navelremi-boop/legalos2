@@ -8,11 +8,11 @@ import {
   loadInstanceUrl,
   loadSessionTokens,
 } from "@/lib/session/storage";
-import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
 import { FirstLaunchFlow } from "@/onboarding/FirstLaunchFlow";
 import { EcranConnexion } from "@/onboarding/EcranConnexion";
 import { lireSituation, type EtatConnexion } from "@/onboarding/etatsConnexion";
 import { InitialSyncScreen } from "@/onboarding/InitialSyncScreen";
+import { cabinetLocalPresent } from "@/sync/cabinetCourant";
 import { closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
 import { ecranDuPoste } from "@/sync/ecranDuPoste";
 import { exposeRecetteHooksIfEnabled } from "@/sync/recetteHooks";
@@ -43,12 +43,7 @@ function App() {
     void (async () => {
       // Données locales suffisent pour le travail hors ligne ; le trousseau sert à la reprise API.
       try {
-        const database = await getPowerSyncDatabase();
-        const rows = await database.getAll<{ id: string }>(
-          "SELECT id FROM cabinets WHERE id = ? LIMIT 1",
-          [DEMO_CABINET_ID],
-        );
-        if (rows.length > 0) setLocalReady(true);
+        if (await cabinetLocalPresent()) setLocalReady(true);
       } catch {
         const has = await invoke<boolean>("keyring_has_refresh").catch(() => false);
         if (has) setLocalReady(false);

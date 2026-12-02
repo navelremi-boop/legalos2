@@ -10,7 +10,7 @@ import {
 import { estFichierIgnorePourVersion } from "@/documents/filtreTemporaire";
 import { creerCrochetOAuthRecette, type CrochetOAuthRecette } from "@/messagerie/oauthRecette";
 import { fts5Disponible } from "@/documents/rechercheDocuments";
-import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
+import { exigerCabinetCourant, lireCabinetCourant } from "@/sync/cabinetCourant";
 import { getPowerSyncDatabase } from "@/sync/database";
 import {
   CHAMP_SEUL_PAR_TABLE,
@@ -110,26 +110,30 @@ export function createRecetteHooks(): RecetteHooks {
   return {
     oauth: creerCrochetOAuthRecette(),
     async readCabinetNom() {
+      const cabinetId = await lireCabinetCourant();
+      if (cabinetId === null) return null;
       const database = await getPowerSyncDatabase();
       const rows = await database.getAll<{ nom: string }>(
         "SELECT nom FROM cabinets WHERE id = ? LIMIT 1",
-        [DEMO_CABINET_ID],
+        [cabinetId],
       );
       return rows[0]?.nom ?? null;
     },
     async readCabinetSlug() {
+      const cabinetId = await lireCabinetCourant();
+      if (cabinetId === null) return null;
       const database = await getPowerSyncDatabase();
       const rows = await database.getAll<{ slug: string }>(
         "SELECT slug FROM cabinets WHERE id = ? LIMIT 1",
-        [DEMO_CABINET_ID],
+        [cabinetId],
       );
       return rows[0]?.slug ?? null;
     },
     async patchCabinetNom(nom: string) {
-      await patcherChamp("cabinets", DEMO_CABINET_ID, "nom", nom);
+      await patcherChamp("cabinets", await exigerCabinetCourant(), "nom", nom);
     },
     async patchCabinetSlug(slug: string) {
-      await patcherChamp("cabinets", DEMO_CABINET_ID, "slug", slug);
+      await patcherChamp("cabinets", await exigerCabinetCourant(), "slug", slug);
     },
     async readConflits() {
       const database = await getPowerSyncDatabase();

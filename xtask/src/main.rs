@@ -530,7 +530,16 @@ fn run() -> Result<()> {
         Commands::CheckContracts => check_contracts(&root),
         Commands::Recette { scenario } => recette(&root, scenario.as_deref()),
         Commands::Demo => demo(&root),
-        Commands::Install => install(&root),
+        Commands::Install => install(&racine_install(&root)),
+    }
+}
+
+/// Dossier qui porte `.env.example` et reçoit le `.env` de l'installation : la racine du dépôt, sauf si
+/// `LEGALOS_INSTALL_RACINE` en désigne un autre (recette d'une instance installée, sans toucher au `.env` du poste).
+fn racine_install(racine_depot: &Path) -> PathBuf {
+    match std::env::var_os("LEGALOS_INSTALL_RACINE") {
+        Some(autre) if !autre.is_empty() => PathBuf::from(autre),
+        _ => racine_depot.to_path_buf(),
     }
 }
 
@@ -689,5 +698,17 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn racine_install_suit_la_variable_sinon_le_depot() {
+        let depot = std::path::Path::new("depot");
+        std::env::remove_var("LEGALOS_INSTALL_RACINE");
+        assert_eq!(super::racine_install(depot), PathBuf::from("depot"));
+        std::env::set_var("LEGALOS_INSTALL_RACINE", "");
+        assert_eq!(super::racine_install(depot), PathBuf::from("depot"));
+        std::env::set_var("LEGALOS_INSTALL_RACINE", "ailleurs");
+        assert_eq!(super::racine_install(depot), PathBuf::from("ailleurs"));
+        std::env::remove_var("LEGALOS_INSTALL_RACINE");
     }
 }
