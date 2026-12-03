@@ -109,6 +109,8 @@ function versBrut(
   ligne: LigneDossier,
   echeances: Map<string, { debut: string; titre: string | null }>,
   parties: Map<string, string>,
+  derniereInstance?: { juridictionNom: string | null; numeroRg: string | null } | null,
+  rgsInstances: string[] = [],
 ): DossierBrut {
   const echeance = echeances.get(ligne.id);
   return {
@@ -118,8 +120,9 @@ function versBrut(
     reference: ligne.reference,
     typeDossier: ligne.type_dossier ?? null,
     etape: ligne.etape ?? null,
-    juridiction: ligne.juridiction ?? null,
-    numeroRg: ligne.numero_rg ?? null,
+    juridiction: derniereInstance?.juridictionNom ?? ligne.juridiction ?? null,
+    numeroRg: derniereInstance?.numeroRg ?? ligne.numero_rg ?? null,
+    rgsInstances,
     restreint: ligne.restreint === 1,
     creeLe: ligne.cree_le ?? null,
     echeance: echeance?.debut ?? ligne.echeance_debut ?? null,
@@ -315,10 +318,42 @@ export function Dossiers({
     };
   }, [lignesFixes, jour]);
 
+  const instancesParDossier = useMemo(() => {
+    const parDossier = new Map<string, InstanceLue[]>();
+    for (const inst of instancesSync) {
+      const liste = parDossier.get(inst.dossierId) ?? [];
+      liste.push(inst);
+      parDossier.set(inst.dossierId, liste);
+    }
+    return parDossier;
+  }, [instancesSync]);
+
+  const dernieresInstances = useMemo(() => {
+    const out = new Map<string, { juridictionNom: string | null; numeroRg: string | null }>();
+    for (const [dossierId, liste] of instancesParDossier) {
+      const derniere = [...liste].sort((a, b) => a.ordre - b.ordre).at(-1);
+      if (derniere === undefined) continue;
+      const nom =
+        derniere.juridictionContactId === null
+          ? derniere.texteOrigine
+          : (contacts.find((c) => c.id === derniere.juridictionContactId)?.nom ??
+            derniere.texteOrigine);
+      out.set(dossierId, { juridictionNom: nom, numeroRg: derniere.numeroRg });
+    }
+    return out;
+  }, [instancesParDossier, contacts]);
+
   const vues = useMemo(() => {
     const source = lignesFixes ?? lignesSync ?? [];
-    return source.map((ligne) => versBrut(ligne, echeances, parties)).map((brut) => vueDossier(brut, jour));
-  }, [lignesFixes, lignesSync, echeances, parties, jour]);
+    return source
+      .map((ligne) => {
+        const rgs = (instancesParDossier.get(ligne.id) ?? [])
+          .map((i) => i.numeroRg)
+          .filter((rg): rg is string => rg !== null && rg.trim() !== "");
+        return versBrut(ligne, echeances, parties, dernieresInstances.get(ligne.id), rgs);
+      })
+      .map((brut) => vueDossier(brut, jour));
+  }, [lignesFixes, lignesSync, echeances, parties, jour, dernieresInstances, instancesParDossier]);
 
   const cartesParties = useMemo(() => {
     if (!lignesFixes) return rolesParties;

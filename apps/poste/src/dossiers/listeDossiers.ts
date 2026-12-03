@@ -13,6 +13,8 @@ export type DossierBrut = {
   etape: string | null;
   juridiction: string | null;
   numeroRg: string | null;
+  /** Tous les RG des instances (recherche) ; absent = seulement `numeroRg`. */
+  rgsInstances?: string[];
   restreint: boolean;
   creeLe: string | null;
   echeance: string | null;
@@ -86,9 +88,14 @@ function correspond(dossier: DossierVue, recherche: string): boolean {
   const q = normaliser(recherche.trim());
   if (q === "") return true;
   const haystack = normaliser(
-    [dossier.nom, dossier.reference ?? "", dossier.numeroRg ?? "", dossier.juridiction ?? "", dossier.parties].join(
-      " ",
-    ),
+    [
+      dossier.nom,
+      dossier.reference ?? "",
+      dossier.numeroRg ?? "",
+      ...(dossier.rgsInstances ?? []),
+      dossier.juridiction ?? "",
+      dossier.parties,
+    ].join(" "),
   );
   return haystack.includes(q);
 }
