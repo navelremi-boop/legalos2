@@ -612,3 +612,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Docker répond (29.8.0) après relance ; Postgres jetable legalos-ctrl-pg sur 5434 ; preuves TVA intégration et s9 relancées.
 2026-12-03 - Docker répond (29.8.0). Preuves TVA : facture_mentions (7), depot_plateforme (4), controle_j8 (1), droits_404 (1) exit 0 ; s9-factures exit 0 (demo 8188/8190, PSQL legalos-demo-postgres-1). s9-poste-tauri lancé.
 2026-12-03 - CI c98ea73 rouge : cargo-deny yanked pin-project-lite 0.2.17 → cargo update vers 0.2.19. B24 levé (Docker 29.8.0). Commit Cargo.lock + LEGALOS_PSQL_CONTENEUR dans s9-poste-tauri.
+2026-12-03 - s9-poste-tauri exit 0 (LEGALOS_INSTANCE_URL=8188, LEGALOS_PSQL_CONTENEUR=legalos-demo-postgres-1) ; saisie identité inclut le taux de TVA ; reset identité avant saisie pour rejouer après s9-factures.
+
+**État de session.** Fait : Docker OK ; preuves TVA (API + s9-factures + s9-poste) vertes ; correctifs de recette s9-poste. En cours : commit recettes, contrôleur J8. Prochaine action : contrôleur borné J8, puis CI et coche plan:.

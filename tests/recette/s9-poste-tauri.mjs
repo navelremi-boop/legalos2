@@ -318,11 +318,21 @@ const identiteSaisie = {
   iban: ibanFr("98765432109876543210987"),
   bic: "RECEFRPP",
   delai_paiement_jours: "30",
+  taux_tva_pourcent: "20",
   mentions_paiement: "Pénalités de retard : trois fois le taux d'intérêt légal.",
 };
 
 /** Réglages, section « Identité du cabinet » : les mentions manquantes s'affichent, la saisie les complète. */
 async function renseignerIdentiteDansReglages(send) {
+  // Une exécution antérieure (s9-factures) peut avoir laissé l'identité complète : on l'efface pour
+  // rejouer la saisie, y compris le taux de TVA du cabinet.
+  try {
+    await sqlServeur(
+      "UPDATE identite_cabinet SET denomination = NULL, forme_juridique = NULL, siren = NULL, numero_tva = NULL, adresse_ligne = NULL, code_postal = NULL, ville = NULL, pays = NULL, iban = NULL, bic = NULL, delai_paiement_jours = NULL, taux_tva_bp = NULL, mentions_paiement = NULL, revision = revision + 1",
+    );
+  } catch (error) {
+    fail(`reset identité : ${error instanceof Error ? error.message : String(error)}`);
+  }
   await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
   await attendreDom(send, `Boolean(document.querySelector("[data-testid=menu-reglages]"))`, 10_000, "entrée Réglages du menu");
   await evaluate(send, `document.querySelector("[data-testid=menu-reglages]")?.click()`);
