@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-03 (**J8, lot correctif Factur-X** validé ; jalon en cours : **Juridictions et administrations** ; **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-03 (**Juridictions et administrations** validé ; jalon en cours : **Structures et capital** ; **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -323,7 +323,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - **Revue des jalons déjà cochés** à la recherche du même défaut (valeur fictive ou calculée au lieu d'être lue) : liste consignée dans `JOURNAL.md`, chaque cas soumis à l'architecte.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Juridictions et administrations** — § 4.2 n° 2 et n° 1 (juridiction) — critères validés par l'architecte le 29/10/2026 — après Annuaire, avant Structures et capital
+- [x] **Juridictions et administrations** — VALIDÉ `8f3c823` (contrôleur [jalon](18532dab-9151-44b4-9d0e-84b4b1dd1004), CI [47176450726](https://github.com/navelremi-boop/legalos2/actions/runs/47176450726) ; refus [captures](f6b0e972-5ff8-47a1-9718-89df8927562b) soldé) — § 4.2 n° 2 et n° 1 (juridiction) — critères validés par l'architecte le 29/10/2026 — après Annuaire, avant Structures et capital
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/juridictions-administrations.mjs` → exit 0 (API, Postgres réel, puis app Tauri) :
       - **Troisième nature de contact**, « juridiction ou administration », avec un genre (juridiction, administration) et un type. Filtre « Juridictions et administrations » dans la liste ; sous-titre de l'écran distinct (contacts d'un côté, juridictions et administrations utilisées de l'autre). Fiche d'après la maquette : désignation ou mention pour les actes, bloc « Données publiques », onglets Chambres et services (juridictions), Dossiers, Notes.
