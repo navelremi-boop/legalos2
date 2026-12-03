@@ -24,6 +24,10 @@ import { ArborescencePieces } from "@/documents/ArborescencePieces";
 import { PanneauConvention } from "@/conventions/PanneauConvention";
 import { CompleterDossier } from "@/dossiers/CompleterDossier";
 import { IntervenantsDossier } from "@/dossiers/IntervenantsDossier";
+import {
+  IntercalaireDiligences,
+  compterDiligencesAFacturer,
+} from "@/diligences/IntercalaireDiligences";
 import type { IntervenantAffiche } from "@/contacts/intervenants";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
@@ -108,6 +112,7 @@ export function DossierOuvert({
   const [historique, setHistorique] = useState<ConflitLocal[]>([]);
   const [brouillonNom, setBrouillonNom] = useState<Record<string, string>>({});
   const [chronoSync, setChronoSync] = useState<ChronoItem[]>([]);
+  const [compteurDiligences, setCompteurDiligences] = useState(0);
   const [infosCompletes, setInfosCompletes] = useState(false);
   const chronoActif = intercalaire === "chrono";
   const persoActif =
@@ -231,10 +236,32 @@ export function DossierOuvert({
 
   const chronoItems = elementsChrono ?? chronoSync;
 
+  useEffect(() => {
+    if (!intercalairesSync) return;
+    let stop = false;
+    const tick = () => {
+      void compterDiligencesAFacturer(dossier.id)
+        .then((n) => {
+          if (!stop) setCompteurDiligences(n);
+        })
+        .catch(() => {
+          if (!stop) setCompteurDiligences(0);
+        });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1_500);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, [dossier.id, intercalairesSync]);
+
   const onglets: IntercalaireItem[] = [
-    ...INTERCALAIRES_STANDARDS.map((s) =>
-      s.id === "chrono" ? { ...s, compteur: chronoItems.length } : { ...s },
-    ),
+    ...INTERCALAIRES_STANDARDS.map((s) => {
+      if (s.id === "chrono") return { ...s, compteur: chronoItems.length };
+      if (s.id === "diligences") return { ...s, compteur: compteurDiligences };
+      return { ...s };
+    }),
     ...personnalises.map((p) => ({
       id: p.id,
       label: p.nom,
@@ -419,6 +446,12 @@ export function DossierOuvert({
             </div>
           ) : intercalaire === "pieces" ? (
             <ArborescencePieces dossierId={dossier.id} />
+          ) : intercalaire === "diligences" ? (
+            <IntercalaireDiligences
+              dossierId={dossier.id}
+              onSaisirTemps={onSaisirTemps}
+              onPreparerFacture={onFacturer}
+            />
           ) : (
             <div className="p-[22px] pb-24">
               <h3 className="feuille-titre mb-2">

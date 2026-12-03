@@ -247,6 +247,7 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         put_chemin: |_| Ok("/api/diligences".into()),
         champs_modifiables: &[
             "description",
+            "type_id",
             "quantite_milli",
             "prix_unitaire_centimes",
             "facturable",

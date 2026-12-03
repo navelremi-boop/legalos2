@@ -1,0 +1,89 @@
+import { aujourdhuiParis } from "@/lib/jourParis";
+
+/** Parse une date civile française (« aujourd'hui », « hier », « j/m », « j/m/aaaa »). Refus si postérieure à aujourd'hui. */
+export function parserDateDiligence(
+  texte: string,
+  aujourdhui: string = aujourdhuiParis(),
+): { ok: true; iso: string } | { ok: false; message: string } {
+  const brut = texte.trim().toLowerCase();
+  if (brut === "" || brut.startsWith("auj")) {
+    return { ok: true, iso: aujourdhui };
+  }
+  const parts = aujourdhui.split("-").map(Number);
+  const ay = parts[0] ?? 0;
+  const am = parts[1] ?? 1;
+  const ad = parts[2] ?? 1;
+  const ref = new Date(ay, am - 1, ad);
+  if (brut === "hier") {
+    const h = new Date(ref.getTime() - 86_400_000);
+    return { ok: true, iso: isoLocal(h) };
+  }
+  const m = brut.match(/^(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?$/);
+  if (!m) {
+    return { ok: false, message: "Date non reconnue. Exemples : aujourd'hui, hier, 5/10, 5/10/2026." };
+  }
+  const jour = Number(m[1]);
+  const mois = Number(m[2]);
+  let annee = m[3] !== undefined ? Number(m[3]) : ay;
+  if (m[3] !== undefined && m[3].length === 2) annee += 2000;
+  if (mois < 1 || mois > 12 || jour < 1 || jour > 31) {
+    return { ok: false, message: "Date invalide." };
+  }
+  const date = new Date(annee, mois - 1, jour);
+  if (date.getFullYear() !== annee || date.getMonth() !== mois - 1 || date.getDate() !== jour) {
+    return { ok: false, message: "Date invalide." };
+  }
+  const iso = isoLocal(date);
+  if (iso > aujourdhui) {
+    return { ok: false, message: "La date de diligence ne peut pas être postérieure à aujourd'hui." };
+  }
+  return { ok: true, iso };
+}
+
+function isoLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${String(y)}-${m}-${day}`;
+}
+
+/**
+ * Parse une durée (« 1 h 30 », « 45 min », « 0,75 », « 45 ») en minutes entières.
+ * Nombre décimal ou < 10 sans unité = heures ; entier ≥ 10 sans unité = minutes.
+ */
+export function parserDureeMinutes(
+  texte: string,
+): { ok: true; minutes: number } | { ok: false; message: string } {
+  const s = texte.trim().toLowerCase().replace(",", ".");
+  if (s === "") {
+    return { ok: false, message: "Saisissez une durée." };
+  }
+  let m = s.match(/^(\d+(?:\.\d+)?)\s*(?:h|:)\s*(\d{1,2})?\s*(?:min|m)?$/);
+  if (m) {
+    const heures = Number(m[1]);
+    const minutes = m[2] !== undefined ? Number(m[2]) : 0;
+    const total = Math.round(heures * 60 + minutes);
+    if (total <= 0) return { ok: false, message: "La durée doit être positive." };
+    return { ok: true, minutes: total };
+  }
+  m = s.match(/^(\d+)\s*(?:min|mn|m)$/);
+  if (m) {
+    const minutes = Number(m[1]);
+    if (minutes <= 0) return { ok: false, message: "La durée doit être positive." };
+    return { ok: true, minutes };
+  }
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const v = Number(s);
+    const minutes = s.includes(".") || v < 10 ? Math.round(v * 60) : Math.round(v);
+    if (minutes <= 0) return { ok: false, message: "La durée doit être positive." };
+    return { ok: true, minutes };
+  }
+  return { ok: false, message: "Durée non reconnue. Exemples : 1 h 30, 45 min, 0,75." };
+}
+
+/** Affiche des minutes en « H h MM ». */
+export function formaterDuree(minutes: number): string {
+  const h = Math.floor(Math.abs(minutes) / 60);
+  const m = Math.abs(minutes) % 60;
+  return `${String(h)} h ${String(m).padStart(2, "0")}`;
+}

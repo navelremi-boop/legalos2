@@ -248,6 +248,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/temps", post(temps::creer_temps))
         .route("/temps/{temps_id}", patch(temps::patch_temps))
         .route("/diligences", post(diligences::creer_diligence))
+        .route(
+            "/diligences/{diligence_id}",
+            patch(diligences::patch_diligence),
+        )
         .route("/brouillons-facture", post(temps::creer_brouillon_temps))
         .route(
             "/brouillons-facture/{brouillon_id}",

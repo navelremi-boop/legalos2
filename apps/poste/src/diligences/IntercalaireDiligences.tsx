@@ -1,0 +1,575 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  htHorsTempsCentimes,
+  htRemiseCentimes,
+  htTempsCentimes,
+  milliVersQuantite,
+  quantiteVersMilli,
+  totauxSelection,
+  type LigneRegroupement,
+} from "@/diligences/calculs";
+import { ecrireDiligenceLocale, modifierDiligenceLocale } from "@/diligences/ecrireDiligence";
+import { parserDateDiligence, parserDureeMinutes, formaterDuree } from "@/diligences/saisie";
+import { formatDateCourte, formatMontant } from "@/lib/format";
+import { fr } from "@/lib/fr";
+import { getPowerSyncDatabase } from "@/sync/database";
+import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
+
+type Filtre = "a_facturer" | "facturees" | "toutes";
+
+type TypeRow = {
+  id: string;
+  code: string;
+  categorie: string;
+  libelle: string;
+  unite: string;
+  prix_defaut_centimes: number;
+};
+
+type DiligenceRow = {
+  id: string;
+  date_diligence: string;
+  intervenant_id: string;
+  description: string;
+  type_id: string;
+  quantite_milli: number;
+  prix_unitaire_centimes: number;
+  montant_ht_centimes: number;
+  facturable: number;
+  etat: string;
+  facture_id: string | null;
+  brouillon_id: string | null;
+  revision: number;
+};
+
+type UtilisateurRow = { id: string; prenom: string; nom: string };
+
+type Props = {
+  dossierId: string;
+  onSaisirTemps: () => void;
+  onPreparerFacture: () => void;
+};
+
+function natureCategorie(categorie: string): LigneRegroupement["nature"] {
+  if (categorie === "frais") return "frais";
+  if (categorie === "debours") return "debours";
+  return "honoraires";
+}
+
+function initiales(u: UtilisateurRow | undefined): string {
+  if (!u) return "—";
+  const p = (u.prenom || "").trim();
+  const n = (u.nom || "").trim();
+  if (p && n) return `${p[0] ?? ""}${n[0] ?? ""}`.toUpperCase();
+  return (n || p || "?").slice(0, 2).toUpperCase();
+}
+
+export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFacture }: Props) {
+  const [filtre, setFiltre] = useState<Filtre>("a_facturer");
+  const [types, setTypes] = useState<TypeRow[]>([]);
+  const [lignes, setLignes] = useState<DiligenceRow[]>([]);
+  const [utilisateurs, setUtilisateurs] = useState<UtilisateurRow[]>([]);
+  const [tauxTvaBp, setTauxTvaBp] = useState(2_000);
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [message, setMessage] = useState<string | null>(null);
+
+  const [dateTexte, setDateTexte] = useState("aujourd'hui");
+  const [typeId, setTypeId] = useState("");
+  const [quantiteTexte, setQuantiteTexte] = useState("");
+  const [prixTexte, setPrixTexte] = useState("");
+  const [description, setDescription] = useState("");
+
+  useEffect(() => {
+    let stop = false;
+    const tick = () => {
+      void getPowerSyncDatabase()
+        .then(async (db) => {
+          const [t, d, u] = await Promise.all([
+            db.getAll<TypeRow>(
+              `SELECT id, code, categorie, libelle, unite, prix_defaut_centimes
+               FROM types_diligence WHERE actif = 1 ORDER BY categorie, libelle`,
+            ),
+            db.getAll<DiligenceRow>(
+              `SELECT id, date_diligence, intervenant_id, description, type_id,
+                      quantite_milli, prix_unitaire_centimes, montant_ht_centimes,
+                      facturable, etat, facture_id, brouillon_id, revision
+               FROM diligences WHERE dossier_id = ?
+               ORDER BY date_diligence DESC, cree_le DESC`,
+              [dossierId],
+            ),
+            db.getAll<UtilisateurRow>(`SELECT id, prenom, nom FROM utilisateurs`),
+          ]);
+          return { t, d, u };
+        })
+        .then(({ t, d, u }) => {
+          if (stop) return;
+          setTypes(t);
+          setLignes(d);
+          setUtilisateurs(u);
+          setTauxTvaBp(2_000);
+          setTypeId((actuel) => {
+            if (actuel) return actuel;
+            return t.find((x) => x.code === "temps_passe")?.id ?? t[0]?.id ?? "";
+          });
+        })
+        .catch(() => {
+          if (stop) return;
+          setTypes([]);
+          setLignes([]);
+        });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1_500);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, [dossierId]);
+
+  const typesParId = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
+
+  function choisirType(id: string) {
+    setTypeId(id);
+    const t = types.find((x) => x.id === id);
+    if (t !== undefined && t.prix_defaut_centimes > 0) {
+      setPrixTexte(eurosDepuisCentimes(t.prix_defaut_centimes));
+    }
+  }
+  const usersParId = useMemo(() => new Map(utilisateurs.map((u) => [u.id, u])), [utilisateurs]);
+
+  const visibles = useMemo(() => {
+    return lignes.filter((l) => {
+      if (filtre === "a_facturer") return l.etat === "libre" && l.facturable === 1;
+      if (filtre === "facturees") return l.etat === "facturee";
+      return true;
+    });
+  }, [lignes, filtre]);
+
+  const typeChoisi = typesParId.get(typeId);
+  const estTemps = typeChoisi?.code === "temps_passe";
+
+  const lignesRecap: LigneRegroupement[] = useMemo(() => {
+    const source =
+      selection.size > 0
+        ? lignes.filter((l) => selection.has(l.id) && l.facturable === 1)
+        : lignes.filter((l) => l.etat === "libre" && l.facturable === 1);
+    return source.map((l) => {
+      const t = typesParId.get(l.type_id);
+      return {
+        nature: natureCategorie(t?.categorie ?? "honoraires"),
+        libelle: t?.libelle ?? "",
+        montantHtCentimes: l.montant_ht_centimes,
+      };
+    });
+  }, [lignes, selection, typesParId]);
+
+  const totaux = totauxSelection(lignesRecap, tauxTvaBp);
+
+  const groupes = useMemo(() => {
+    const libres = visibles.filter((l) => l.etat === "libre");
+    const reservees = visibles.filter((l) => l.etat === "reservee");
+    const facturees = visibles.filter((l) => l.etat === "facturee");
+    const parFacture = new Map<string, DiligenceRow[]>();
+    for (const l of facturees) {
+      const cle = l.facture_id ?? "sans-facture";
+      const bucket = parFacture.get(cle) ?? [];
+      bucket.push(l);
+      parFacture.set(cle, bucket);
+    }
+    return { libres, reservees, parFacture };
+  }, [visibles]);
+
+  async function ajouter() {
+    setMessage(null);
+    const date = parserDateDiligence(dateTexte);
+    if (!date.ok) {
+      setMessage(date.message);
+      return;
+    }
+    if (!typeId) {
+      setMessage(fr("Choisissez un type."));
+      return;
+    }
+    const t = typesParId.get(typeId);
+    if (!t) {
+      setMessage(fr("Type introuvable."));
+      return;
+    }
+
+    let quantiteMilli: number;
+    if (t.code === "temps_passe") {
+      const duree = parserDureeMinutes(quantiteTexte);
+      if (!duree.ok) {
+        setMessage(duree.message);
+        return;
+      }
+      quantiteMilli = duree.minutes * 1_000;
+    } else {
+      const q = Number(quantiteTexte.trim().replace(",", "."));
+      const milli = quantiteVersMilli(q);
+      if (milli === null) {
+        setMessage(fr("Quantité invalide (trois décimales au plus)."));
+        return;
+      }
+      quantiteMilli = milli;
+    }
+
+    const prix = centimesDepuisEuros(prixTexte);
+    if (prix === null && t.code === "temps_passe") {
+      setMessage(fr("Indiquez un taux horaire."));
+      return;
+    }
+    const prixCentimes = prix ?? t.prix_defaut_centimes;
+
+    const resultat = await ecrireDiligenceLocale({
+      dossierId,
+      dateDiligence: date.iso,
+      typeId,
+      quantiteMilli,
+      prixUnitaireCentimes: prixCentimes,
+      description,
+      origine: "saisie",
+    });
+    if (!resultat.ok) {
+      setMessage(resultat.message);
+      return;
+    }
+    setQuantiteTexte("");
+    setDescription("");
+    setDateTexte("aujourd'hui");
+  }
+
+  function basculerSelection(id: string, etat: string) {
+    if (etat !== "libre") return;
+    setSelection((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function basculerFacturable(valeur: boolean) {
+    setMessage(null);
+    for (const id of selection) {
+      const r = await modifierDiligenceLocale(id, { facturable: valeur });
+      if (!r.ok) {
+        setMessage(r.message);
+        return;
+      }
+    }
+    setSelection(new Set());
+  }
+
+  function renderLigne(l: DiligenceRow) {
+    const t = typesParId.get(l.type_id);
+    const libre = l.etat === "libre";
+    const qAff =
+      t?.code === "temps_passe"
+        ? formaterDuree(Math.trunc(l.quantite_milli / 1_000))
+        : String(milliVersQuantite(l.quantite_milli)).replace(".", ",");
+    return (
+      <tr
+        key={l.id}
+        data-testid="diligences-ligne"
+        data-diligence-id={l.id}
+        data-etat={l.etat}
+        className={libre ? undefined : "opacity-70"}
+      >
+        <td>
+          {libre ? (
+            <input
+              type="checkbox"
+              checked={selection.has(l.id)}
+              data-testid={`diligences-coche-${l.id}`}
+              onChange={() => {
+                basculerSelection(l.id, l.etat);
+              }}
+            />
+          ) : null}
+        </td>
+        <td>{formatDateCourte(l.date_diligence)}</td>
+        <td title={usersParId.get(l.intervenant_id)?.nom ?? ""}>
+          {initiales(usersParId.get(l.intervenant_id))}
+        </td>
+        <td>
+          <input
+            className="champ"
+            defaultValue={l.description}
+            disabled={!libre}
+            aria-label={fr("Description")}
+            onBlur={(e) => {
+              if (!libre || e.target.value === l.description) return;
+              void modifierDiligenceLocale(l.id, { description: e.target.value }).then((r) => {
+                if (!r.ok) setMessage(r.message);
+              });
+            }}
+          />
+        </td>
+        <td>{t?.libelle ?? "—"}</td>
+        <td className="tabular-nums">{qAff}</td>
+        <td className="tabular-nums">{formatMontant(l.prix_unitaire_centimes)}</td>
+        <td className="tabular-nums">{formatMontant(l.montant_ht_centimes)}</td>
+        <td>
+          {l.etat === "libre"
+            ? l.facturable === 1
+              ? fr("À facturer")
+              : fr("Non facturable")
+            : l.etat === "reservee"
+              ? fr("Brouillon")
+              : fr("Facturée")}
+        </td>
+      </tr>
+    );
+  }
+
+  const avecSelection = selection.size > 0;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col p-[22px] pb-28" data-testid="intercalaire-diligences">
+      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label={fr("Filtre des diligences")}>
+        {(
+          [
+            ["a_facturer", "À facturer"],
+            ["facturees", "Facturées"],
+            ["toutes", "Toutes"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className="bouton"
+            data-testid="diligences-filtre"
+            data-filtre={id}
+            aria-pressed={filtre === id}
+            onClick={() => {
+              setFiltre(id);
+            }}
+          >
+            {fr(label)}
+          </button>
+        ))}
+      </div>
+
+      <div
+        className="mb-4 grid grid-cols-2 gap-x-6 gap-y-1 text-[length:var(--font-size-dense)] sm:grid-cols-3"
+        data-testid="diligences-recap"
+      >
+        <div>
+          {fr("Honoraires")}{" "}
+          <strong className="tabular-nums">{formatMontant(totaux.honorairesHt)}</strong>
+        </div>
+        <div>
+          {fr("Frais")} <strong className="tabular-nums">{formatMontant(totaux.fraisHt)}</strong>
+        </div>
+        <div>
+          {fr("Total HT")} <strong className="tabular-nums">{formatMontant(totaux.totalHt)}</strong>
+        </div>
+        <div>
+          {fr("TVA")} <strong className="tabular-nums">{formatMontant(totaux.tva)}</strong>
+        </div>
+        <div>
+          {fr("Débours")} <strong className="tabular-nums">{formatMontant(totaux.debours)}</strong>
+        </div>
+        <div>
+          {fr("Total TTC")} <strong className="tabular-nums">{formatMontant(totaux.totalTtc)}</strong>
+        </div>
+      </div>
+
+      <form
+        className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-6"
+        data-testid="diligences-saisie"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void ajouter();
+        }}
+      >
+        <label className="etiquette-champ flex flex-col gap-1">
+          {fr("Date")}
+          <input
+            className="champ"
+            value={dateTexte}
+            onChange={(e) => {
+              setDateTexte(e.target.value);
+            }}
+            aria-label={fr("Date de diligence")}
+          />
+        </label>
+        <label className="etiquette-champ flex flex-col gap-1 md:col-span-1">
+          {fr("Type")}
+          <select
+            className="champ"
+            value={typeId}
+            onChange={(e) => {
+              choisirType(e.target.value);
+            }}
+            aria-label={fr("Type de diligence")}
+          >
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.libelle}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="etiquette-champ flex flex-col gap-1">
+          {estTemps ? fr("Durée") : fr("Quantité")}
+          <input
+            className="champ"
+            value={quantiteTexte}
+            placeholder={estTemps ? "1 h 30" : "1"}
+            onChange={(e) => {
+              setQuantiteTexte(e.target.value);
+            }}
+          />
+        </label>
+        <label className="etiquette-champ flex flex-col gap-1">
+          {estTemps ? fr("Taux") : fr("Prix")}
+          <input
+            className="champ"
+            value={prixTexte}
+            onChange={(e) => {
+              setPrixTexte(e.target.value);
+            }}
+          />
+        </label>
+        <label className="etiquette-champ flex flex-col gap-1 md:col-span-2">
+          {fr("Description")}
+          <input
+            className="champ"
+            value={description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+            }}
+          />
+        </label>
+        <button type="submit" className="bouton bouton--prim md:col-span-6 md:justify-self-start">
+          {fr("Ajouter")}
+        </button>
+      </form>
+
+      {message ? (
+        <p className="message-info mb-3" role="status" data-testid="diligences-message">
+          {message}
+        </p>
+      ) : null}
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full text-left text-[length:var(--font-size-dense)]">
+          <thead>
+            <tr>
+              <th aria-label={fr("Sélection")} />
+              <th>{fr("Date")}</th>
+              <th>{fr("Qui")}</th>
+              <th>{fr("Description")}</th>
+              <th>{fr("Type")}</th>
+              <th>{fr("Qté")}</th>
+              <th>{fr("Prix")}</th>
+              <th>{fr("HT")}</th>
+              <th>{fr("État")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groupes.libres.map(renderLigne)}
+            {groupes.reservees.length > 0 ? (
+              <tr key="titre-brouillon">
+                <td colSpan={9} className="pt-4 font-bold text-graphite">
+                  {fr("Dans un brouillon de facture")}
+                </td>
+              </tr>
+            ) : null}
+            {groupes.reservees.map(renderLigne)}
+            {[...groupes.parFacture.entries()].flatMap(([factureId, rows]) => [
+              <tr key={`titre-facture-${factureId}`}>
+                <td colSpan={9} className="pt-4 font-bold text-graphite">
+                  {fr(`Facture ${factureId.slice(0, 8)}`)}
+                </td>
+              </tr>,
+              ...rows.map(renderLigne),
+            ])}
+            {visibles.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="etat-vide py-6">
+                  {fr("Aucune diligence dans ce filtre.")}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+
+      <div
+        className="absolute bottom-4 left-1/2 z-[4] flex -translate-x-1/2 items-center gap-1 rounded-[16px] px-2 py-1.5"
+        style={{
+          background: "var(--dock-fond)",
+          boxShadow: "var(--dock-ombre), inset 0 0 0 1px var(--dock-bord)",
+          color: "var(--dock-texte)",
+        }}
+        data-testid="diligences-dock"
+      >
+        {avecSelection ? (
+          <>
+            <button type="button" className="bouton" onClick={onPreparerFacture}>
+              {fr("Facturer la sélection")}
+            </button>
+            <button
+              type="button"
+              className="bouton"
+              onClick={() => {
+                void basculerFacturable(false);
+              }}
+            >
+              {fr("Non facturable")}
+            </button>
+            <button
+              type="button"
+              className="bouton"
+              onClick={() => {
+                void basculerFacturable(true);
+              }}
+            >
+              {fr("Rendre facturable")}
+            </button>
+            <span className="px-2 text-[length:var(--font-size-dense)] opacity-80">
+              {fr(`${String(selection.size)} sélectionnée(s)`)}
+            </span>
+          </>
+        ) : (
+          <>
+            <button type="button" className="bouton" onClick={onSaisirTemps}>
+              {fr("Saisir du temps")}
+            </button>
+            <button type="button" className="bouton bouton--prim" onClick={onPreparerFacture}>
+              {fr("Préparer une facture")}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Compteur intercalaire : diligences libres et facturables. */
+export async function compterDiligencesAFacturer(dossierId: string): Promise<number> {
+  const db = await getPowerSyncDatabase();
+  const rows = await db.getAll<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM diligences
+     WHERE dossier_id = ? AND etat = 'libre' AND facturable = 1`,
+    [dossierId],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+/** Montant local provisoire (miroir API) — exporté pour les tests. */
+export function montantProvisoire(
+  code: string,
+  quantiteMilli: number,
+  prix: number,
+): number | null {
+  if (code === "temps_passe") {
+    if (quantiteMilli % 1_000 !== 0) return null;
+    return htTempsCentimes(quantiteMilli / 1_000, prix);
+  }
+  if (code === "remise") return htRemiseCentimes(quantiteMilli, prix);
+  return htHorsTempsCentimes(quantiteMilli, prix);
+}

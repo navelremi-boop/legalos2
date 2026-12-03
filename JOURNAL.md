@@ -713,3 +713,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Diligences API+sync : POST /diligences, streams types/diligences, connecteur, OpenAPI. s5-sync-streams et upload-contrat OK. Reste : PATCH, UI intercalaire, reprise temps, recette.
 
 **État de session.** Fait : fondations + API création diligences. En cours : Diligences. Prochaine action : PATCH libre, écriture locale poste, panneau intercalaire.
+
+2026-12-03 - Diligences PATCH + intercalaire : PATCH /diligences/{id} (libre seulement), ecrireDiligence locale, panneau IntercalaireDiligences (filtres, recap, saisie, dock), compteur onglet. lint:ci et tests diligences OK. Reste : reprise temps_saisis, preparer facture, recette diligences.mjs, captures, controleur.
+
+**État de session.** Fait : PATCH API + écriture locale + panneau intercalaire. En cours : Diligences. Prochaine action : reprise temps + recette diligences, sans anticiper Conventions.

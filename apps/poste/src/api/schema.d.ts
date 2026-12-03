@@ -628,6 +628,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/diligences/{diligence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_diligence"];
+        trace?: never;
+    };
     "/documents": {
         parameters: {
             query?: never;
@@ -3376,6 +3392,19 @@ export interface components {
             toque?: string | null;
             type_client?: string | null;
         };
+        PatchDiligenceRequest: {
+            /** Format: int64 */
+            base_revision: number;
+            description?: string | null;
+            facturable?: boolean | null;
+            idempotence_cle: string;
+            /** Format: int64 */
+            prix_unitaire_centimes?: number | null;
+            /** Format: int64 */
+            quantite_milli?: number | null;
+            /** Format: uuid */
+            type_id?: string | null;
+        };
         PatchDocumentRequest: {
             /** Format: int64 */
             base_revision: number;
@@ -5695,6 +5724,78 @@ export interface operations {
             };
             /** @description Dossier ou type introuvable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    patch_diligence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la diligence */
+                diligence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchDiligenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Diligence libre mise à jour ; montant recalculé */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiligenceResponse"];
+                };
+            };
+            /** @description Champs invalides */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Diligence introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Diligence réservée ou facturée */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
