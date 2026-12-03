@@ -712,6 +712,192 @@
         ]
       }
     },
+    "/cabinet/referentiel/a-rapprocher": {
+      "get": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "lister_a_rapprocher",
+        "responses": {
+          "200": {
+            "description": "Instances à rapprocher",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InstanceARapprocher"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/cabinet/referentiel/prefs": {
+      "get": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "lire_prefs",
+        "responses": {
+          "200": {
+            "description": "Préférences du référentiel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrefsReferentielResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "modifier_prefs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrefsReferentielBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Préférences enregistrées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrefsReferentielResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/cabinet/referentiel/reprise-instances": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "reprise_instances",
+        "responses": {
+          "200": {
+            "description": "Reprise idempotente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepriseInstancesResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/cabinet/referentiel/synchroniser": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "synchroniser",
+        "responses": {
+          "200": {
+            "description": "Synchronisation effectuée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncReferentielResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Référentiel indisponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/cabinets/me": {
       "get": {
         "tags": [
@@ -1014,6 +1200,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/contact-chambres/{chambre_id}": {
+      "patch": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "patch_chambre",
+        "parameters": [
+          {
+            "name": "chambre_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchChambreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Chambre mise à jour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChambreResponse"
                 }
               }
             }
@@ -1473,6 +1705,52 @@
         ]
       }
     },
+    "/contacts/{contact_id}/chambres": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "creer_chambre",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerChambreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Chambre créée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChambreResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/contacts/{contact_id}/coordonnees": {
       "post": {
         "tags": [
@@ -1534,6 +1812,62 @@
           },
           "404": {
             "description": "Contact introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/contacts/{contact_id}/designation": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "valider_designation",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValiderDesignationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Désignation validée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Pas une administration",
             "content": {
               "application/json": {
                 "schema": {
@@ -1998,6 +2332,52 @@
         ]
       }
     },
+    "/contacts/{contact_id}/services": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "creer_service",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerChambreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Service créé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChambreResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/documents": {
       "post": {
         "tags": [
@@ -2213,6 +2593,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VersionScellee"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/dossier-instances/{instance_id}": {
+      "patch": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "patch_instance",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Instance mise à jour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceResponse"
                 }
               }
             }
@@ -2471,6 +2897,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/dossiers/{dossier_id}/instances": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "creer_instance",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Instance créée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceResponse"
                 }
               }
             }
@@ -6652,6 +7124,89 @@
         ]
       }
     },
+    "/referentiel/organismes": {
+      "get": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "rechercher_organismes",
+        "responses": {
+          "200": {
+            "description": "Résultats de recherche",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FicheReferentiel"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Référentiel indisponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/referentiel/organismes/{referentiel_id}/retenir": {
+      "post": {
+        "tags": [
+          "referentiel"
+        ],
+        "operationId": "retenir_organisme",
+        "parameters": [
+          {
+            "name": "referentiel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetenirOrganismeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Fiche créée ou déjà présente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganismeContactResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/repertoires": {
       "post": {
         "tags": [
@@ -7621,6 +8176,50 @@
           }
         }
       },
+      "ChambreResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "contact_id",
+          "nom",
+          "revision"
+        ],
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "telephone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ChampManquant": {
         "type": "object",
         "description": "Champ exigé encore absent.",
@@ -8443,6 +9042,44 @@
           }
         }
       },
+      "CreerChambreRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "idempotence_cle",
+          "nom"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "telephone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CreerCollaborateurRequest": {
         "type": "object",
         "required": [
@@ -8955,6 +9592,80 @@
           }
         }
       },
+      "CreerInstanceRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "idempotence_cle",
+          "ordre",
+          "degre"
+        ],
+        "properties": {
+          "acte_saisine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "chambre": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_saisine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "degre": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "juridiction_contact_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "nature_decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "numero_rg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordre": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sens_decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CreerIntercalaireRequest": {
         "type": "object",
         "required": [
@@ -9427,6 +10138,42 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "DesignationResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "revision"
+        ],
+        "properties": {
+          "designation_auteur_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "designation_etat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "designation_proposee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -9960,6 +10707,84 @@
           }
         }
       },
+      "FicheReferentiel": {
+        "type": "object",
+        "required": [
+          "referentiel_id",
+          "nom",
+          "genre",
+          "organisme_type",
+          "codes_insee_ressort"
+        ],
+        "properties": {
+          "adresse_brute": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "adresse_normalisee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_insee_siege": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "codes_insee_ressort": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "email_public": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "genre": {
+            "type": "string"
+          },
+          "horaires_bruts": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "horaires_phrase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nom": {
+            "type": "string"
+          },
+          "organisme_type": {
+            "type": "string"
+          },
+          "referentiel_id": {
+            "type": "string"
+          },
+          "site_public": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "telephone_public": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "FileEnvoiResponse": {
         "type": "object",
         "required": [
@@ -10290,6 +11115,95 @@
           },
           "source_import": {
             "type": "string"
+          }
+        }
+      },
+      "InstanceARapprocher": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "dossier_id"
+        ],
+        "properties": {
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "numero_rg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "texte_origine_juridiction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "InstanceResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "dossier_id",
+          "ordre",
+          "degre",
+          "a_rapprocher",
+          "revision"
+        ],
+        "properties": {
+          "a_rapprocher": {
+            "type": "boolean"
+          },
+          "chambre": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "degre": {
+            "type": "string"
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "juridiction_contact_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "numero_rg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordre": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "texte_origine_juridiction": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -11008,6 +11922,43 @@
           }
         }
       },
+      "OrganismeContactResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "referentiel_id",
+          "nom",
+          "nature_annuaire",
+          "organisme_genre",
+          "organisme_type",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nature_annuaire": {
+            "type": "string"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "organisme_genre": {
+            "type": "string"
+          },
+          "organisme_type": {
+            "type": "string"
+          },
+          "referentiel_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PartieDetailResponse": {
         "type": "object",
         "required": [
@@ -11149,6 +12100,42 @@
             ]
           },
           "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PatchChambreRequest": {
+        "type": "object",
+        "required": [
+          "base_revision"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "telephone": {
             "type": [
               "string",
               "null"
@@ -11386,6 +12373,79 @@
             ]
           },
           "type_dossier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PatchInstanceRequest": {
+        "type": "object",
+        "required": [
+          "base_revision"
+        ],
+        "properties": {
+          "a_rapprocher": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "acte_saisine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "chambre": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_saisine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "degre": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "juridiction_contact_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "nature_decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "numero_rg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sens_decision": {
             "type": [
               "string",
               "null"
@@ -11710,6 +12770,55 @@
           },
           "type_mime": {
             "type": "string"
+          }
+        }
+      },
+      "PrefsReferentielBody": {
+        "type": "object",
+        "properties": {
+          "departements": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "types_administration": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PrefsReferentielResponse": {
+        "type": "object",
+        "required": [
+          "types_administration",
+          "departements",
+          "revision"
+        ],
+        "properties": {
+          "departements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "types_administration": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -12089,6 +13198,53 @@
           }
         }
       },
+      "RepriseInstancesResponse": {
+        "type": "object",
+        "required": [
+          "traitees",
+          "rapprochees",
+          "a_rapprocher",
+          "ignorees"
+        ],
+        "properties": {
+          "a_rapprocher": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "ignorees": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rapprochees": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "traitees": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "RetenirOrganismeRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          }
+        }
+      },
       "RetirerAgendaRequest": {
         "type": "object",
         "required": [
@@ -12373,6 +13529,31 @@
           }
         }
       },
+      "SyncReferentielResponse": {
+        "type": "object",
+        "required": [
+          "crees",
+          "mis_a_jour",
+          "retires"
+        ],
+        "properties": {
+          "crees": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mis_a_jour": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "retires": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "TauxResponse": {
         "type": "object",
         "required": [
@@ -12461,6 +13642,25 @@
           },
           "refresh_token": {
             "type": "string"
+          }
+        }
+      },
+      "ValiderDesignationRequest": {
+        "type": "object",
+        "required": [
+          "base_revision"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "designation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Texte retenu ; si absent, conserve `designation_proposee`."
           }
         }
       },

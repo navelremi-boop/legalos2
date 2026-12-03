@@ -4,6 +4,9 @@ import { LignesFantomes } from "@/coque/LignesFantomes";
 import { BarreActions } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
 import { FormulaireDossier } from "@/dossiers/FormulaireDossier";
+import { BlocInstances, type InstanceLue } from "@/dossiers/BlocInstances";
+import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
+import type { ContactListe } from "@/contacts/listeContacts";
 import { partAnneau } from "@/screens/assemblerJournee";
 import {
   derniersElements,
@@ -149,7 +152,16 @@ export function Dossiers({
   const [recherche, setRecherche] = useState("");
   const [creation, setCreation] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
+  const [contacts, setContacts] = useState<ContactListe[]>([]);
+  const [instancesSync, setInstancesSync] = useState<InstanceLue[]>([]);
   const jour = aujourdhuiParis();
+
+  useEffect(() => {
+    if (lignesFixes) return;
+    void lireAnnuaireLocal().then((annuaire) => {
+      setContacts(annuaire.contacts);
+    });
+  }, [lignesFixes]);
 
   useEffect(() => {
     if (lignesFixes) return;
@@ -157,7 +169,8 @@ export function Dossiers({
     const tick = () => {
       void getPowerSyncDatabase()
         .then(async (database) => {
-          const [dossiers, agendas, roles, mails, pieces, temps, factures] = await Promise.all([
+          const [dossiers, agendas, roles, mails, pieces, temps, factures, instances] =
+            await Promise.all([
             database.getAll<LigneDossier>(
               `SELECT id, nom, chemise, reference, type_dossier, etape, juridiction, numero_rg, restreint, cree_le
                FROM dossiers`,
@@ -184,10 +197,24 @@ export function Dossiers({
             database.getAll<{ temps_id: string | null }>(
               "SELECT temps_id FROM brouillons_facture WHERE numero IS NOT NULL",
             ),
+            database.getAll<{
+              id: string;
+              dossier_id: string;
+              ordre: number;
+              degre: string;
+              juridiction_contact_id: string | null;
+              chambre: string | null;
+              numero_rg: string | null;
+              a_rapprocher: number | null;
+              texte_origine_juridiction: string | null;
+            }>(
+              `SELECT id, dossier_id, ordre, degre, juridiction_contact_id, chambre, numero_rg,
+                      a_rapprocher, texte_origine_juridiction FROM dossier_instances`,
+            ),
           ]);
-          return { dossiers, agendas, roles, mails, pieces, temps, factures };
+          return { dossiers, agendas, roles, mails, pieces, temps, factures, instances };
         })
-        .then(({ dossiers, agendas, roles, mails, pieces, temps, factures }) => {
+        .then(({ dossiers, agendas, roles, mails, pieces, temps, factures, instances }) => {
           if (stop) return;
           const prochaines = new Map<string, { debut: string; titre: string | null }>();
           for (const ligne of agendas) {
@@ -262,6 +289,19 @@ export function Dossiers({
           setRecents(recentsTries);
           setFacturation(resumes);
           setNonLus(nonLusParDossier(mails));
+          setInstancesSync(
+            instances.map((ligne) => ({
+              id: ligne.id,
+              dossierId: ligne.dossier_id,
+              ordre: ligne.ordre,
+              degre: ligne.degre,
+              juridictionContactId: ligne.juridiction_contact_id,
+              chambre: ligne.chambre,
+              numeroRg: ligne.numero_rg,
+              aRapprocher: ligne.a_rapprocher === 1,
+              texteOrigine: ligne.texte_origine_juridiction,
+            })),
+          );
         })
         .catch(() => {
           if (!stop) setLignesSync([]);
@@ -547,6 +587,11 @@ export function Dossiers({
                 ) : null}
               </dl>
               {choisi.restreint ? <p className="mb-3 font-bold">{fr("Dossier restreint")}</p> : null}
+              <BlocInstances
+                dossierId={choisi.id}
+                instances={instancesSync}
+                contacts={contacts}
+              />
               {choisi.jours !== null && choisi.echeance ? (
                 <p className="mb-4">
                   {fr(choisi.echeanceTitre ?? "Échéance")}

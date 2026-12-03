@@ -180,6 +180,70 @@ export interface paths {
         patch: operations["modifier_identite_cabinet"];
         trace?: never;
     };
+    "/cabinet/referentiel/a-rapprocher": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lister_a_rapprocher"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cabinet/referentiel/prefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lire_prefs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["modifier_prefs"];
+        trace?: never;
+    };
+    "/cabinet/referentiel/reprise-instances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reprise_instances"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cabinet/referentiel/synchroniser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["synchroniser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cabinets/me": {
         parameters: {
             query?: never;
@@ -242,6 +306,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/contact-chambres/{chambre_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_chambre"];
         trace?: never;
     };
     "/contact-liens/{lien_id}": {
@@ -324,6 +404,22 @@ export interface paths {
         patch: operations["patch_contact"];
         trace?: never;
     };
+    "/contacts/{contact_id}/chambres": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_chambre"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/contacts/{contact_id}/coordonnees": {
         parameters: {
             query?: never;
@@ -334,6 +430,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["creer_coordonnee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/contacts/{contact_id}/designation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["valider_designation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -436,6 +548,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/contacts/{contact_id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_service"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents": {
         parameters: {
             query?: never;
@@ -516,6 +644,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dossier-instances/{instance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_instance"];
+        trace?: never;
+    };
     "/dossiers": {
         parameters: {
             query?: never;
@@ -574,6 +718,22 @@ export interface paths {
         get: operations["chrono_mails_dossier"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dossiers/{dossier_id}/instances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_instance"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1540,6 +1700,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/referentiel/organismes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["rechercher_organismes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/referentiel/organismes/{referentiel_id}/retenir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retenir_organisme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repertoires": {
         parameters: {
             query?: never;
@@ -1804,6 +1996,18 @@ export interface components {
             slug: string;
             totp_obligatoire: boolean;
         };
+        ChambreResponse: {
+            /** Format: uuid */
+            contact_id: string;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            nom: string;
+            note?: string | null;
+            /** Format: int64 */
+            revision: number;
+            telephone?: string | null;
+        };
         /** @description Champ exigé encore absent. */
         ChampManquant: {
             /** @description Nom du champ de l'API (`siren`, `iban`…). */
@@ -2037,6 +2241,15 @@ export interface components {
             /** Format: uuid */
             temps_id: string;
         };
+        CreerChambreRequest: {
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            nom: string;
+            note?: string | null;
+            telephone?: string | null;
+        };
         CreerCollaborateurRequest: {
             email: string;
             password: string;
@@ -2188,6 +2401,23 @@ export interface components {
              */
             type_client?: string | null;
         };
+        CreerInstanceRequest: {
+            acte_saisine?: string | null;
+            chambre?: string | null;
+            date_decision?: string | null;
+            date_saisine?: string | null;
+            degre: string;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            /** Format: uuid */
+            juridiction_contact_id?: string | null;
+            nature_decision?: string | null;
+            numero_rg?: string | null;
+            /** Format: int32 */
+            ordre: number;
+            sens_decision?: string | null;
+        };
         CreerIntercalaireRequest: {
             /** Format: uuid */
             id: string;
@@ -2327,6 +2557,16 @@ export interface components {
             genre: string;
             methode: string;
             url: string;
+        };
+        DesignationResponse: {
+            /** Format: uuid */
+            designation_auteur_id?: string | null;
+            designation_etat?: string | null;
+            designation_proposee?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            revision: number;
         };
         DestinataireSuggere: {
             /** @description Adresse en minuscules. */
@@ -2486,6 +2726,21 @@ export interface components {
             objet?: string | null;
             statut: string;
         };
+        FicheReferentiel: {
+            adresse_brute?: string | null;
+            adresse_normalisee?: string | null;
+            code_insee_siege?: string | null;
+            codes_insee_ressort: string[];
+            email_public?: string | null;
+            genre: string;
+            horaires_bruts?: string | null;
+            horaires_phrase?: string | null;
+            nom: string;
+            organisme_type: string;
+            referentiel_id: string;
+            site_public?: string | null;
+            telephone_public?: string | null;
+        };
         FileEnvoiResponse: {
             a: string[];
             cc: string[];
@@ -2575,6 +2830,31 @@ export interface components {
         ImportEnregistre: {
             importe_le: string;
             source_import: string;
+        };
+        InstanceARapprocher: {
+            /** Format: uuid */
+            dossier_id: string;
+            /** Format: uuid */
+            instance_id: string;
+            numero_rg?: string | null;
+            texte_origine_juridiction?: string | null;
+        };
+        InstanceResponse: {
+            a_rapprocher: boolean;
+            chambre?: string | null;
+            degre: string;
+            /** Format: uuid */
+            dossier_id: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            juridiction_contact_id?: string | null;
+            numero_rg?: string | null;
+            /** Format: int32 */
+            ordre: number;
+            /** Format: int64 */
+            revision: number;
+            texte_origine_juridiction?: string | null;
         };
         IntercalaireResponse: {
             /** Format: uuid */
@@ -2810,6 +3090,17 @@ export interface components {
             revision: number;
             texte: string;
         };
+        OrganismeContactResponse: {
+            /** Format: uuid */
+            id: string;
+            nature_annuaire: string;
+            nom: string;
+            organisme_genre: string;
+            organisme_type: string;
+            referentiel_id: string;
+            /** Format: int64 */
+            revision: number;
+        };
         PartieDetailResponse: {
             /** Format: uuid */
             dossier_id: string;
@@ -2850,6 +3141,14 @@ export interface components {
             idempotence_cle: string;
             nom?: string | null;
             slug?: string | null;
+        };
+        PatchChambreRequest: {
+            /** Format: int64 */
+            base_revision: number;
+            email?: string | null;
+            nom?: string | null;
+            note?: string | null;
+            telephone?: string | null;
         };
         PatchContactRequest: {
             accord?: string | null;
@@ -2901,6 +3200,21 @@ export interface components {
             nom?: string | null;
             numero_rg?: string | null;
             type_dossier?: string | null;
+        };
+        PatchInstanceRequest: {
+            a_rapprocher?: boolean | null;
+            acte_saisine?: string | null;
+            /** Format: int64 */
+            base_revision: number;
+            chambre?: string | null;
+            date_decision?: string | null;
+            date_saisine?: string | null;
+            degre?: string | null;
+            /** Format: uuid */
+            juridiction_contact_id?: string | null;
+            nature_decision?: string | null;
+            numero_rg?: string | null;
+            sens_decision?: string | null;
         };
         PatchIntercalaireRequest: {
             /** Format: int64 */
@@ -2995,6 +3309,16 @@ export interface components {
             nom: string;
             taille: number;
             type_mime: string;
+        };
+        PrefsReferentielBody: {
+            departements?: string[] | null;
+            types_administration?: string[] | null;
+        };
+        PrefsReferentielResponse: {
+            departements: string[];
+            /** Format: int64 */
+            revision: number;
+            types_administration: string[];
         };
         PreparerVersionRequest: {
             /** Format: int32 */
@@ -3103,6 +3427,21 @@ export interface components {
         ReponseInvitationRequest: {
             /** @description `accepter`, `refuser` ou `peut_etre`. */
             reponse: string;
+        };
+        RepriseInstancesResponse: {
+            /** Format: int32 */
+            a_rapprocher: number;
+            /** Format: int32 */
+            ignorees: number;
+            /** Format: int32 */
+            rapprochees: number;
+            /** Format: int32 */
+            traitees: number;
+        };
+        RetenirOrganismeRequest: {
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
         };
         RetirerAgendaRequest: {
             confirmer: boolean;
@@ -3215,6 +3554,14 @@ export interface components {
             revision: number;
             texte: string;
         };
+        SyncReferentielResponse: {
+            /** Format: int32 */
+            crees: number;
+            /** Format: int32 */
+            mis_a_jour: number;
+            /** Format: int32 */
+            retires: number;
+        };
         TauxResponse: {
             /** Format: int64 */
             centimes_par_heure: number;
@@ -3246,6 +3593,12 @@ export interface components {
         TotpVerifyResponse: {
             access_token: string;
             refresh_token: string;
+        };
+        ValiderDesignationRequest: {
+            /** Format: int64 */
+            base_revision: number;
+            /** @description Texte retenu ; si absent, conserve `designation_proposee`. */
+            designation?: string | null;
         };
         VersionScellee: {
             divergence: boolean;
@@ -3819,6 +4172,155 @@ export interface operations {
             };
         };
     };
+    lister_a_rapprocher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Instances à rapprocher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceARapprocher"][];
+                };
+            };
+        };
+    };
+    lire_prefs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Préférences du référentiel */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrefsReferentielResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    modifier_prefs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrefsReferentielBody"];
+            };
+        };
+        responses: {
+            /** @description Préférences enregistrées */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrefsReferentielResponse"];
+                };
+            };
+            /** @description Réservé aux administrateurs */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    reprise_instances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reprise idempotente */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepriseInstancesResponse"];
+                };
+            };
+            /** @description Réservé aux administrateurs */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    synchroniser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synchronisation effectuée */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncReferentielResponse"];
+                };
+            };
+            /** @description Réservé aux administrateurs */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Référentiel indisponible */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     cabinet_me: {
         parameters: {
             query?: never;
@@ -4045,6 +4547,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    patch_chambre: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chambre_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchChambreRequest"];
+            };
+        };
+        responses: {
+            /** @description Chambre mise à jour */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChambreResponse"];
                 };
             };
         };
@@ -4375,6 +4903,32 @@ export interface operations {
             };
         };
     };
+    creer_chambre: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerChambreRequest"];
+            };
+        };
+        responses: {
+            /** @description Chambre créée */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChambreResponse"];
+                };
+            };
+        };
+    };
     creer_coordonnee: {
         parameters: {
             query?: never;
@@ -4420,6 +4974,41 @@ export interface operations {
             };
             /** @description Contact introuvable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    valider_designation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValiderDesignationRequest"];
+            };
+        };
+        responses: {
+            /** @description Désignation validée */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignationResponse"];
+                };
+            };
+            /** @description Pas une administration */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4745,6 +5334,32 @@ export interface operations {
             };
         };
     };
+    creer_service: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerChambreRequest"];
+            };
+        };
+        responses: {
+            /** @description Service créé */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChambreResponse"];
+                };
+            };
+        };
+    };
     creer_document: {
         parameters: {
             query?: never;
@@ -4867,6 +5482,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionScellee"];
+                };
+            };
+        };
+    };
+    patch_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchInstanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Instance mise à jour */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceResponse"];
                 };
             };
         };
@@ -5048,6 +5689,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    creer_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dossier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerInstanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Instance créée */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceResponse"];
                 };
             };
         };
@@ -8052,6 +8719,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    rechercher_organismes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Résultats de recherche */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FicheReferentiel"][];
+                };
+            };
+            /** @description Référentiel indisponible */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    retenir_organisme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referentiel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetenirOrganismeRequest"];
+            };
+        };
+        responses: {
+            /** @description Fiche créée ou déjà présente */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganismeContactResponse"];
                 };
             };
         };

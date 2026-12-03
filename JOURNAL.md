@@ -630,3 +630,4 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 **État de session.** Fait : lot serveur Juridictions (7959653) — migration 070, client DILA, routes référentiel/instances, sync streams, AppSchema, modeles-champs, simulateur DILA ; clippy/dila/s5/migrations-additives OK. En cours : lot poste (filtre, fiche organisme, instances, fusion, réglages). Prochaine action : relire le lot poste, recette juridictions-administrations.mjs, captures tenue visuelle, CI, contrôleur.
 
 2026-12-03 - Juridictions : lot poste filtre/fiche organisme (b665d34) ; CI en cours sur main. Suite : instances dossier, fusion, réglages, recette, captures.
+2026-12-03 - Docker OK (instance API remis avec --env-file .env). OpenAPI : routes référentiel/instances enregistrées, openapi.json et schema.d.ts régénérés. Bloc Instances sur la fiche dossier (lecture PowerSync, sélecteur juridiction annuaire cabinet).
