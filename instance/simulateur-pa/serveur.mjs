@@ -1,8 +1,10 @@
 /**
  * Simulateur de plateforme agréée (dépôt idempotent, statuts, encaissement partiel).
- * Mémoire seulement. Données fictives.
+ * Le dépôt exige le PDF Factur-X figé de la facture (PDF/A-3 portant le CII de cette facture) : voir
+ * verification-facturx.mjs. Mémoire seulement. Données fictives.
  */
 import { createServer } from "node:http";
+import { motifsDeRefus } from "./verification-facturx.mjs";
 
 const depots = new Map();
 const factures = new Map();
@@ -51,11 +53,19 @@ const serveur = createServer(async (req, res) => {
         return;
       }
       const corps = await lireCorps(req);
+      // Un dépôt refusé n'est pas enregistré : la clé reste libre pour un nouvel essai avec le bon PDF.
+      const motifs = motifsDeRefus(corps);
+      if (motifs.length > 0) {
+        envoyer(res, 422, { message: `Dépôt refusé : ${motifs.join("; ")}.` });
+        return;
+      }
       const id = `pa-${depots.size + 1}`;
       const fiche = {
         id,
         reference: String(corps.reference ?? ""),
         statut: "deposee",
+        numero: corps.numero ?? null,
+        pdf_sha256: corps.pdf_sha256,
         encaissements: [],
       };
       depots.set(cle, id);
@@ -121,4 +131,4 @@ const serveur = createServer(async (req, res) => {
   }
 });
 
-serveur.listen(8090, "0.0.0.0");
+serveur.listen(Number(process.env.PA_PORT ?? 8090), "0.0.0.0");

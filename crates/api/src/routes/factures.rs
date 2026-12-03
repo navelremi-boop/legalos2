@@ -16,7 +16,8 @@ use crate::mentions_facture::{
 };
 use crate::pdf_facturx::{self, LignePdf};
 use crate::plateforme::{
-    DepotFacture, EncaissementPa, ErreurPlateforme, HttpPlateformeAgreee, PlateformeAgreee,
+    empreinte_et_base64, DepotFacture, EncaissementPa, ErreurPlateforme, HttpPlateformeAgreee,
+    PartieDeclaree, PlateformeAgreee,
 };
 use crate::routes::dossiers::exiger_visible_pour;
 use crate::routes::temps::exiger_dossier_existant;
@@ -27,6 +28,9 @@ fn err_pa(err: ErreurPlateforme) -> ApiError {
         ErreurPlateforme::Absente => ApiError::internal("plateforme absente"),
         ErreurPlateforme::Indisponible => ApiError::internal("plateforme indisponible"),
         ErreurPlateforme::Refusee => ApiError::bad_request("plateforme a refusé l'opération"),
+        ErreurPlateforme::DepotRefuse(motif) => {
+            ApiError::bad_request(format!("La plateforme agréée a refusé le dépôt : {motif}"))
+        }
     }
 }
 
@@ -439,8 +443,8 @@ pub async fn charger_mentions(
     params(("id" = Uuid, Path, description = "Identifiant de la facture validée")),
     request_body = EmettreRequest,
     responses(
-        (status = 200, description = "Facture transmise à la plateforme agréée (dépôt, ou e-reporting pour un particulier ou un client étranger) ; rejeu avec la même clé d'idempotence sans nouvel envoi", body = FactureResponse),
-        (status = 400, description = "Clé d'idempotence trop courte (moins de 8 caractères), opération refusée par la plateforme", body = crate::error::ApiErrorBody),
+        (status = 200, description = "Facture transmise à la plateforme agréée (dépôt du PDF Factur-X figé à la validation, ou e-reporting pour un particulier ou un client étranger) ; rejeu avec la même clé d'idempotence sans nouvel envoi", body = FactureResponse),
+        (status = 400, description = "Clé d'idempotence trop courte (moins de 8 caractères), dépôt ou opération refusés par la plateforme (par exemple PDF non conforme ou CII ne correspondant pas à la facture) : le dépôt n'est alors pas enregistré", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Facture introuvable, d'un autre cabinet ou d'un dossier restreint hors accès (même réponse)", body = crate::error::ApiErrorBody),
         (status = 409, description = "Facture visible mais pas encore validée", body = crate::error::ApiErrorBody),
@@ -485,17 +489,13 @@ pub async fn emettre(
             format!("e-reporting-{id}")
         }
         _ => {
-            let resultat = pa
-                .deposer(
-                    cle,
-                    DepotFacture {
-                        reference: id.to_string(),
-                        numero: facture.numero,
-                        montant_ttc_centimes: facture.montant_ttc_centimes,
-                    },
-                )
-                .await
-                .map_err(err_pa)?;
+            // Le dépôt porte le PDF Factur-X figé à la validation (jamais un PDF régénéré pour l'occasion) et les
+            // valeurs de la facture en base, que la plateforme rapproche du CII joint.
+            assurer_artefacts(&state, claims.cabinet_id, claims.sub, id).await?;
+            let pdf = lire_pdf_fige(&state.pool, id).await?;
+            let donnees = lire_donnees_facture(&state.pool, id).await?;
+            let depot = depot_depuis(id, &facture, &donnees, &pdf);
+            let resultat = pa.deposer(cle, depot).await.map_err(err_pa)?;
             resultat.id
         }
     };
@@ -1072,6 +1072,58 @@ pub fn pdf_depuis_donnees(donnees: &DonneesFacture, cii_xml: &str) -> Result<Vec
         ttc_centimes: donnees.ttc_centimes,
         deja_paye_centimes: donnees.mentions.deja_paye_centimes,
     })
+}
+
+/// PDF Factur-X tel qu'il a été figé à la validation (octets stockés, jamais régénérés).
+async fn lire_pdf_fige(pool: &sqlx::PgPool, id: Uuid) -> Result<Vec<u8>, ApiError> {
+    sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT pdf_octets FROM facture_artefacts WHERE facture_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::internal("lecture PDF"))?
+    .ok_or_else(|| ApiError::internal("artefact PDF absent"))
+}
+
+/// Dépôt à la plateforme agréée : le PDF figé et, tirées de la base, les valeurs que la plateforme rapproche du CII
+/// joint (numéro, date d'émission, montants, vendeur, acheteur).
+fn depot_depuis(
+    id: Uuid,
+    facture: &FactureLue,
+    donnees: &DonneesFacture,
+    pdf: &[u8],
+) -> DepotFacture {
+    let (pdf_sha256, pdf_facturx_base64) = empreinte_et_base64(pdf);
+    let vendeur = &donnees.mentions.vendeur;
+    let acheteur = &donnees.mentions.acheteur;
+    let date = donnees.date_emission;
+    DepotFacture {
+        reference: id.to_string(),
+        numero: facture.numero,
+        montant_ttc_centimes: facture.montant_ttc_centimes,
+        type_document: if donnees.avoir { "avoir" } else { "facture" }.to_owned(),
+        date_emission: format!(
+            "{:04}-{:02}-{:02}",
+            date.year(),
+            date.month() as u8,
+            date.day()
+        ),
+        montant_ht_centimes: facture.montant_ht_centimes,
+        montant_tva_centimes: facture.montant_tva_centimes,
+        vendeur: PartieDeclaree {
+            nom: vendeur.denomination.clone(),
+            siren: Some(vendeur.siren.clone()),
+            numero_tva: Some(vendeur.numero_tva.clone()),
+        },
+        acheteur: PartieDeclaree {
+            nom: acheteur.nom.clone(),
+            siren: acheteur.siren.clone(),
+            numero_tva: acheteur.numero_tva.clone(),
+        },
+        pdf_sha256,
+        pdf_facturx_base64,
+    }
 }
 
 /// CII d'une facture validée, régénéré depuis la base (sans toucher aux artefacts stockés).

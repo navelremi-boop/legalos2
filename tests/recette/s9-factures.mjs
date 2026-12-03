@@ -5,7 +5,7 @@
  * Temps + brouillon hors ligne sur le poste : s9-poste-tauri.mjs (obligatoire).
  * Jeu schematron § 3.7 parallèle : s9-facturx.mjs.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +15,10 @@ import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instance}/api`;
+// LEGALOS_API_URL : API lancée directement (sans Caddy) ; LEGALOS_PSQL_CONTENEUR : conteneur Postgres où lancer psql
+// (au lieu du service postgres du docker compose de l'instance). Sans eux, la pile locale de l'instance est utilisée.
+const api = process.env.LEGALOS_API_URL ?? `${instance}/api`;
+const conteneurPsql = process.env.LEGALOS_PSQL_CONTENEUR;
 const pa = process.env.LEGALOS_PA_URL ?? "http://127.0.0.1:8090";
 const posteRecette = join(root, "tests/recette/s9-poste-tauri.mjs");
 const s5Recette = join(root, "tests/recette/s9-s5-temps.mjs");
@@ -79,25 +82,22 @@ function verifierSyncRules() {
 
 function sqlServeur(requete) {
   return new Promise((resolve) => {
+    const psql = ["psql", "-U", "legalos", "-d", "legalos", "-tAc", requete];
     const child = spawn(
       "docker",
-      [
-        "compose",
-        "-f",
-        "instance/docker-compose.yml",
-        "--env-file",
-        ".env",
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "legalos",
-        "-d",
-        "legalos",
-        "-tAc",
-        requete,
-      ],
+      conteneurPsql
+        ? ["exec", conteneurPsql, ...psql]
+        : [
+            "compose",
+            "-f",
+            "instance/docker-compose.yml",
+            "--env-file",
+            ".env",
+            "exec",
+            "-T",
+            "postgres",
+            ...psql,
+          ],
       { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
     );
     let out = "";
@@ -197,7 +197,7 @@ function veraPdf(pdfPath) {
   if (!sortie.includes('isCompliant="true"')) fail("veraPDF API non conforme");
 }
 
-const sante = await fetch(`${instance}/health`).catch(() => null);
+const sante = await fetch(process.env.LEGALOS_API_URL ? `${api}/health` : `${instance}/health`).catch(() => null);
 if (!sante?.ok) fail("instance injoignable");
 const paSante = await fetch(`${pa}/health`).catch(() => null);
 if (!paSante?.ok) fail("simulateur injoignable");
@@ -510,6 +510,179 @@ await json(`/factures/${a}/emettre`, jeton, "POST", { cle_idempotence: cle });
 const statut = await fetch(`${pa}/v1/factures/${a}/statuts`).then((r) => r.json());
 if (statut.statut !== "deposee") fail(`statut ${statut.statut}`);
 console.log("s9: dépôt répété, une seule fiche plateforme");
+
+// ---------- dépôt du PDF Factur-X figé : la plateforme simulée vérifie qu'il porte le CII de CETTE facture ----------
+const sha256 = (octets) => createHash("sha256").update(octets).digest("hex");
+async function lirePdf(id) {
+  const r = await fetch(`${api}/factures/${id}/pdf`, { headers: { authorization: `Bearer ${jeton}` } });
+  if (!r.ok) fail(`pdf ${id} → ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+}
+async function appelBrut(chemin, corps) {
+  const r = await fetch(`${api}${chemin}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
+    body: JSON.stringify(corps),
+  });
+  const texte = await r.text();
+  return { status: r.status, corps: texte ? JSON.parse(texte) : {} };
+}
+async function fichePa(reference) {
+  const r = await fetch(`${pa}/v1/factures/${reference}/statuts`);
+  return { status: r.status, corps: await r.json() };
+}
+/** Valeurs de la facture telles qu'elles sont en base (ce que l'API déclare avec le dépôt). */
+async function declarationDepuisBase(id) {
+  const [numero, type, emission, ht, tvaMontant, ttc] = await ligneSql(
+    `SELECT numero, type, to_char(date_emission, 'YYYY-MM-DD'), montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes FROM factures WHERE id = '${id}'`,
+  );
+  const [vendeurNom, vendeurSiren, vendeurTva] = await ligneSql(
+    `SELECT i.denomination, i.siren, i.numero_tva FROM identite_cabinet i JOIN factures f ON f.cabinet_id = i.cabinet_id WHERE f.id = '${id}'`,
+  );
+  const [acheteurNom, acheteurSiren, acheteurTva] = await ligneSql(
+    `SELECT c.nom, COALESCE(c.siren, ''), COALESCE(c.numero_tva, '') FROM contacts c JOIN factures f ON f.contact_id = c.id WHERE f.id = '${id}'`,
+  );
+  return {
+    numero: Number(numero),
+    type_document: type,
+    date_emission: emission,
+    montant_ht_centimes: Number(ht),
+    montant_tva_centimes: Number(tvaMontant),
+    montant_ttc_centimes: Number(ttc),
+    vendeur: { nom: vendeurNom, siren: vendeurSiren, numero_tva: vendeurTva },
+    acheteur: { nom: acheteurNom, siren: acheteurSiren || null, numero_tva: acheteurTva || null },
+  };
+}
+/** Octets du PDF où une altération casse le flux compressé de factur-x.xml. */
+function positionDansFluxCii(pdf) {
+  const dict = pdf.indexOf("/Type /EmbeddedFile");
+  const flux = pdf.indexOf("stream\n", dict) + "stream\n".length;
+  if (dict < 0 || flux < "stream\n".length) fail("PDF sans pièce jointe factur-x.xml");
+  return flux + 20;
+}
+function corrompreFluxCii(pdf) {
+  const copie = Buffer.from(pdf);
+  copie[positionDansFluxCii(pdf)] ^= 0x55;
+  return copie;
+}
+
+// Positif : la fiche de la plateforme porte l'empreinte du PDF figé (celui que sert l'API) et le numéro de la facture.
+const ficheDepot = await fichePa(a);
+if (ficheDepot.corps.pdf_sha256 !== sha256(pdfBuf)) fail("le PDF déposé n'est pas le PDF figé de la facture");
+if (ficheDepot.corps.numero !== va.numero) fail(`numéro déposé ${ficheDepot.corps.numero} (attendu ${va.numero})`);
+console.log("s9: dépôt = PDF Factur-X figé (empreinte égale à celle du PDF servi), numéro de la facture");
+
+// Directement sur le simulateur : un PDF altéré ou le CII d'une autre facture est refusé, avec un message clair.
+{
+  const x = await brouillon(8_000, { objet: "Dépôt direct" });
+  await json(`/factures/${x}/valider`, jeton, "POST");
+  const pdfX = await lirePdf(x);
+  const pdfAutre = await lirePdf(b);
+  const declX = await declarationDepuisBase(x);
+  const cleX = `direct-${x}`;
+  const depot = (pdf, surcharge = {}) => ({
+    reference: x,
+    ...declX,
+    pdf_sha256: sha256(pdf),
+    pdf_facturx_base64: pdf.toString("base64"),
+    ...surcharge,
+  });
+  const envoyer = (cleDepot, corps) =>
+    fetch(`${pa}/v1/factures/deposer`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": cleDepot },
+      body: JSON.stringify(corps),
+    }).then(async (r) => ({ status: r.status, corps: await r.json() }));
+  const sansPieceJointe = Buffer.from(`%PDF-1.7\n${"x".repeat(400)}\n%%EOF\n`);
+  const altereApresEmpreinte = Buffer.from(pdfX);
+  altereApresEmpreinte[positionDansFluxCii(pdfX)] ^= 0x55;
+  const refus = [
+    ["CII d'une autre facture", depot(pdfAutre), "numéro du CII"],
+    ["flux factur-x.xml altéré (empreinte recalculée)", depot(corrompreFluxCii(pdfX)), "corrompu"],
+    ["PDF altéré après l'empreinte", depot(altereApresEmpreinte, { pdf_sha256: sha256(pdfX) }), "altéré"],
+    ["PDF tronqué", depot(pdfX.subarray(0, pdfX.length - 600)), "tronqué"],
+    ["PDF sans pièce jointe factur-x.xml", depot(sansPieceJointe), "PDF/A-3"],
+    ["PDF absent", depot(pdfX, { pdf_facturx_base64: "" }), "absent"],
+    ["total TTC différent", depot(pdfX, { montant_ttc_centimes: declX.montant_ttc_centimes + 1 }), "total TTC"],
+    ["numéro différent", depot(pdfX, { numero: declX.numero + 1 }), "numéro du CII"],
+    ["date d'émission différente", depot(pdfX, { date_emission: "2020-01-02" }), "date d'émission"],
+    ["vendeur différent", depot(pdfX, { vendeur: { ...declX.vendeur, siren: "000000000" } }), "SIREN du vendeur"],
+    ["acheteur différent", depot(pdfX, { acheteur: { ...declX.acheteur, nom: "Autre société" } }), "nom de l'acheteur"],
+  ];
+  for (const [nom, corps, fragment] of refus) {
+    const r = await envoyer(cleX, corps);
+    const message = String(r.corps.message ?? "");
+    if (r.status !== 422 || !message.startsWith("Dépôt refusé") || !message.includes(fragment)) {
+      fail(`simulateur : « ${nom} » → ${r.status} ${message.slice(0, 160)} (attendu 422 « Dépôt refusé… ${fragment} »)`);
+    }
+    if ((await fichePa(x)).status !== 404) fail(`simulateur : « ${nom} » refusé mais enregistré`);
+  }
+  // Un refus n'a pas consommé la clé : le bon PDF avec la même clé est accepté, et le rejeu ne duplique rien.
+  const accepte = await envoyer(cleX, depot(pdfX));
+  if (accepte.status !== 201 || !accepte.corps.id) fail(`simulateur : bon PDF refusé (${accepte.status} ${JSON.stringify(accepte.corps).slice(0, 160)})`);
+  const rejeu = await envoyer(cleX, depot(pdfX));
+  if (rejeu.status !== 200 || rejeu.corps.id !== accepte.corps.id) fail("simulateur : rejeu de la même clé non idempotent");
+  console.log(`s9: simulateur refuse ${refus.length} dépôts non conformes (message clair, rien d'enregistré) ; bon PDF accepté, rejeu idempotent`);
+}
+
+// Par l'API : un artefact qui ne porte pas le CII de la facture est refusé, le dépôt n'est pas enregistré comme réussi.
+{
+  const z = await brouillon(6_000, { objet: "Dépôt par l'API" });
+  await json(`/factures/${z}/valider`, jeton, "POST");
+  const pdfZ = await lirePdf(z);
+  const cleZ = `api-refus-${z}`;
+  const verifierRefus = async (nom, fragment) => {
+    const r = await appelBrut(`/factures/${z}/emettre`, { cle_idempotence: cleZ });
+    const message = String(r.corps.message ?? "");
+    if (r.status !== 400 || !message.includes("La plateforme agréée a refusé le dépôt") || !message.includes(fragment)) {
+      fail(`API : « ${nom} » → ${r.status} ${message.slice(0, 200)} (attendu 400 avec « ${fragment} »)`);
+    }
+    if ((await ligneSql(`SELECT COUNT(*) FROM envois_plateforme WHERE facture_id = '${z}'`))[0] !== "0") {
+      fail(`API : « ${nom} » : dépôt refusé mais enregistré comme réussi`);
+    }
+    if ((await fichePa(z)).status !== 404) fail(`API : « ${nom} » : la plateforme a gardé la facture`);
+  };
+  // CII d'une autre facture (l'artefact de la facture « b » mis à la place).
+  await sqlServeur(
+    `UPDATE facture_artefacts SET pdf_octets = (SELECT pdf_octets FROM facture_artefacts WHERE facture_id = '${b}') WHERE facture_id = '${z}'`,
+  );
+  await verifierRefus("CII d'une autre facture", "numéro du CII");
+  // PDF altéré (flux compressé de factur-x.xml corrompu) : l'artefact est régénéré puis abîmé.
+  await sqlServeur(`DELETE FROM facture_artefacts WHERE facture_id = '${z}'`);
+  if (!(await lirePdf(z)).equals(pdfZ)) fail("la régénération de l'artefact n'est pas identique à l'octet");
+  const position = positionDansFluxCii(pdfZ);
+  const abime = await sqlServeur(
+    `UPDATE facture_artefacts SET pdf_octets = set_byte(pdf_octets, ${position}, get_byte(pdf_octets, ${position}) # 85) WHERE facture_id = '${z}'`,
+  );
+  if (abime.code !== 0) fail(`altération de l'artefact : ${abime.err.slice(0, 120)}`);
+  await verifierRefus("PDF altéré", "corrompu");
+  // Artefact rétabli : la même clé aboutit, le PDF déposé est le PDF figé, une seule fois.
+  await sqlServeur(`DELETE FROM facture_artefacts WHERE facture_id = '${z}'`);
+  await json(`/factures/${z}/emettre`, jeton, "POST", { cle_idempotence: cleZ });
+  await json(`/factures/${z}/emettre`, jeton, "POST", { cle_idempotence: cleZ });
+  const ficheZ = await fichePa(z);
+  if (ficheZ.corps.pdf_sha256 !== sha256(pdfZ) || ficheZ.corps.statut !== "deposee") fail("dépôt rétabli : PDF ou statut inattendu");
+  if ((await ligneSql(`SELECT COUNT(*) FROM envois_plateforme WHERE facture_id = '${z}'`))[0] !== "1") fail("dépôt rétabli enregistré plusieurs fois");
+  console.log("s9: API : CII d'une autre facture et PDF altéré refusés (400, message clair, dépôt non enregistré) ; clé réutilisable avec le PDF figé");
+}
+
+// Noms à caractères spéciaux : le CII les échappe, la plateforme les rapproche de la base.
+{
+  const sirenEsperluette = sirenDepuis(90_000_502);
+  const clientEsperluette = await creerFiche({
+    nature: "morale",
+    nom: "Société Dupont & Fils <Sud>",
+    siren: sirenEsperluette,
+    numero_tva: tvaFr(sirenEsperluette),
+    type_client: "professionnel",
+    adresses: [["siege", "3 rue du Port\n13002 Marseille"]],
+  });
+  const e = await brouillon(9_000, { contact_id: clientEsperluette });
+  await json(`/factures/${e}/valider`, jeton, "POST");
+  await json(`/factures/${e}/emettre`, jeton, "POST", { cle_idempotence: `special-${e}` });
+  if ((await fichePa(e)).corps.statut !== "deposee") fail("dépôt d'une facture au nom à caractères spéciaux refusé");
+  console.log("s9: dépôt d'une facture au nom du client avec & et < (échappés dans le CII) accepté");
+}
 
 const particulierId = await brouillon(10_000, { type_client: "particulier" });
 await json(`/factures/${particulierId}/valider`, jeton, "POST");

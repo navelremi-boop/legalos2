@@ -5435,7 +5435,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Facture transmise à la plateforme agréée (dépôt, ou e-reporting pour un particulier ou un client étranger) ; rejeu avec la même clé d'idempotence sans nouvel envoi */
+            /** @description Facture transmise à la plateforme agréée (dépôt du PDF Factur-X figé à la validation, ou e-reporting pour un particulier ou un client étranger) ; rejeu avec la même clé d'idempotence sans nouvel envoi */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5444,7 +5444,7 @@ export interface operations {
                     "application/json": components["schemas"]["FactureResponse"];
                 };
             };
-            /** @description Clé d'idempotence trop courte (moins de 8 caractères), opération refusée par la plateforme */
+            /** @description Clé d'idempotence trop courte (moins de 8 caractères), dépôt ou opération refusés par la plateforme (par exemple PDF non conforme ou CII ne correspondant pas à la facture) : le dépôt n'est alors pas enregistré */
             400: {
                 headers: {
                     [name: string]: unknown;
