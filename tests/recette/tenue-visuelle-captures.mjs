@@ -78,6 +78,24 @@ const ECRANS = [
     testid: "ecran-dossiers",
     instances: true,
   },
+  {
+    id: "dossier-diligences",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    diligences: "a_facturer",
+  },
+  {
+    id: "dossier-diligences-selection",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    diligences: "selection",
+  },
+  {
+    id: "dossier-diligences-facturees",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    diligences: "facturees",
+  },
 ];
 
 /** Registre fictif : SIREN fictif de la forme 1000000xx, sans rapport avec une entreprise réelle. */
@@ -264,6 +282,7 @@ async function aller(ecran) {
   if (ecran.contacts) await etapeContacts(ecran.contacts);
   if (ecran.organismes) await etapeOrganismes(ecran.organismes);
   if (ecran.instances) await etapeInstances();
+  if (ecran.diligences) await etapeDiligences(ecran.diligences);
   await sleep(300);
 }
 
@@ -419,6 +438,44 @@ async function etapeOrganismes(etape) {
     await attendre(`général ${etape}`, `Boolean(document.querySelector("[data-testid=fiche-organisme-general]"))`);
   }
   await cadrerContacts(etape);
+}
+
+/** Intercalaire Diligences du dossier Tenue (plein écran). */
+async function etapeDiligences(mode) {
+  await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
+  await evaluate(
+    send,
+    `(() => {
+      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
+      const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
+      (tenue ?? lignes[0])?.click();
+      return true;
+    })()`,
+  );
+  await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
+  await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click(); true`);
+  await attendre(
+    "panneau diligences",
+    `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
+  );
+  if (mode === "facturees") {
+    await evaluate(
+      send,
+      `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("Facturées")) || null)?.click(); true`,
+    );
+    await sleep(200);
+  }
+  if (mode === "selection") {
+    await evaluate(
+      send,
+      `(() => {
+        const coche = document.querySelector("[data-testid^=diligences-coche-]");
+        coche?.click();
+        return Boolean(coche);
+      })()`,
+    );
+    await attendre("dock sélection", `Boolean(document.querySelector("[data-testid=diligences-deplacer]"))`);
+  }
 }
 
 /** Bloc Instances du dossier Tenue, sélecteur de juridiction ouvert. */
