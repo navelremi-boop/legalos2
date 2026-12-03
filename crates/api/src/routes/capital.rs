@@ -119,7 +119,9 @@ fn date_valide(s: &str) -> bool {
     b.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
-        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
 async fn societe_morale(
@@ -136,7 +138,9 @@ async fn societe_morale(
     .await
     .map_err(|_| ApiError::internal("lecture contact"))?
     .ok_or_else(|| ApiError::not_found("Contact introuvable"))?;
-    let nature: String = row.try_get("nature").map_err(|_| ApiError::internal("nature"))?;
+    let nature: String = row
+        .try_get("nature")
+        .map_err(|_| ApiError::internal("nature"))?;
     let nature_annuaire: Option<String> = row.try_get("nature_annuaire").ok();
     if nature != "morale" || nature_annuaire.as_deref() == Some("organisme") {
         return Err(ApiError::bad_request(
@@ -415,7 +419,9 @@ async fn lire_groupe(
         societe_id: row
             .try_get("societe_id")
             .map_err(|_| ApiError::internal("societe"))?,
-        genre: row.try_get("genre").map_err(|_| ApiError::internal("genre"))?,
+        genre: row
+            .try_get("genre")
+            .map_err(|_| ApiError::internal("genre"))?,
         nombre_titres: row
             .try_get("nombre_titres")
             .map_err(|_| ApiError::internal("nombre"))?,
@@ -622,7 +628,9 @@ async fn lire_participation(
         nombre_titres: row
             .try_get("nombre_titres")
             .map_err(|_| ApiError::internal("nombre"))?,
-        mode: row.try_get("mode").map_err(|_| ApiError::internal("mode"))?,
+        mode: row
+            .try_get("mode")
+            .map_err(|_| ApiError::internal("mode"))?,
         groupe_id: row.try_get("groupe_id").ok(),
         date_entree: row
             .try_get("date_entree")

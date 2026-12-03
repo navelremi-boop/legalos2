@@ -671,3 +671,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Structures et capital, lot fondations : migration 072 ; `capital.ts` + 8 tests ; FicheStructure/Participations ; AppSchema + sync streams ; API `capital.rs` + routes créer état/participation/groupe ; fusion reporte capital ; OpenAPI régénéré. Reste : écritures hors ligne poste, contrôle associé dérivé, recette `structures-capital.mjs`, captures, tests d'intégration API.
 
 **État de session.** Fait : fondations Structures (migration, calculs, UI lecture, API création, sync). En cours : Structures et capital. Prochaine action : commit du lot, puis écritures locales + recette.
+
+2026-12-03 - Structures : `structures-capital.mjs` API seule exit 0 (état, participations, refus excédent/auto-détention, fusion). Correctif SUM::bigint. Poussé `8ba8fd6` + correctif.
+
+**État de session.** Fait : fondations + recette API. En cours : Structures et capital. Prochaine action : écritures hors ligne poste, lien associé dérivé, moitié Tauri, captures tenue, contrôleur.
