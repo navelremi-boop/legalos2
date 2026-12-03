@@ -634,3 +634,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Recette juridictions-administrations.mjs (API + simulateur DILA) exit 0 : sync V1/V2, normalisation adresse, désignation, instance, 503 si référentiel coupé. LEGALOS_DILA_URL dans compose. Correctifs INSERT tests nature_annuaire (CI rust). Image API reconstruite, migration 070 appliquée (70).
 2026-12-03 - Onglet Chambres et services (lecture PowerSync, ajout API en ligne). CI f442ee4 en cours (correctifs nature_annuaire + recette).
 2026-12-03 - Migration 071 : défaut nature_annuaire + reprise_parties ; CI rust 1b38560 rouge sur annuaire_reprise (fonction 057).
+2026-12-03 - CI [47136761225](https://github.com/navelremi-boop/legalos2/actions/runs/47136761225) sur d382d65 : success (7 jobs). Juridictions : OpenAPI, bloc Instances, chambres, recette API, migrations 070-071.
+
+**État de session.** Fait : Docker OK ; lots serveur/poste partiels Juridictions poussés ; CI verte d382d65. En cours : Juridictions (réglages référentiel, moitié Tauri de la recette, captures tenue visuelle, reprise 3000 dossiers instances). Prochaine action : écran Réglages prefs DILA + étendre juridictions-administrations.mjs côté Tauri.
