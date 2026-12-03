@@ -706,3 +706,10 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Diligences démarré : migration 073 (types_diligence + diligences), calculs.ts 10/10, intercalaire standard. Reste : API/sync, UI intercalaire, reprise temps, recette.
 
 **État de session.** Fait : Structures coché ; fondations Diligences poussées. En cours : Diligences. Prochaine action : API diligences + AppSchema/sync, sans anticiper Conventions.
+
+2026-12-03 - Session Cursor : Structures déjà VALIDÉ (`66bea23`) pendant le soldes mouvements ; reprise Diligences (API/sync).
+
+**État de session.** Fait : constat Structures coché. En cours : Diligences. Prochaine action : API diligences + AppSchema/sync streams, sans anticiper Conventions.
+2026-12-03 - Diligences API+sync : POST /diligences, streams types/diligences, connecteur, OpenAPI. s5-sync-streams et upload-contrat OK. Reste : PATCH, UI intercalaire, reprise temps, recette.
+
+**État de session.** Fait : fondations + API création diligences. En cours : Diligences. Prochaine action : PATCH libre, écriture locale poste, panneau intercalaire.
