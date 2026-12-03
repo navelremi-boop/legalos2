@@ -721,3 +721,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Diligences reprise temps : migration 074 (temps_id, reprendre_temps_diligences), test 3000 dossiers idempotent exit 0, flux PowerSync temps_id. Reste : preparer facture, recette diligences.mjs, captures, controleur.
 
 **Etat de session.** Fait : PATCH + intercalaire + reprise temps. En cours : Diligences. Prochaine action : preparer facture + recette, sans anticiper Conventions.
+2026-12-03 - Diligences preparer-facture : POST /diligences/preparer-facture (reserve les libres facturables, lignes regroupees, remises negatives), regroupement dans calculs.ts (14 tests), OpenAPI regenere. Reste : brancher le panneau UI, delete/deplacer, recette diligences.mjs, captures, controleur.
+
+**Etat de session.** Fait : preparer facture API + regroupement. En cours : Diligences. Prochaine action : wire UI preparer + recette, sans anticiper Conventions.

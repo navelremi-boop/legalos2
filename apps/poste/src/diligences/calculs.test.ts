@@ -6,6 +6,7 @@ import {
   htTempsCentimes,
   milliVersQuantite,
   quantiteVersMilli,
+  regrouperLignesFacture,
   totauxSelection,
   tvaCentimes,
 } from "./calculs.ts";
@@ -65,6 +66,61 @@ describe("diligences — calculs (valeurs à la main)", () => {
     // TVA sur 10 360 : (10360×2000+5000)/10000 = 2072
     assert.equal(t.tva, 2_072);
     assert.equal(t.totalTtc, 10_360 + 2_072 + 1_300);
+  });
+
+  it("regroupement : temps par intervenant/taux et copies cumulées", () => {
+    const { lignes, nonFacturables } = regrouperLignesFacture([
+      {
+        typeCode: "temps_passe",
+        typeLibelle: "temps passé",
+        categorie: "honoraires",
+        quantiteMilli: 150_000,
+        prixUnitaireCentimes: 25_000,
+        montantHtCentimes: 62_500,
+        intervenantNom: "Me Julien Marchal",
+        facturable: true,
+      },
+      {
+        typeCode: "temps_passe",
+        typeLibelle: "temps passé",
+        categorie: "honoraires",
+        quantiteMilli: 105_000,
+        prixUnitaireCentimes: 25_000,
+        montantHtCentimes: 43_750,
+        intervenantNom: "Me Julien Marchal",
+        facturable: true,
+      },
+      {
+        typeCode: "copies",
+        typeLibelle: "Copies",
+        categorie: "frais",
+        quantiteMilli: 240_000,
+        prixUnitaireCentimes: 15,
+        montantHtCentimes: 3_600,
+        intervenantNom: "Me Julien Marchal",
+        facturable: true,
+      },
+      {
+        typeCode: "temps_passe",
+        typeLibelle: "temps passé",
+        categorie: "honoraires",
+        quantiteMilli: 30_000,
+        prixUnitaireCentimes: 25_000,
+        montantHtCentimes: 12_500,
+        intervenantNom: "Me Camille Roux",
+        facturable: false,
+      },
+    ]);
+    assert.equal(nonFacturables, 1);
+    assert.equal(lignes.length, 2);
+    const temps = lignes.find((l) => l.libelle.startsWith("Temps passé, Me Julien"));
+    assert.ok(temps);
+    assert.match(temps.libelle, /4 h 15/);
+    assert.equal(temps.montantHtCentimes, 106_250);
+    const copies = lignes.find((l) => l.libelle.startsWith("Copies"));
+    assert.ok(copies);
+    assert.match(copies.libelle, /240 pages/);
+    assert.equal(copies.montantHtCentimes, 3_600);
   });
 
   it("quantité millièmes : trois décimales au plus", () => {

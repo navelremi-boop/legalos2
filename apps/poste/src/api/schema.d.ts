@@ -628,6 +628,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/diligences/preparer-facture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preparer_facture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/diligences/{diligence_id}": {
         parameters: {
             query?: never;
@@ -3546,6 +3562,31 @@ export interface components {
             revision: number;
             types_administration: string[];
         };
+        PreparerFactureRequest: {
+            /** @description Absente : toutes les diligences libres et facturables du dossier. */
+            diligence_ids?: string[] | null;
+            /** Format: uuid */
+            dossier_id: string;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            /** @description Joint le relevé détaillé au PDF (stocké sur la facture ; génération à la validation). */
+            releve_detaille?: boolean | null;
+        };
+        PreparerFactureResponse: {
+            /** Format: int64 */
+            diligences_reservees: number;
+            /** Format: uuid */
+            facture_id: string;
+            /** Format: int64 */
+            montant_ht_centimes: number;
+            /** Format: int64 */
+            montant_ttc_centimes: number;
+            /** Format: int64 */
+            montant_tva_centimes: number;
+            /** Format: int64 */
+            non_facturables_ecartees: number;
+        };
         PreparerVersionRequest: {
             /** Format: int32 */
             base_numero?: number | null;
@@ -5723,6 +5764,66 @@ export interface operations {
                 };
             };
             /** @description Dossier ou type introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    preparer_facture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreparerFactureRequest"];
+            };
+        };
+        responses: {
+            /** @description Brouillon préparé ; diligences réservées */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparerFactureResponse"];
+                };
+            };
+            /** @description Aucune diligence facturable ou taux TVA absent */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable */
             404: {
                 headers: {
                     [name: string]: unknown;

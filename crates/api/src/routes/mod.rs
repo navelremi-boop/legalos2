@@ -249,6 +249,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/temps/{temps_id}", patch(temps::patch_temps))
         .route("/diligences", post(diligences::creer_diligence))
         .route(
+            "/diligences/preparer-facture",
+            post(diligences::preparer_facture),
+        )
+        .route(
             "/diligences/{diligence_id}",
             patch(diligences::patch_diligence),
         )

@@ -1196,7 +1196,8 @@ fn montants(lignes: &[LigneFacture], taux_bp: i32) -> Result<(i64, i64, i64), Ap
     let mut ht = 0_i64;
     let mut taxable = 0_i64;
     for ligne in lignes {
-        if ligne.montant_ht_centimes <= 0 || ligne.libelle.trim().is_empty() {
+        // Remise : montant négatif autorisé ; zéro refusé.
+        if ligne.montant_ht_centimes == 0 || ligne.libelle.trim().is_empty() {
             return Err(ApiError::bad_request("Ligne invalide"));
         }
         if !matches!(ligne.nature.as_str(), "honoraires" | "debours" | "frais") {
@@ -1211,7 +1212,7 @@ fn montants(lignes: &[LigneFacture], taux_bp: i32) -> Result<(i64, i64, i64), Ap
     Ok((ht, tva, ht + tva))
 }
 
-async fn charger(
+pub(crate) async fn charger(
     state: &AppState,
     cabinet_id: Uuid,
     id: Uuid,

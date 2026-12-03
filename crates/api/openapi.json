@@ -2611,6 +2611,81 @@
         ]
       }
     },
+    "/diligences/preparer-facture": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "preparer_facture",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreparerFactureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Brouillon préparé ; diligences réservées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparerFactureResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Aucune diligence facturable ou taux TVA absent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/diligences/{diligence_id}": {
       "patch": {
         "tags": [
@@ -13620,6 +13695,82 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "PreparerFactureRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "dossier_id",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "diligence_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Absente : toutes les diligences libres et facturables du dossier."
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "releve_detaille": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Joint le relevé détaillé au PDF (stocké sur la facture ; génération à la validation)."
+          }
+        }
+      },
+      "PreparerFactureResponse": {
+        "type": "object",
+        "required": [
+          "facture_id",
+          "diligences_reservees",
+          "non_facturables_ecartees",
+          "montant_ht_centimes",
+          "montant_tva_centimes",
+          "montant_ttc_centimes"
+        ],
+        "properties": {
+          "diligences_reservees": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "facture_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "montant_ht_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "montant_ttc_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "montant_tva_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "non_facturables_ecartees": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

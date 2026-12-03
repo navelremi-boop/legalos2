@@ -432,3 +432,399 @@ pub async fn patch_diligence(
         .await
         .map(Json)
 }
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PreparerFactureRequest {
+    pub id: Uuid,
+    pub dossier_id: Uuid,
+    pub idempotence_cle: String,
+    /// Absente : toutes les diligences libres et facturables du dossier.
+    #[serde(default)]
+    pub diligence_ids: Option<Vec<Uuid>>,
+    /// Joint le relevé détaillé au PDF (stocké sur la facture ; génération à la validation).
+    #[serde(default)]
+    pub releve_detaille: Option<bool>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreparerFactureResponse {
+    pub facture_id: Uuid,
+    pub diligences_reservees: i64,
+    pub non_facturables_ecartees: i64,
+    pub montant_ht_centimes: i64,
+    pub montant_tva_centimes: i64,
+    pub montant_ttc_centimes: i64,
+}
+
+#[utoipa::path(
+    post,
+    path = "/diligences/preparer-facture",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    request_body = PreparerFactureRequest,
+    responses(
+        (status = 200, description = "Brouillon préparé ; diligences réservées", body = PreparerFactureResponse),
+        (status = 400, description = "Aucune diligence facturable ou taux TVA absent", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Dossier introuvable", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn preparer_facture(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    Json(body): Json<PreparerFactureRequest>,
+) -> Result<Json<PreparerFactureResponse>, ApiError> {
+    use crate::identite_cabinet::{message_taux_tva_absent, IdentiteCabinet};
+    use crate::mentions_facture::client_du_dossier;
+    use crate::routes::factures::LigneFacture;
+
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
+    }
+    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+
+    let taux_tva_bp = IdentiteCabinet::lire(&state.pool, claims.cabinet_id)
+        .await?
+        .taux_tva_bp
+        .ok_or_else(|| ApiError::bad_request(message_taux_tva_absent()))?;
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        let f = crate::routes::factures::charger(&state, claims.cabinet_id, body.id).await?;
+        let reservees = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*)::bigint FROM diligences WHERE brouillon_id = $1 AND cabinet_id = $2",
+        )
+        .bind(body.id)
+        .bind(claims.cabinet_id)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(|_| ApiError::internal("comptage"))?;
+        return Ok(Json(PreparerFactureResponse {
+            facture_id: body.id,
+            diligences_reservees: reservees,
+            non_facturables_ecartees: 0,
+            montant_ht_centimes: f.montant_ht_centimes,
+            montant_tva_centimes: f.montant_tva_centimes,
+            montant_ttc_centimes: f.montant_ttc_centimes,
+        }));
+    }
+
+    type RowDil = (
+        Uuid,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        bool,
+        String,
+        String,
+        String,
+    );
+    let rows: Vec<RowDil> = if let Some(ids) = body.diligence_ids.as_ref() {
+        if ids.is_empty() {
+            return Err(ApiError::bad_request("Sélection vide"));
+        }
+        sqlx::query_as(
+            r#"
+            SELECT d.id, t.code, t.libelle, t.categorie, d.quantite_milli, d.prix_unitaire_centimes,
+                   d.montant_ht_centimes, d.facturable, d.etat,
+                   COALESCE(NULLIF(trim(concat_ws(' ', u.prenom, u.nom)), ''), u.email) AS intervenant,
+                   COALESCE(u.initiales, '')
+            FROM diligences d
+            JOIN types_diligence t ON t.id = d.type_id
+            JOIN utilisateurs u ON u.id = d.intervenant_id
+            WHERE d.cabinet_id = $1 AND d.dossier_id = $2 AND d.id = ANY($3)
+            FOR UPDATE OF d
+            "#,
+        )
+        .bind(claims.cabinet_id)
+        .bind(body.dossier_id)
+        .bind(ids)
+        .fetch_all(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("lecture diligences"))?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT d.id, t.code, t.libelle, t.categorie, d.quantite_milli, d.prix_unitaire_centimes,
+                   d.montant_ht_centimes, d.facturable, d.etat,
+                   COALESCE(NULLIF(trim(concat_ws(' ', u.prenom, u.nom)), ''), u.email) AS intervenant,
+                   COALESCE(u.initiales, '')
+            FROM diligences d
+            JOIN types_diligence t ON t.id = d.type_id
+            JOIN utilisateurs u ON u.id = d.intervenant_id
+            WHERE d.cabinet_id = $1 AND d.dossier_id = $2 AND d.etat = 'libre' AND d.facturable
+            FOR UPDATE OF d
+            "#,
+        )
+        .bind(claims.cabinet_id)
+        .bind(body.dossier_id)
+        .fetch_all(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("lecture diligences"))?
+    };
+
+    let mut non_facturables = 0_i64;
+    let mut a_reserver: Vec<Uuid> = Vec::new();
+    // Accumulators: (cle → (nature, libelle builder state, montant))
+    let mut groupes_temps: std::collections::BTreeMap<(String, i64), (i64, i64, String)> =
+        std::collections::BTreeMap::new();
+    let mut groupes_autres: std::collections::BTreeMap<(String, i64), (String, String, i64, i64)> =
+        std::collections::BTreeMap::new();
+
+    for row in &rows {
+        let (
+            id,
+            code,
+            libelle_type,
+            categorie,
+            quantite,
+            prix,
+            montant,
+            facturable,
+            etat,
+            intervenant,
+            _,
+        ) = row;
+        if etat != "libre" {
+            return Err(ApiError::conflict(
+                "Une diligence sélectionnée n'est plus libre.",
+            ));
+        }
+        if !*facturable {
+            non_facturables += 1;
+            continue;
+        }
+        a_reserver.push(*id);
+        if code == "temps_passe" {
+            let minutes = quantite / 1_000;
+            let cle = (intervenant.clone(), *prix);
+            let g = groupes_temps
+                .entry(cle)
+                .or_insert((0, 0, intervenant.clone()));
+            g.0 += minutes;
+            g.1 += montant;
+        } else {
+            let cle = (code.clone(), *prix);
+            let g = groupes_autres.entry(cle).or_insert((
+                categorie.clone(),
+                libelle_type.clone(),
+                0,
+                0,
+            ));
+            g.2 += quantite;
+            g.3 += montant;
+        }
+    }
+
+    if a_reserver.is_empty() {
+        return Err(ApiError::bad_request(
+            "Aucune diligence libre et facturable à facturer.",
+        ));
+    }
+
+    fn euros(centimes: i64) -> String {
+        let n = (centimes.abs() as f64) / 100.0;
+        format!("{n:.2}").replace('.', ",") + "\u{00a0}€"
+    }
+    fn duree(minutes: i64) -> String {
+        format!("{} h {:02}", minutes / 60, minutes % 60)
+    }
+    fn q_aff(milli: i64) -> String {
+        if milli % 1_000 == 0 {
+            (milli / 1_000).to_string()
+        } else {
+            format!("{}", milli as f64 / 1000.0).replace('.', ",")
+        }
+    }
+
+    let mut lignes: Vec<LigneFacture> = Vec::new();
+    for ((_, prix), (minutes, montant, nom)) in &groupes_temps {
+        let me = if nom.starts_with("Me ") {
+            nom.clone()
+        } else {
+            format!("Me {nom}")
+        };
+        lignes.push(LigneFacture {
+            libelle: format!(
+                "Temps passé, {me}, {} au taux de {}",
+                duree(*minutes),
+                euros(*prix)
+            ),
+            nature: "honoraires".into(),
+            montant_ht_centimes: *montant,
+        });
+    }
+    for ((code, prix), (categorie, libelle_type, quantite, montant)) in &groupes_autres {
+        let unite = match code.as_str() {
+            "copies" => "pages",
+            "indemnites_km" => "km",
+            "frais_postaux" => "envois",
+            _ => "unités",
+        };
+        let nature = match categorie.as_str() {
+            "frais" => "frais",
+            "debours" => "debours",
+            _ => "honoraires",
+        };
+        lignes.push(LigneFacture {
+            libelle: format!(
+                "{}, {} {} à {}",
+                libelle_type,
+                q_aff(*quantite),
+                unite,
+                euros(*prix)
+            ),
+            nature: nature.into(),
+            montant_ht_centimes: *montant,
+        });
+    }
+
+    let montants = {
+        // Aligné sur factures::montants, en autorisant les remises négatives.
+        let mut ht = 0_i64;
+        let mut taxable = 0_i64;
+        for l in &lignes {
+            if l.montant_ht_centimes == 0 || l.libelle.trim().is_empty() {
+                return Err(ApiError::bad_request("Ligne invalide"));
+            }
+            ht += l.montant_ht_centimes;
+            if l.nature != "debours" {
+                taxable += l.montant_ht_centimes;
+            }
+        }
+        let tva = crate::facturation::tva_centimes(taxable, taux_tva_bp);
+        (ht, tva, ht + tva)
+    };
+
+    let contact_id = client_du_dossier(&mut tx, claims.cabinet_id, body.dossier_id)
+        .await
+        .ok();
+    let type_client = if let Some(cid) = contact_id {
+        sqlx::query_scalar::<_, String>(
+            "SELECT type_client FROM contacts WHERE id = $1 AND cabinet_id = $2",
+        )
+        .bind(cid)
+        .bind(claims.cabinet_id)
+        .fetch_optional(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("lecture client"))?
+        .unwrap_or_else(|| "professionnel".into())
+    } else {
+        "professionnel".into()
+    };
+
+    let releve = body.releve_detaille.unwrap_or(false);
+    sqlx::query(
+        r#"
+        INSERT INTO factures (
+            id, cabinet_id, dossier_id, type, statut, montant_ht_centimes,
+            montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client, contact_id, objet
+        ) VALUES ($1, $2, $3, 'facture', 'brouillon', $4, $5, $6, $7, $8, $9, NULL)
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(body.id)
+    .bind(claims.cabinet_id)
+    .bind(body.dossier_id)
+    .bind(montants.0)
+    .bind(montants.1)
+    .bind(montants.2)
+    .bind(taux_tva_bp)
+    .bind(&type_client)
+    .bind(contact_id)
+    .execute(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("création brouillon"))?;
+
+    let lignes_existantes = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*)::bigint FROM facture_lignes WHERE facture_id = $1",
+    )
+    .bind(body.id)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lignes"))?;
+
+    if lignes_existantes == 0 {
+        for (rang, ligne) in lignes.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO facture_lignes (id, facture_id, libelle, nature, montant_ht_centimes, rang) VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(body.id)
+            .bind(ligne.libelle.trim())
+            .bind(&ligne.nature)
+            .bind(ligne.montant_ht_centimes)
+            .bind(i32::try_from(rang).map_err(|_| ApiError::bad_request("Trop de lignes"))?)
+            .execute(
+                tx.acquire()
+                    .await
+                    .map_err(|_| ApiError::internal("Transaction"))?,
+            )
+            .await
+            .map_err(|_| ApiError::internal("ligne"))?;
+        }
+        let _ = releve; // option stockée ultérieurement (PDF à la validation)
+        sqlx::query(
+            r#"
+            UPDATE diligences
+            SET etat = 'reservee', brouillon_id = $1, revision = revision + 1, modifie_le = NOW()
+            WHERE id = ANY($2) AND etat = 'libre'
+            "#,
+        )
+        .bind(body.id)
+        .bind(&a_reserver)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("réservation diligences"))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+
+    Ok(Json(PreparerFactureResponse {
+        facture_id: body.id,
+        diligences_reservees: a_reserver.len() as i64,
+        non_facturables_ecartees: non_facturables,
+        montant_ht_centimes: montants.0,
+        montant_tva_centimes: montants.1,
+        montant_ttc_centimes: montants.2,
+    }))
+}

@@ -89,3 +89,126 @@ export function quantiteVersMilli(quantite: number): number | null {
 export function milliVersQuantite(milli: number): number {
   return milli / 1000;
 }
+
+export type DiligencePourRegroupement = {
+  typeCode: string;
+  typeLibelle: string;
+  categorie: "honoraires" | "frais" | "debours";
+  quantiteMilli: number;
+  prixUnitaireCentimes: number;
+  montantHtCentimes: number;
+  intervenantNom: string;
+  facturable: boolean;
+};
+
+/** Formate « 4 h 15 » à partir de minutes. */
+export function formaterHeuresMinutes(minutes: number): string {
+  const h = Math.floor(Math.abs(minutes) / 60);
+  const m = Math.abs(minutes) % 60;
+  return `${String(h)} h ${String(m).padStart(2, "0")}`;
+}
+
+function eurosLibelle(centimes: number): string {
+  const n = Math.abs(centimes) / 100;
+  const s = n.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
+  return `${s}\u00a0€`;
+}
+
+function unitePourType(code: string): string {
+  if (code === "copies") return "pages";
+  if (code === "indemnites_km") return "km";
+  if (code === "frais_postaux") return "envois";
+  return "unités";
+}
+
+function quantiteAffichee(milli: number): string {
+  const q = milliVersQuantite(milli);
+  return Number.isInteger(q) ? String(q) : String(q).replace(".", ",");
+}
+
+type GroupeTemps = {
+  nature: "honoraires";
+  intervenantNom: string;
+  prixUnitaireCentimes: number;
+  minutes: number;
+  montantHtCentimes: number;
+};
+
+type GroupeType = {
+  nature: LigneRegroupement["nature"];
+  typeLibelle: string;
+  typeCode: string;
+  prixUnitaireCentimes: number;
+  quantiteMilli: number;
+  montantHtCentimes: number;
+};
+
+/**
+ * Regroupe les diligences facturables par type ; le temps passé par intervenant et par taux.
+ * Les non facturables sont écartées et comptées à part.
+ */
+export function regrouperLignesFacture(diligences: readonly DiligencePourRegroupement[]): {
+  lignes: LigneRegroupement[];
+  nonFacturables: number;
+} {
+  let nonFacturables = 0;
+  const temps = new Map<string, GroupeTemps>();
+  const autres = new Map<string, GroupeType>();
+
+  for (const d of diligences) {
+    if (!d.facturable) {
+      nonFacturables += 1;
+      continue;
+    }
+    if (d.typeCode === "temps_passe") {
+      const minutes = Math.trunc(d.quantiteMilli / 1_000);
+      const cle = `${d.intervenantNom}\0${String(d.prixUnitaireCentimes)}`;
+      const g = temps.get(cle);
+      if (g) {
+        g.minutes += minutes;
+        g.montantHtCentimes += d.montantHtCentimes;
+      } else {
+        temps.set(cle, {
+          nature: "honoraires",
+          intervenantNom: d.intervenantNom,
+          prixUnitaireCentimes: d.prixUnitaireCentimes,
+          minutes,
+          montantHtCentimes: d.montantHtCentimes,
+        });
+      }
+      continue;
+    }
+    const cle = `${d.typeCode}\0${String(d.prixUnitaireCentimes)}`;
+    const g = autres.get(cle);
+    if (g) {
+      g.quantiteMilli += d.quantiteMilli;
+      g.montantHtCentimes += d.montantHtCentimes;
+    } else {
+      autres.set(cle, {
+        nature: d.categorie,
+        typeLibelle: d.typeLibelle,
+        typeCode: d.typeCode,
+        prixUnitaireCentimes: d.prixUnitaireCentimes,
+        quantiteMilli: d.quantiteMilli,
+        montantHtCentimes: d.montantHtCentimes,
+      });
+    }
+  }
+
+  const lignes: LigneRegroupement[] = [];
+  for (const g of temps.values()) {
+    lignes.push({
+      nature: "honoraires",
+      libelle: `Temps passé, ${g.intervenantNom}, ${formaterHeuresMinutes(g.minutes)} au taux de ${eurosLibelle(g.prixUnitaireCentimes)}`,
+      montantHtCentimes: g.montantHtCentimes,
+    });
+  }
+  for (const g of autres.values()) {
+    lignes.push({
+      nature: g.nature,
+      libelle: `${g.typeLibelle}, ${quantiteAffichee(g.quantiteMilli)} ${unitePourType(g.typeCode)} à ${eurosLibelle(g.prixUnitaireCentimes)}`,
+      montantHtCentimes: g.montantHtCentimes,
+    });
+  }
+  return { lignes, nonFacturables };
+}
