@@ -66,7 +66,7 @@ export function champsCapitalFusion(entree: {
     mode: [...(modesParDetenteur.get(part.detenteurId) ?? [])].join(", "),
   }));
   return {
-    societe_capital: libelleCapital(etat.montantCentimes, etat.monnaie) ?? "",
+    societe_capital: libelleCapital(etat.montantCentimes, etat.monnaie),
     societe_titres: String(vue.totalTitres),
     associes,
   };
