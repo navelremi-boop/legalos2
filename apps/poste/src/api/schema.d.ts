@@ -612,6 +612,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/diligences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_diligence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents": {
         parameters: {
             query?: never;
@@ -2366,6 +2382,26 @@ export interface components {
             usage: string;
             valeur: string;
         };
+        CreerDiligenceRequest: {
+            date_diligence: string;
+            description?: string | null;
+            /** Format: uuid */
+            dossier_id: string;
+            facturable?: boolean | null;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            origine?: string | null;
+            /** Format: int64 */
+            prix_unitaire_centimes: number;
+            /**
+             * Format: int64
+             * @description Millièmes : minutes × 1000 pour le temps passé ; sinon quantité × 1000.
+             */
+            quantite_milli: number;
+            /** Format: uuid */
+            type_id: string;
+        };
         CreerDocumentRequest: {
             /** Format: uuid */
             dossier_id: string;
@@ -2675,6 +2711,25 @@ export interface components {
         };
         DetacherElementRequest: {
             idempotence_cle: string;
+        };
+        DiligenceResponse: {
+            date_diligence: string;
+            /** Format: uuid */
+            dossier_id: string;
+            etat: string;
+            facturable: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            montant_ht_centimes: number;
+            /** Format: int64 */
+            prix_unitaire_centimes: number;
+            /** Format: int64 */
+            quantite_milli: number;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uuid */
+            type_id: string;
         };
         DirigeantRegistre: {
             /** @description Mois et année, `AAAA-MM`, quand le registre les donne. */
@@ -5594,6 +5649,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChambreResponse"];
+                };
+            };
+        };
+    };
+    creer_diligence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerDiligenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Diligence créée, ou déjà présente (rejeu) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiligenceResponse"];
+                };
+            };
+            /** @description Champs invalides */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier ou type introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
         };

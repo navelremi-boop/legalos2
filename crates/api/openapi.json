@@ -2536,6 +2536,81 @@
         ]
       }
     },
+    "/diligences": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "creer_diligence",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerDiligenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Diligence créée, ou déjà présente (rejeu)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiligenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Champs invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier ou type introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/documents": {
       "post": {
         "tags": [
@@ -9533,6 +9608,65 @@
           }
         }
       },
+      "CreerDiligenceRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "dossier_id",
+          "date_diligence",
+          "type_id",
+          "quantite_milli",
+          "prix_unitaire_centimes",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "date_diligence": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "facturable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "origine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prix_unitaire_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quantite_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Millièmes : minutes × 1000 pour le temps passé ; sinon quantité × 1000."
+          },
+          "type_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CreerDocumentRequest": {
         "type": "object",
         "required": [
@@ -10533,6 +10667,60 @@
         "properties": {
           "idempotence_cle": {
             "type": "string"
+          }
+        }
+      },
+      "DiligenceResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "dossier_id",
+          "date_diligence",
+          "type_id",
+          "quantite_milli",
+          "prix_unitaire_centimes",
+          "montant_ht_centimes",
+          "facturable",
+          "etat",
+          "revision"
+        ],
+        "properties": {
+          "date_diligence": {
+            "type": "string"
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "etat": {
+            "type": "string"
+          },
+          "facturable": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "montant_ht_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prix_unitaire_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quantite_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "type_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

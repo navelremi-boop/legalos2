@@ -10,6 +10,7 @@ pub mod connexion_boites;
 pub mod contact_notes;
 pub mod contacts;
 pub mod destinataires;
+pub mod diligences;
 pub mod documents;
 pub mod dossiers;
 pub mod dossiers_imap;
@@ -246,6 +247,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/annuaire/{siren}", get(factures::annuaire))
         .route("/temps", post(temps::creer_temps))
         .route("/temps/{temps_id}", patch(temps::patch_temps))
+        .route("/diligences", post(diligences::creer_diligence))
         .route("/brouillons-facture", post(temps::creer_brouillon_temps))
         .route(
             "/brouillons-facture/{brouillon_id}",

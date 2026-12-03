@@ -12,6 +12,33 @@ pub fn ht_temps_centimes(minutes: i32, taux_centimes_heure: i64) -> Option<i64> 
     Some(i64::from(minutes) * taux_centimes_heure / 60)
 }
 
+/// HT hors temps : (quantité_milli × prix) / 1000, demi-centime vers le haut (+∞). F11.
+pub fn ht_hors_temps_centimes(quantite_milli: i64, prix_unitaire_centimes: i64) -> Option<i64> {
+    if quantite_milli == 0 {
+        return None;
+    }
+    let produit = quantite_milli.checked_mul(prix_unitaire_centimes)?;
+    // floor((produit + 500) / 1000) pour les positifs et négatifs (vers +∞).
+    Some(div_euclid_vers_moins_infini(produit + 500, 1_000))
+}
+
+fn div_euclid_vers_moins_infini(numerateur: i64, denominateur: i64) -> i64 {
+    // Équivalent de floor(n/d) pour d > 0.
+    let q = numerateur / denominateur;
+    let r = numerateur % denominateur;
+    if r == 0 || numerateur >= 0 {
+        q
+    } else {
+        q - 1
+    }
+}
+
+/// Remise : montant toujours négatif.
+pub fn ht_remise_centimes(quantite_milli: i64, prix_unitaire_centimes: i64) -> Option<i64> {
+    let brut = ht_hors_temps_centimes(quantite_milli.abs(), prix_unitaire_centimes.abs())?;
+    Some(-brut.abs())
+}
+
 pub fn tva_centimes(base_ht_centimes: i64, taux_bp: i32) -> i64 {
     let produit = base_ht_centimes * i64::from(taux_bp);
     (produit + 5_000) / 10_000
@@ -315,7 +342,8 @@ fn echapper(texte: &str) -> String {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::{
-        aaaammjj, cii_en16931, ht_temps_centimes, tva_centimes, FactureCii, LigneCii, PartieCii,
+        aaaammjj, cii_en16931, ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes,
+        tva_centimes, FactureCii, LigneCii, PartieCii,
     };
     use time::{Date, Month};
 
@@ -328,6 +356,15 @@ mod tests {
         assert_eq!(ht_temps_centimes(60, 6_000), Some(6_000));
         assert_eq!(ht_temps_centimes(30, 12_000), Some(6_000));
         assert_eq!(ht_temps_centimes(0, 6_000), None);
+    }
+
+    #[test]
+    fn ht_hors_temps_f11_demi_centime_vers_le_haut() {
+        assert_eq!(ht_hors_temps_centimes(240_000, 15), Some(3_600));
+        assert_eq!(ht_hors_temps_centimes(1_005, 100), Some(101));
+        assert_eq!(ht_hors_temps_centimes(500, 1), Some(1));
+        assert_eq!(ht_hors_temps_centimes(0, 100), None);
+        assert_eq!(ht_remise_centimes(1_000, 5_000), Some(-5_000));
     }
 
     #[test]

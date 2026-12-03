@@ -155,6 +155,48 @@ const tempsSaisis = new Table(
   { indexes: { dossier: ["dossier_id"] } },
 );
 
+const typesDiligence = new Table(
+  {
+    cabinet_id: column.text,
+    code: column.text,
+    categorie: column.text,
+    libelle: column.text,
+    unite: column.text,
+    prix_defaut_centimes: column.integer,
+    actif: column.integer,
+    systeme: column.integer,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { cabinet: ["cabinet_id"] } },
+);
+
+const diligences = new Table(
+  {
+    cabinet_id: column.text,
+    dossier_id: column.text,
+    date_diligence: column.text,
+    intervenant_id: column.text,
+    description: column.text,
+    type_id: column.text,
+    quantite_milli: column.integer,
+    prix_unitaire_centimes: column.integer,
+    montant_ht_centimes: column.integer,
+    facturable: column.integer,
+    etat: column.text,
+    brouillon_id: column.text,
+    facture_id: column.text,
+    origine: column.text,
+    auteur_id: column.text,
+    historique: column.text,
+    visibilite: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+    modifie_le: column.text,
+  },
+  { indexes: { dossier: ["dossier_id"] } },
+);
+
 const brouillonsFacture = new Table(
   {
     cabinet_id: column.text,
@@ -714,6 +756,8 @@ export const AppSchema = new Schema({
   documents,
   document_versions: documentVersions,
   temps_saisis: tempsSaisis,
+  types_diligence: typesDiligence,
+  diligences,
   brouillons_facture: brouillonsFacture,
   taux_horaires: tauxHoraires,
   intercalaires_personnalises: intercalairesPersonnalises,

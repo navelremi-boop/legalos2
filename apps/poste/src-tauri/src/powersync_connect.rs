@@ -241,6 +241,19 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         champs_entiers: &["minutes", "taux_centimes_heure"],
         champs_booleens: &[],
     };
+    static DILIGENCES: Ressource = Ressource {
+        table: "diligences",
+        patch_chemin: |id| format!("/api/diligences/{id}"),
+        put_chemin: |_| Ok("/api/diligences".into()),
+        champs_modifiables: &[
+            "description",
+            "quantite_milli",
+            "prix_unitaire_centimes",
+            "facturable",
+        ],
+        champs_entiers: &["quantite_milli", "prix_unitaire_centimes"],
+        champs_booleens: &["facturable"],
+    };
     static BROUILLONS: Ressource = Ressource {
         table: "brouillons_facture",
         patch_chemin: |id| format!("/api/brouillons-facture/{id}"),
@@ -434,6 +447,7 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         "dossiers" => Some(&DOSSIERS),
         "parties" => Some(&PARTIES),
         "temps_saisis" => Some(&TEMPS),
+        "diligences" => Some(&DILIGENCES),
         "brouillons_facture" => Some(&BROUILLONS),
         "taux_horaires" => Some(&TAUX),
         "intercalaires_personnalises" => Some(&INTERCALAIRES),
@@ -730,6 +744,16 @@ fn champs_creation(table: &str) -> Option<&'static [&'static str]> {
             "note",
         ]),
         "participation_groupes" => Some(&["genre", "nombre_titres", "categorie_libelle"]),
+        "diligences" => Some(&[
+            "dossier_id",
+            "date_diligence",
+            "type_id",
+            "quantite_milli",
+            "prix_unitaire_centimes",
+            "description",
+            "facturable",
+            "origine",
+        ]),
         _ => None,
     }
 }
@@ -1083,6 +1107,7 @@ async fn lire_revision(
         "dossiers" => "SELECT revision FROM dossiers WHERE id = ?1",
         "parties" => "SELECT revision FROM parties WHERE id = ?1",
         "temps_saisis" => "SELECT revision FROM temps_saisis WHERE id = ?1",
+        "diligences" => "SELECT revision FROM diligences WHERE id = ?1",
         "brouillons_facture" => "SELECT revision FROM brouillons_facture WHERE id = ?1",
         "taux_horaires" => "SELECT revision FROM taux_horaires WHERE id = ?1",
         "intercalaires_personnalises" => {

@@ -93,6 +93,8 @@ Tous : `auto_subscribe: true`. Colonnes explicites (pas de `SELECT *` sur les ta
 | `repertoires_restreints` | `repertoires` JOIN `groupe_acces_membres` — **sans** filtre sur `repertoires.visibilite` |
 | `temps_publics` / `brouillons_publics` / `taux_publics` | visibilité publique copiée et cabinet du jeton (`taux_publics` : `dossier_id` non nul) |
 | `temps_restreints` / `brouillons_restreints` / `taux_restreints` | JOIN `groupe_acces_membres` (`auth.user_id()`) — **sans** filtre sur la `visibilite` fille |
+| `types_diligence_cabinet` | types de diligence du cabinet, un seau par cabinet, sans jointure |
+| `diligences_publics` / `diligences_restreints` | diligences : public sans jointure ; restreint JOIN `groupe_acces_membres` |
 | `taux_cabinet` | `taux_horaires` où `dossier_id IS NULL` et `cabinet_id` du JWT |
 | `intercalaires_publics` | visibilité publique copiée et cabinet du jeton |
 | `intercalaire_elements_publics` | `intercalaire_elements` où `visibilite = 'public'` et `cabinet_id` de la fille — sans jointure |

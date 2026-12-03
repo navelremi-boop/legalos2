@@ -8,6 +8,7 @@ export const TABLES_MODIFIABLES = [
   "dossiers",
   "parties",
   "temps_saisis",
+  "diligences",
   "brouillons_facture",
   "taux_horaires",
   "intercalaires_personnalises",
@@ -23,6 +24,7 @@ export const CHAMPS_PAR_TABLE: Record<TableModifiable, readonly string[]> = {
   dossiers: ["nom", "chemise", "juridiction", "numero_rg", "type_dossier", "etape"],
   parties: ["role", "nom"],
   temps_saisis: ["minutes", "libelle", "taux_centimes_heure"],
+  diligences: ["description", "quantite_milli", "prix_unitaire_centimes", "facturable"],
   brouillons_facture: ["libelle", "taux_centimes_heure"],
   taux_horaires: ["centimes_par_heure"],
   intercalaires_personnalises: ["nom"],
@@ -36,6 +38,7 @@ export const CHAMP_SEUL_PAR_TABLE: Record<TableModifiable, string> = {
   dossiers: "juridiction",
   parties: "role",
   temps_saisis: "libelle",
+  diligences: "description",
   brouillons_facture: "libelle",
   taux_horaires: "centimes_par_heure",
   intercalaires_personnalises: "nom",
@@ -59,6 +62,8 @@ export function cheminPatch(table: TableModifiable, id: string): string {
       return `/api/parties/${id}`;
     case "temps_saisis":
       return `/api/temps/${id}`;
+    case "diligences":
+      return `/api/diligences/${id}`;
     case "brouillons_facture":
       return `/api/brouillons-facture/${id}`;
     case "taux_horaires":
