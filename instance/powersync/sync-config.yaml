@@ -127,14 +127,14 @@ streams:
   diligences_publics:
     auto_subscribe: true
     query: |
-      SELECT diligences.id, diligences.cabinet_id, diligences.dossier_id, diligences.date_diligence, diligences.intervenant_id, diligences.description, diligences.type_id, diligences.quantite_milli, diligences.prix_unitaire_centimes, diligences.montant_ht_centimes, diligences.facturable::int AS facturable, diligences.etat, diligences.brouillon_id, diligences.facture_id, diligences.origine, diligences.auteur_id, diligences.historique, diligences.visibilite, diligences.revision, diligences.cree_le::text AS cree_le, diligences.modifie_le::text AS modifie_le
+      SELECT diligences.id, diligences.cabinet_id, diligences.dossier_id, diligences.date_diligence, diligences.intervenant_id, diligences.description, diligences.type_id, diligences.quantite_milli, diligences.prix_unitaire_centimes, diligences.montant_ht_centimes, diligences.facturable::int AS facturable, diligences.etat, diligences.brouillon_id, diligences.facture_id, diligences.origine, diligences.auteur_id, diligences.historique, diligences.visibilite, diligences.temps_id, diligences.revision, diligences.cree_le::text AS cree_le, diligences.modifie_le::text AS modifie_le
       FROM diligences
       WHERE diligences.visibilite = 'public' AND diligences.cabinet_id::text = auth.parameter('cabinet_id')
 
   diligences_restreints:
     auto_subscribe: true
     query: |
-      SELECT diligences.id, diligences.cabinet_id, diligences.dossier_id, diligences.date_diligence, diligences.intervenant_id, diligences.description, diligences.type_id, diligences.quantite_milli, diligences.prix_unitaire_centimes, diligences.montant_ht_centimes, diligences.facturable::int AS facturable, diligences.etat, diligences.brouillon_id, diligences.facture_id, diligences.origine, diligences.auteur_id, diligences.historique, diligences.visibilite, diligences.revision, diligences.cree_le::text AS cree_le, diligences.modifie_le::text AS modifie_le
+      SELECT diligences.id, diligences.cabinet_id, diligences.dossier_id, diligences.date_diligence, diligences.intervenant_id, diligences.description, diligences.type_id, diligences.quantite_milli, diligences.prix_unitaire_centimes, diligences.montant_ht_centimes, diligences.facturable::int AS facturable, diligences.etat, diligences.brouillon_id, diligences.facture_id, diligences.origine, diligences.auteur_id, diligences.historique, diligences.visibilite, diligences.temps_id, diligences.revision, diligences.cree_le::text AS cree_le, diligences.modifie_le::text AS modifie_le
       FROM diligences
       INNER JOIN groupe_acces_membres ON diligences.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()

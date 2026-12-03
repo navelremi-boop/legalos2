@@ -190,6 +190,7 @@ const diligences = new Table(
     auteur_id: column.text,
     historique: column.text,
     visibilite: column.text,
+    temps_id: column.text,
     revision: column.integer,
     cree_le: column.text,
     modifie_le: column.text,
