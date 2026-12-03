@@ -628,3 +628,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Juridictions et administrations : migration 070 écrite (nature_annuaire, organismes, chambres/services, dossier_instances, prefs, noms historiques ; pas de DROP CONSTRAINT) ; champs de fusion et formules d'administration inscrits dans docs/modeles-champs.md ; simulateur DILA de recette (tests/recette/lib/simulateur-dila.mjs) ; lot serveur repris par l'état-major (client DILA, routes, sync streams).
 
 **État de session.** Fait : lot serveur Juridictions (7959653) — migration 070, client DILA, routes référentiel/instances, sync streams, AppSchema, modeles-champs, simulateur DILA ; clippy/dila/s5/migrations-additives OK. En cours : lot poste (filtre, fiche organisme, instances, fusion, réglages). Prochaine action : relire le lot poste, recette juridictions-administrations.mjs, captures tenue visuelle, CI, contrôleur.
+
+2026-12-03 - Juridictions : lot poste filtre/fiche organisme (b665d34) ; CI en cours sur main. Suite : instances dossier, fusion, réglages, recette, captures.

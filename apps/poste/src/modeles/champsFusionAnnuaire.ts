@@ -1,7 +1,8 @@
 import { designationActe, ficheRepresentant, type ContexteDesignation } from "@/contacts/designation";
-import type { ContactListe } from "@/contacts/listeContacts";
+import { estOrganisme, type ContactListe } from "@/contacts/listeContacts";
 import type { LienAffiche } from "@/contacts/liensContacts";
 import type { DonneesFusion, LigneIntervenant } from "@/modeles/fusionDocx";
+import { designationAdministration } from "@/modeles/champsFusionInstances";
 
 export type PartieFusion = {
   role: string;
@@ -16,11 +17,20 @@ export type IntervenantFusion = {
 };
 
 function texteComplet(contact: ContactListe, contexte: ContexteDesignation): string {
+  if (estOrganisme(contact)) {
+    const admin = designationAdministration(contact);
+    if (admin !== null) return admin;
+    // Juridiction dans une boucle : pas de désignation d'acte.
+    return "";
+  }
   const acte = designationActe(contact, contexte);
   return acte.mentions.length === 0 ? acte.texte : "";
 }
 
 function adresseDe(contact: ContactListe): string {
+  if (estOrganisme(contact)) {
+    return contact.adresseNormalisee?.trim() ?? "";
+  }
   const domicile = contact.adresseDomicile?.trim() ?? "";
   if (domicile !== "") return domicile;
   return contact.adresseSiege?.trim() ?? "";

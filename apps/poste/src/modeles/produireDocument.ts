@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
 import { lireAttente, memoriserAttente, oublierAttente, type DepotEnAttente } from "@/modeles/attenteDepot";
 import { champsAnnuaireFusion } from "@/modeles/champsFusionAnnuaire";
+import { champsInstancesFusion } from "@/modeles/champsFusionInstances";
 import { DepotDiffere, empreinteSha256, verserDocument } from "@/modeles/depotCabinet";
 import {
   balisesResiduelles,
@@ -64,6 +65,19 @@ async function donneesDossier(dossierId: string): Promise<{
     [dossierId],
   );
   const codes = await database.getAll<{ code: string }>("SELECT code FROM qualites");
+  const instances = await database.getAll<{
+    ordre: number;
+    degre: string;
+    juridiction_contact_id: string | null;
+    chambre: string | null;
+    numero_rg: string | null;
+    date_decision: string | null;
+    nature_decision: string | null;
+  }>(
+    `SELECT ordre, degre, juridiction_contact_id, chambre, numero_rg, date_decision, nature_decision
+     FROM dossier_instances WHERE dossier_id = ? ORDER BY ordre`,
+    [dossierId],
+  );
   return {
     cabinetId: dossier.cabinet_id,
     donnees: {
@@ -82,6 +96,18 @@ async function donneesDossier(dossierId: string): Promise<{
         codes: codes.map((ligne) => ligne.code),
         contacts: annuaire.contacts,
         liens: annuaire.liens,
+      }),
+      ...champsInstancesFusion({
+        instances: instances.map((ligne) => ({
+          ordre: ligne.ordre,
+          degre: ligne.degre,
+          juridictionContactId: ligne.juridiction_contact_id,
+          chambre: ligne.chambre,
+          numeroRg: ligne.numero_rg,
+          dateDecision: ligne.date_decision,
+          natureDecision: ligne.nature_decision,
+        })),
+        contacts: annuaire.contacts,
       }),
     },
   };
