@@ -41,6 +41,11 @@ import {
 import { empreinte } from "@/contacts/empreinte";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
 import { FicheOrganismeGenerale } from "@/contacts/FicheOrganismeGenerale";
+import {
+  FicheChambresServices,
+  type ChambreServiceLue,
+} from "@/contacts/FicheChambresServices";
+import { creerChambreContact } from "@/contacts/ecrireChambre";
 import { designationActe, accordDe } from "@/contacts/designation";
 import { ecrireCoordonnee, type GenreCoordonnee, type UsageCoordonnee } from "@/contacts/ecrireCoordonnee";
 import { avecCommune, communesDuCode, estAdresseFrance } from "@/contacts/codesPostaux";
@@ -175,6 +180,7 @@ export function Contacts({
   const [lignesSync, setLignesSync] = useState<ContactListe[] | null>(null);
   const [coordsSync, setCoordsSync] = useState<CoordonneeLue[]>(() => [...(coordonneesFixes ?? [])]);
   const [liensSync, setLiensSync] = useState<LienAffiche[]>([]);
+  const [chambresSync, setChambresSync] = useState<ChambreServiceLue[]>([]);
   const [filtre, setFiltre] = useState<FiltreContacts>("tous");
   const [recherche, setRecherche] = useState("");
   const [selection, setSelection] = useState<string | null>(selectionInitiale ?? null);
@@ -234,6 +240,7 @@ export function Contacts({
           setCoordsSync(annuaire.coordonnees);
           setLiensSync(annuaire.liens);
           setLignesSync(annuaire.contacts);
+          setChambresSync(annuaire.chambresServices);
           setDossiersParContactSync(comptesDossiers);
         } catch {
           if (!ignore) setLignesSync([]);
@@ -873,9 +880,19 @@ export function Contacts({
                       }}
                     />
                   ) : onglet === "chambres" ? (
-                    <div data-testid="fiche-chambres-services" className="p-4 text-sm text-encre-muette">
-                      {fr("Chambres et services du cabinet — saisie à brancher.")}
-                    </div>
+                    <FicheChambresServices
+                      contactId={choisi.id}
+                      lignes={chambresSync}
+                      horsLigne={horsLigne}
+                      onAjouter={
+                        horsLigne || instanceUrl === undefined
+                          ? undefined
+                          : async (corps) => {
+                              await creerChambreContact(instanceUrl, choisi.id, corps);
+                              setRechargement((n) => n + 1);
+                            }
+                      }
+                    />
                   ) : onglet === "dossiers" ||
                     onglet === "factures" ||
                     onglet === "mails" ||

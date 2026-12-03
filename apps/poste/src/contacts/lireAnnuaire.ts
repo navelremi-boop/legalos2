@@ -177,10 +177,30 @@ function versContact(ligne: LigneSql): ContactListe | null {
   };
 }
 
+export type ChambreServiceSql = {
+  id: string;
+  contact_id: string;
+  nom: string;
+  email: string | null;
+  telephone: string | null;
+  note: string | null;
+  revision: number | null;
+};
+
 export type AnnuaireLocal = {
   contacts: ContactListe[];
   coordonnees: CoordonneeLue[];
   liens: LienAffiche[];
+  chambresServices: {
+    id: string;
+    contactId: string;
+    genre: "chambre" | "service";
+    nom: string;
+    email: string | null;
+    telephone: string | null;
+    note: string | null;
+    revision: number;
+  }[];
 };
 
 /** Annuaire lu dans la base locale : fiches, coordonnées et liens. */
@@ -207,6 +227,14 @@ export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
      JOIN contacts s ON s.id = l.contact_source_id
      JOIN contacts c ON c.id = l.contact_cible_id`,
   );
+  const [chambres, services] = await Promise.all([
+    database.getAll<ChambreServiceSql>(
+      "SELECT id, contact_id, nom, email, telephone, note, revision FROM contact_chambres",
+    ),
+    database.getAll<ChambreServiceSql>(
+      "SELECT id, contact_id, nom, email, telephone, note, revision FROM contact_services",
+    ),
+  ]);
   const contacts: ContactListe[] = [];
   for (const ligne of rows) {
     const contact = versContact(ligne);
@@ -221,6 +249,19 @@ export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
     pays: ligne.pays,
     creeLe: ligne.cree_le ?? "",
   }));
+  const versChambre = (
+    ligne: ChambreServiceSql,
+    genre: "chambre" | "service",
+  ): AnnuaireLocal["chambresServices"][number] => ({
+    id: ligne.id,
+    contactId: ligne.contact_id,
+    genre,
+    nom: ligne.nom,
+    email: ligne.email,
+    telephone: ligne.telephone,
+    note: ligne.note,
+    revision: ligne.revision ?? 1,
+  });
   return {
     contacts: appliquerCoordonnees(contacts, coordonnees),
     coordonnees,
@@ -240,5 +281,9 @@ export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
       fin: ligne.fin,
       source: ligne.source,
     })),
+    chambresServices: [
+      ...chambres.map((l) => versChambre(l, "chambre")),
+      ...services.map((l) => versChambre(l, "service")),
+    ],
   };
 }
