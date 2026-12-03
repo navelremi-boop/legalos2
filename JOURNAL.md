@@ -687,3 +687,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - structures-capital.mjs API+Tauri exit 0 (onglet Structure sur SAS créée). Reste : écritures hors ligne connecteur PowerSync, captures tenue Structure/Participations, contrôleur.
 
 **État de session.** Fait : fondations + recette API/Tauri. En cours : Structures et capital. Prochaine action : ecrireCapital + upload connecteur, captures, contrôleur.
+2026-12-03 - Structures : correctif aujourdhuiParis (`f05e88b`, sans-bouchon) ; CI [47197990020](https://github.com/navelremi-boop/legalos2/actions/runs/47197990020) success 7/7 sur HEAD. Contrôleur Structures lancé.
+
+**État de session.** Fait : fondations, recettes, captures, CI verte f05e88b. En cours : contrôleur Structures et capital. Prochaine action : verdict contrôleur, puis plan: coche si VALIDÉ.
