@@ -633,3 +633,4 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Docker OK (instance API remis avec --env-file .env). OpenAPI : routes référentiel/instances enregistrées, openapi.json et schema.d.ts régénérés. Bloc Instances sur la fiche dossier (lecture PowerSync, sélecteur juridiction annuaire cabinet).
 2026-12-03 - Recette juridictions-administrations.mjs (API + simulateur DILA) exit 0 : sync V1/V2, normalisation adresse, désignation, instance, 503 si référentiel coupé. LEGALOS_DILA_URL dans compose. Correctifs INSERT tests nature_annuaire (CI rust). Image API reconstruite, migration 070 appliquée (70).
 2026-12-03 - Onglet Chambres et services (lecture PowerSync, ajout API en ligne). CI f442ee4 en cours (correctifs nature_annuaire + recette).
+2026-12-03 - Migration 071 : défaut nature_annuaire + reprise_parties ; CI rust 1b38560 rouge sur annuaire_reprise (fonction 057).
