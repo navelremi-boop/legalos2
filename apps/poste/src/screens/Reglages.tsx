@@ -20,6 +20,7 @@ import { MESSAGE_CABINET_INCONNU } from "@/lib/session/cabinetCourant";
 import { clearSession } from "@/lib/session/storage";
 import { PanneauIdentiteCabinet } from "@/identite/PanneauIdentiteCabinet";
 import { PanneauUtilisateurs } from "@/identite/PanneauUtilisateurs";
+import { PanneauReferentiel } from "@/reglages/PanneauReferentiel";
 import { lireMonProfil } from "@/identite/profilApi";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { ReglagesMessagerie, type DemonstrationMessagerie } from "@/messagerie/ReglagesMessagerie";
@@ -285,6 +286,9 @@ export function Reglages({
             <div id="reglages-identite-cabinet">
               <PanneauIdentiteCabinet instanceUrl={instanceUrl} horsLigne={horsLigne} />
             </div>
+          ) : null}
+          {sectionOuverte === "referentiel" ? (
+            <PanneauReferentiel instanceUrl={instanceUrl} horsLigne={horsLigne} />
           ) : null}
           <div id="reglages-qualites" hidden={sectionOuverte !== "qualites"}>
             <PanneauQualites
