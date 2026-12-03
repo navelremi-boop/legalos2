@@ -697,3 +697,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Structures, soldes du refus contrôleur : tests indivision + statutaire + lien associé (12/12) ; jetons `--trait-hachure` / `--legende-hachure` (plus de rgba) ; connecteur PowerSync `capital_etats` / `participations` / `participation_groupes` ; recette `structures-capital` API+Tauri exit 0 (Structure, Associé, Participations, hors ligne versé). clippy, lint:ci, sans-bouchon, coque-app OK.
 
 **État de session.** Fait : soldes refus Structures. En cours : commit + CI + nouveau contrôleur. Prochaine action : pousser, `gh run watch`, contrôleur.
+2026-12-03 - CI [47208737295](https://github.com/navelremi-boop/legalos2/actions/runs/47208737295) success sur 3d2c818 (soldes Structures + rustfmt). Nouveau controleur Structures lance.
+
+**Etat de session.** Fait : soldes refus + CI verte. En cours : controleur Structures (rejeu). Prochaine action : verdict, puis plan: coche si VALIDE.
