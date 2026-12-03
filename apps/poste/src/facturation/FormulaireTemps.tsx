@@ -4,7 +4,7 @@ import { lireDuree } from "@/facturation/lireDuree";
 import { ChoixDossier } from "@/dossiers/ChoixDossier";
 import type { SubmitEvent } from "react";
 import { apiUrl } from "@/lib/auth/client";
-import { jourCivil } from "@/agenda/navigationAgenda";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { fr } from "@/lib/fr";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
 import {
@@ -12,8 +12,9 @@ import {
   enregistrerTemps,
   eurosDepuisCentimes,
   htTempsCentimes,
-  tauxHoraireParDefaut,
+  tauxHoraireCabinet,
 } from "@/facturation/ecrireTemps";
+import { resoudreTauxHoraire } from "@/facturation/tauxHoraire";
 import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
@@ -62,13 +63,9 @@ export function FormulaireTemps({
   const [modeFacture, setModeFacture] = useState<string | null>(null);
   const [cii, setCii] = useState("");
   const [dossiers, setDossiers] = useState<DossierOption[]>([]);
-  const [tauxSuggere, setTauxSuggere] = useState(6_000);
+  const [tauxSuggere, setTauxSuggere] = useState<number | null>(null);
   const [dossierChoisi, setDossierChoisi] = useState(dossierIdPrefere ?? "");
-  const [apercu, setApercu] = useState<{ minutes: number | null; ht: number | null; taux: number } | null>({
-    minutes: null,
-    ht: null,
-    taux: 6_000,
-  });
+  const [apercu, setApercu] = useState<{ minutes: number | null; ht: number | null; taux: number | null } | null>(null);
   const tauxTouche = useRef(false);
 
   function relireApercu(formulaire: HTMLFormElement) {
@@ -97,7 +94,7 @@ export function FormulaireTemps({
         "SELECT id, nom FROM dossiers ORDER BY nom COLLATE NOCASE",
       );
       if (!annule) setDossiers(lignes);
-      const taux = await tauxHoraireParDefaut(database);
+      const taux = await tauxHoraireCabinet(database);
       if (!annule && !tauxTouche.current) {
         setTauxSuggere(taux);
         setApercu({ minutes: null, ht: null, taux });
@@ -129,12 +126,13 @@ export function FormulaireTemps({
       if (stop) return;
       const signee = lignes.find((ligne) => ligne.statut === "signee");
       setModeFacture(signee?.mode ?? null);
-      setAlertePour(alerteDuDossier(lignes, jourCivil(new Date())) ? dossierSelect : null);
+      setAlertePour(alerteDuDossier(lignes, aujourdhuiParis()) ? dossierSelect : null);
     });
     return () => {
       stop = true;
     };
   }, [dossierSelect]);
+  const tauxAffiche = apercu?.taux ?? tauxSuggere;
   const alerteFacture = alertePour === dossierSelect && dossierSelect !== "";
 
   async function soumettre(event: SubmitEvent<HTMLFormElement>) {
@@ -144,7 +142,7 @@ export function FormulaireTemps({
     const minutes = lireDuree(champ(form, "minutes"));
     const libelle = champ(form, "libelle");
     const dossierId = champ(form, "dossier_id");
-    const taux = centimesDepuisEuros(champ(form, "taux_euros"));
+    const tauxSaisi = centimesDepuisEuros(champ(form, "taux_euros"));
     if (minutes === null || libelle.length === 0) {
       setMessage(fr("Saisissez une durée et un libellé."));
       return;
@@ -153,10 +151,12 @@ export function FormulaireTemps({
       setMessage(fr("Choisissez un dossier existant."));
       return;
     }
-    if (taux === null) {
-      setMessage(fr("Indiquez un taux horaire en euros par heure."));
+    const resolu = resoudreTauxHoraire({ saisiCentimes: tauxSaisi, contexte: "formulaire" });
+    if (!resolu.ok) {
+      setMessage(fr(resolu.message));
       return;
     }
+    const taux = resolu.centimes;
     const existe = dossiers.some((d) => d.id === dossierId);
     if (!existe) {
       setMessage(fr("Dossier introuvable dans la base locale."));
@@ -298,24 +298,26 @@ export function FormulaireTemps({
           {fr("Taux, euros par heure")}
         </label>
         <input
-          key={tauxSuggere}
+          key={tauxSuggere ?? "aucun"}
           id="temps-taux"
           name="taux_euros"
           type="text"
           inputMode="decimal"
           required
           placeholder={fr("60 ou 60,50")}
-          defaultValue={eurosDepuisCentimes(tauxSuggere)}
+          defaultValue={tauxSuggere === null ? "" : eurosDepuisCentimes(tauxSuggere)}
           className="champ w-28"
         />
       </div>
       <p className="mb-3 text-[length:var(--font-size-dense)] text-graphite" data-testid="temps-apercu">
-        {apercu !== null && apercu.minutes !== null && apercu.ht !== null
+        {apercu !== null && apercu.minutes !== null && apercu.ht !== null && apercu.taux !== null
           ? fr(
               `${formatDuree(apercu.minutes * 60)}, ${formatMontant(apercu.ht)}, taux ${formatMontant(apercu.taux)} par heure, figé à l'enregistrement`,
             )
           : fr(
-              `Durées acceptées : 1 h 30, 45 min, 0,75. Taux ${formatMontant(apercu?.taux ?? tauxSuggere)} par heure.`,
+              tauxAffiche === null
+                ? "Durées acceptées : 1 h 30, 45 min, 0,75. Aucun taux horaire n'est enregistré : indiquez-le dans le champ ci-dessus."
+                : `Durées acceptées : 1 h 30, 45 min, 0,75. Taux ${formatMontant(tauxAffiche)} par heure.`,
             )}
       </p>
       {modeFacture ? (

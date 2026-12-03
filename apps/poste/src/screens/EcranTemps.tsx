@@ -14,7 +14,7 @@ import {
   libellePhaseChrono,
   type EtatChrono,
 } from "@/facturation/chronoTemps";
-import { enregistrerTemps, tauxHoraireParDefaut } from "@/facturation/ecrireTemps";
+import { enregistrerTemps, tauxApplicableSansChamp } from "@/facturation/ecrireTemps";
 import {
   filtrerSaisies,
   grouperParJour,
@@ -29,6 +29,7 @@ import { isChemiseId } from "@/lib/chemise";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { formatDateCourte, formatDateLongue, formatDuree, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
+import { aujourdhuiParis, jourParisDeTexte } from "@/lib/jourParis";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type EcranTempsProps = {
@@ -81,7 +82,7 @@ export function EcranTemps({
   const [filtre, setFiltre] = useState<FiltreSaisie>("toutes");
   const [perimetre, setPerimetre] = useState<PerimetreSaisie>("cabinet");
   const [message, setMessage] = useState("");
-  const aujourdhui = new Date().toISOString().slice(0, 10);
+  const aujourdhui = aujourdhuiParis();
 
   useEffect(() => {
     if (lignesFixes) return;
@@ -106,7 +107,7 @@ export function EcranTemps({
           const facturesIds = new Set(factures.map((ligne) => ligne.temps_id));
           return temps.map((ligne) => ({
             id: ligne.id,
-            jour: ligne.cree_le.slice(0, 10),
+            jour: jourParisDeTexte(ligne.cree_le) ?? ligne.cree_le.slice(0, 10),
             minutes: ligne.minutes,
             libelle: ligne.libelle,
             dossierId: ligne.dossier_id,
@@ -163,12 +164,16 @@ export function EcranTemps({
       return;
     }
     const database = await getPowerSyncDatabase();
-    const taux = await tauxHoraireParDefaut(database);
+    const taux = await tauxApplicableSansChamp(database);
+    if (!taux.ok) {
+      setMessage(fr(taux.message));
+      return;
+    }
     const ecrit = await enregistrerTemps(database, {
       dossierId,
       minutes: minutesArret,
       libelle: chrono.libelle.trim() === "" ? fr("Chronomètre") : chrono.libelle.trim(),
-      tauxCentimesHeure: taux,
+      tauxCentimesHeure: taux.centimes,
     });
     if (!ecrit.ok) {
       setMessage(fr(ecrit.message));

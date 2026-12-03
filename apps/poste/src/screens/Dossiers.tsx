@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { composantesAffichees } from "@/agenda/fuseauParis";
 import { LignesFantomes } from "@/coque/LignesFantomes";
 import { BarreActions } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
@@ -26,6 +27,7 @@ import {
   type TriDossier,
 } from "@/dossiers/listeDossiers";
 import { fr } from "@/lib/fr";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { formatDateCourte, formatDuree, formatMontant } from "@/lib/format";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -100,12 +102,6 @@ const FILTRES: { id: FiltreDossier; label: string }[] = [
   { id: "clos", label: "Clos" },
 ];
 
-function aujourdhuiIso(maintenant = new Date()): string {
-  const mois = String(maintenant.getMonth() + 1).padStart(2, "0");
-  const jour = String(maintenant.getDate()).padStart(2, "0");
-  return `${String(maintenant.getFullYear())}-${mois}-${jour}`;
-}
-
 function versBrut(
   ligne: LigneDossier,
   echeances: Map<string, { debut: string; titre: string | null }>,
@@ -153,7 +149,7 @@ export function Dossiers({
   const [recherche, setRecherche] = useState("");
   const [creation, setCreation] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
-  const jour = aujourdhuiIso();
+  const jour = aujourdhuiParis();
 
   useEffect(() => {
     if (lignesFixes) return;
@@ -195,7 +191,7 @@ export function Dossiers({
           if (stop) return;
           const prochaines = new Map<string, { debut: string; titre: string | null }>();
           for (const ligne of agendas) {
-            if (!ligne.debut || ligne.debut.slice(0, 10) < jour) continue;
+            if (!ligne.debut || (composantesAffichees(ligne.debut)?.jour ?? ligne.debut.slice(0, 10)) < jour) continue;
             const deja = prochaines.get(ligne.dossier_id);
             if (!deja || ligne.debut < deja.debut) {
               prochaines.set(ligne.dossier_id, { debut: ligne.debut, titre: ligne.titre });

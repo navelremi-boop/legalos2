@@ -4,7 +4,15 @@
  * d'inachèvement, ni valeur d'amorçage qui tienne lieu de donnée lue. Il échoue si un fichier de production contient :
  *   - `todo!()` ou `unimplemented!()` ;
  *   - les mots « stub », « TODO », « FIXME », « bouchon », « fictif », « fictive » (commentaires compris) ;
- *   - un littéral de chaîne qui a la forme d'un n° de TVA français, d'un SIREN, d'un SIRET ou d'un IBAN.
+ *   - un littéral de chaîne qui a la forme d'un n° de TVA français, d'un SIREN, d'un SIRET ou d'un IBAN ;
+ *   - (code TypeScript et JavaScript) un taux horaire numérique en dur : un identifiant qui contient « taux » (hors TVA)
+ *     affecté d'un nombre, par `:`, `=`, `??`, `||` ou `useState(…)`. Le poste n'invente aucun taux : il lit celui du cabinet
+ *     ou celui de la saisie (`apps/poste/src/facturation/tauxHoraire.ts`) ;
+ *   - (code TypeScript et JavaScript) un calcul de « la date du jour » hors du module `apps/poste/src/lib/jourParis.ts` :
+ *     `getFullYear`, `getMonth`, `getDate`, `getDay`, `getHours`, `getMinutes`, `toLocaleDateString`, `toLocaleTimeString`,
+ *     ou `toISOString()` coupé par `slice`, `substring`, `substr` ou `split` (c'est le jour UTC, pas celui de Paris).
+ *     Le module `jourParis.ts` n'en a pas besoin (il lit l'heure à Paris par `Intl`) : aucune exception n'est déclarée.
+ *     Les lectures `getUTC…` (calcul sur le calendrier civil) ne sont pas visées. Les lignes de commentaire ne sont pas lues.
  *
  * Périmètre : fichiers de code (.rs, .ts, .tsx, .js, .mjs, .sql, .typ, .sh) et de configuration (.yaml, .yml, .toml) sous apps/, crates/, instance/, xtask/ et
  * scripts/. Hors périmètre, sans exception de motif :
@@ -84,6 +92,37 @@ const LITTERAUX = [
   [/(?<![\w.-])\d{3}[ ]?\d{3}[ ]?\d{3}(?![\w.-])/, "littéral de la forme d'un SIREN"],
   [/(?<![\w.-])[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?(?![\w.-])/, "littéral de la forme d'un IBAN"],
 ];
+
+/** Règles propres au code TypeScript et JavaScript. */
+const EXTENSIONS_TS_JS = new Set([".ts", ".tsx", ".js", ".mjs"]);
+const REGLES_TS_JS = [
+  [/\b(?!\w*tva)\w*taux\w*\s*[:=]\s*-?\d/i, "taux horaire numérique en dur"],
+  [/\b(?!\w*tva)\w*taux\w*\s*(?:\?\?|\|\|)\s*-?\d/i, "taux horaire de repli numérique en dur"],
+  [/\b(?!\w*tva)\w*taux\w*[^;\n]*=\s*useState(?:<[^>]*>)?\(\s*-?\d/i, "taux horaire numérique en dur dans un état"],
+  [
+    /\.(?:getFullYear|getMonth|getDate|getDay|getHours|getMinutes|toLocaleDateString|toLocaleTimeString)\(/,
+    "date du jour calculée hors de jourParis.ts",
+  ],
+  [/toISOString\(\)\s*\.\s*(?:slice|substring|substr|split)\(/, "jour UTC pris sur toISOString() : utiliser jourParis.ts"],
+];
+
+/** Règles TypeScript et JavaScript sur le texte entier (un appel peut s'écrire sur plusieurs lignes), commentaires blanchis. */
+function reglesTsJs(rel, texte) {
+  const trouves = [];
+  const sansCommentaires = texte
+    .split("\n")
+    .map((l) => (/^\s*(\/\/|\/\*|\*)/.test(l) ? "" : l))
+    .join("\n");
+  for (const [motif, nom] of REGLES_TS_JS) {
+    const re = new RegExp(motif.source, `${motif.flags}g`);
+    let m;
+    while ((m = re.exec(sansCommentaires)) !== null) {
+      const ligne = sansCommentaires.slice(0, m.index).split("\n").length;
+      trouves.push(`${rel}:${ligne} ${nom} — ${m[0].replace(/\s+/g, " ").slice(0, 80)}`);
+    }
+  }
+  return trouves;
+}
 
 function estTest(chemin) {
   return (
@@ -261,6 +300,7 @@ export function controler(
           if (motif.test(ligne)) defauts.push(`${rel}:${k + 1} ${nom} — ${ligne.trim().slice(0, 100)}`);
         }
       });
+      if (EXTENSIONS_TS_JS.has(rel.slice(rel.lastIndexOf(".")))) defauts.push(...reglesTsJs(rel, texte));
       for (const { contenu, ligne } of litteraux(texte)) {
         for (const [motif, nom] of LITTERAUX) {
           if (motif.test(contenu)) {
@@ -318,6 +358,26 @@ function essaiNegatif() {
       "apps/poste/src/sync/commonjs.js": "const { DEMO_CABINET_ID } = require(\"./demoCabinet.ts\");\n",
       "apps/poste/src/coque/Statique.tsx": "import { GalerieDemo } from \"@/screens/GalerieDemo\";\nexport const g = GalerieDemo;\n",
       "apps/poste/src/coque/chrono/Chrono.tsx": "import { CHRONO_DEMO } from \"./donneesDemo\";\nexport const c = CHRONO_DEMO;\n",
+      // Taux horaire numérique en dur, sous toutes ses formes.
+      "apps/poste/src/facturation/taux_const.ts": "export const TAUX_PAR_DEFAUT_CENTIMES = 6_000;\n",
+      "apps/poste/src/facturation/taux_objet.tsx": "export const apercu = { minutes: null, taux: 6000 };\n",
+      "apps/poste/src/facturation/taux_etat.tsx": "const [tauxSuggere, setTauxSuggere] = useState(6_000);\n",
+      "apps/poste/src/facturation/taux_etat_type.tsx": "const [tauxSuggere, setTauxSuggere] = useState<number>(6_000);\n",
+      "apps/poste/src/facturation/taux_repli.ts": "export const t = (tauxCabinet: number | null) => tauxCabinet ?? 6000;\n",
+      "apps/poste/src/facturation/taux_repli_ou.ts": "export const t = (tauxCabinet: number) => tauxCabinet || 6000;\n",
+      "apps/poste/src/facturation/taux_local.ts": "export function f() {\n  const taux = 6_000;\n  return taux;\n}\n",
+      "apps/poste/src/facturation/taux_champ.ts": "export const x = { tauxCentimesHeure: 9000 };\n",
+      // Date du jour calculée hors de jourParis.ts.
+      "apps/poste/src/screens/jour_utc.tsx": "export const a = new Date().toISOString().slice(0, 10);\n",
+      "apps/poste/src/screens/jour_utc_split.ts": "export const a = new Date().toISOString().split('T')[0];\n",
+      "apps/poste/src/screens/jour_utc_lignes.ts": "export const a = d\n  .toISOString()\n  .slice(0, 10);\n",
+      "apps/poste/src/screens/jour_local.tsx":
+        "export function a(d: Date) {\n  return String(d.getFullYear()) + String(d.getMonth()) + String(d.getDate());\n}\n",
+      "apps/poste/src/screens/heure_locale.ts": "export const m = (d: Date) => d.getHours() * 60 + d.getMinutes();\n",
+      "apps/poste/src/screens/jour_semaine.ts": "export const j = (d: Date) => d.getDay();\n",
+      "apps/poste/src/screens/jour_locale.ts": "export const j = (d: Date) => d.toLocaleDateString('fr-FR');\n",
+      "apps/poste/src/lib/jourParisBis.ts": "export const a = new Date().getDate();\n",
+      "scripts/jour.mjs": "export const a = new Date().toISOString().slice(0, 10);\n",
     };
     const toleres = {
       "crates/x/src/tests_en_fin.rs":
@@ -338,6 +398,20 @@ function essaiNegatif() {
       "apps/poste/src/coque/CoqueApp.tsx": "export const G = () => import(\"@/screens/GalerieDemo\").then((m) => m.GalerieDemo);\n",
       "apps/poste/src/sync/cabinetCourant.ts": "import { resoudre } from \"@/lib/session/cabinetCourant\";\nimport { autre } from \"./demoCabinetBis\";\nexport const x = [resoudre, autre];\n",
       "apps/poste/src/sync/commentaire.ts": "// import { DEMO_CABINET_ID } from \"@/sync/demoCabinet\" : interdit en production\nexport const x = 1;\n",
+      // TVA, types, commentaires, tests, calendrier civil en UTC et horodatages entiers : aucun taux ni jour du jour.
+      "apps/poste/src/facturation/taux_tva.ts":
+        "export const x = { taux_tva_bp: 2000, tauxTva: 20 };\nexport const TAUX_TVA_NORMAL_BP = 2000;\n",
+      "apps/poste/src/facturation/taux_type.ts":
+        "export type T = { tauxCentimesHeure: number };\nexport const f = (taux: number | null) => taux ?? null;\nexport const g = async () => { const taux = await lire(); return taux; };\n",
+      "apps/poste/src/facturation/taux_commentaire.ts":
+        "// taux: 6000 est interdit en dur\n/**\n * taux = 6_000\n */\nexport const x = 1;\n",
+      "apps/poste/src/facturation/taux_essai.test.ts": "export const taux = 6_000;\n",
+      "apps/poste/src/screens/jour_calendrier_utc.ts":
+        "export const j = (d: Date) => [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()];\nexport const m = (d: Date) => d.getTime();\n",
+      "apps/poste/src/screens/jour_commentaire.ts":
+        "// ne jamais appeler getFullYear() ni toISOString().slice(0, 10) ici\nexport const x = 1;\n",
+      "apps/poste/src/screens/jour_essai.test.ts": "export const a = new Date().toISOString().slice(0, 10) + new Date().getDate();\n",
+      "apps/poste/src/screens/horodatage.ts": "export const creeLe = new Date().toISOString();\nexport const t = Date.now();\n",
       "crates/x/src/propre.rs":
         "pub fn a() -> i64 { 123_456_789 + 1234567890 }\n// numéro 12345 et FR plus tard\npub const UUID: &str = \"0195f5a0-1234-7000-8000-000000000001\";\n",
       "crates/x/src/duree_de_vie.rs":

@@ -18,6 +18,7 @@ import {
 import type { OngletFicheContact } from "@/contacts/listeContacts";
 import { isChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
+import { anneeCouranteParis } from "@/lib/jourParis";
 
 type HistoriqueFicheProps = {
   onglet: Exclude<OngletFicheContact, "general" | "liens">;
@@ -47,7 +48,7 @@ export function HistoriqueFiche({
   factures,
   mails,
   notes,
-  anneeCourante = new Date().getFullYear(),
+  anneeCourante = anneeCouranteParis(),
 }: HistoriqueFicheProps) {
   if (onglet === "dossiers") {
     const lignes = lignesDossiers(dossiers);

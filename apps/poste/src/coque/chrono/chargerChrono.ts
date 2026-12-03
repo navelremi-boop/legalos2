@@ -1,4 +1,6 @@
 import type { ApercuChrono, ChronoItem, ChronoPeriode } from "@/coque/chrono/types";
+import { decalerJour } from "@/agenda/navigationAgenda";
+import { aujourdhuiParis, heureMinuteParis, jourParis } from "@/lib/jourParis";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type LigneMail = {
@@ -31,19 +33,18 @@ function dateDe(valeur: string | null): Date | null {
 function periodeDe(valeur: string | null): ChronoPeriode {
   const date = dateDe(valeur);
   if (date === null) return "plus-tot";
-  const maintenant = new Date();
-  const debutJour = new Date(maintenant.getFullYear(), maintenant.getMonth(), maintenant.getDate());
-  if (date >= debutJour) return "aujourdhui";
-  const semaine = new Date(debutJour);
-  semaine.setDate(semaine.getDate() - 6);
-  if (date >= semaine) return "cette-semaine";
+  const jour = jourParis(date);
+  const aujourdhui = aujourdhuiParis();
+  if (jour >= aujourdhui) return "aujourdhui";
+  if (jour >= decalerJour(aujourdhui, -6)) return "cette-semaine";
   return "plus-tot";
 }
 
 function heureDe(valeur: string | null): string | undefined {
   const date = dateDe(valeur);
   if (date === null) return undefined;
-  return `${String(date.getHours())} h ${String(date.getMinutes()).padStart(2, "0")}`;
+  const { heure, minute } = heureMinuteParis(date);
+  return `${heure} h ${minute}`;
 }
 
 function instantDe(valeur: string | null): number {

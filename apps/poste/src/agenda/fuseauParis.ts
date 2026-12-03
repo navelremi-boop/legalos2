@@ -3,23 +3,10 @@
  * Un rendez-vous est un instant absolu dont l'heure affichée à Paris est celle choisie.
  */
 
+import { muralParis } from "@/lib/jourParis";
+
 function partsParis(instant: Date): { jour: string; heure: number; minute: number } {
-  const parts = new Intl.DateTimeFormat("fr-FR", {
-    timeZone: "Europe/Paris",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(instant);
-  const lire = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-  return {
-    jour: `${lire("year")}-${lire("month")}-${lire("day")}`,
-    heure: Number(lire("hour")),
-    minute: Number(lire("minute")),
-  };
+  return muralParis(instant);
 }
 
 /** Instant ISO dont le mur à Paris est ce jour et cette heure. */

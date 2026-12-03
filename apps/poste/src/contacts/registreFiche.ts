@@ -1,4 +1,5 @@
 import { formatDateActe } from "@/lib/format";
+import { jourParisDeTexte } from "@/lib/jourParis";
 
 /** Identifiants de source écrits à l'import, avec le nom qu'on affiche. */
 const SOURCES_IMPORT: Readonly<Record<string, string>> = {
@@ -16,21 +17,7 @@ export function libelleSourceImport(source: string | null | undefined): string |
  * ou une simple date). Null si le texte n'est pas une date.
  */
 export function jourCivilParis(instant: string | null | undefined): string | null {
-  const texte = instant?.trim() ?? "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(texte)) return texte;
-  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?$/.exec(texte);
-  if (m === null) return null;
-  let decalage = m[3] ?? "Z";
-  if (/^[+-]\d{2}$/.test(decalage)) decalage = `${decalage}:00`;
-  else if (/^[+-]\d{4}$/.test(decalage)) decalage = `${decalage.slice(0, 3)}:${decalage.slice(3)}`;
-  const date = new Date(`${m[1] ?? ""}T${m[2] ?? ""}${decalage}`);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Paris",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  return jourParisDeTexte(instant);
 }
 
 export type RegistreFiche = {

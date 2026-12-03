@@ -5,8 +5,8 @@ import {
   enregistrerTemps,
   eurosDepuisCentimes,
   htTempsCentimes,
-  TAUX_PAR_DEFAUT_CENTIMES,
-  tauxHoraireParDefaut,
+  tauxApplicableSansChamp,
+  tauxHoraireCabinet,
   type BaseTemps,
 } from "../facturation/ecrireTemps.ts";
 import type { StockageTexte } from "./cacheRedaction.ts";
@@ -214,13 +214,29 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
     assert.match(brouillon?.sql ?? "", /NULL, \?, \?, \?, \?, \?, \?\)/u);
   });
 
-  it("sans taux enregistré, le taux par défaut du cabinet s'applique", async () => {
-    const { base } = baseFictive({ taux: null });
-    assert.equal(await tauxHoraireParDefaut(base), TAUX_PAR_DEFAUT_CENTIMES);
+  it("le taux du cabinet est celui qui est enregistré ; sans taux enregistré, il n'y en a pas", async () => {
+    assert.equal(await tauxHoraireCabinet(baseFictive({ taux: 9_000 }).base), 9_000);
+    assert.equal(await tauxHoraireCabinet(baseFictive({ taux: null }).base), null);
+  });
+
+  it("essai négatif : sans taux du cabinet, le temps d'un mail est refusé, rien n'est écrit, et le message dit où saisir un taux", async () => {
+    const { base, ecritures } = baseFictive({ taux: null });
+    const taux = await tauxApplicableSansChamp(base);
+    assert.equal(taux.ok, false);
+    const resultat = await saisirTempsDuMail(base, {
+      dossierId: "dossier-1",
+      minutes: 12,
+      actes: ["reponse"],
+      intervenantId: "utilisateur-1",
+      maintenant: instant,
+    });
+    assert.equal(resultat.ok, false);
+    if (!resultat.ok) assert.match(resultat.message, /Aucun taux horaire.*Taux, euros par heure/u);
+    assert.equal(ecritures.length, 0);
   });
 
   it("un dossier restreint donne une saisie restreinte", async () => {
-    const { base, ecritures } = baseFictive({ dossier: { restreint: 1 } });
+    const { base, ecritures } = baseFictive({ dossier: { restreint: 1 }, taux: 9_000 });
     await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId: null });
     assert.equal(ecritures[0]?.valeurs[8], "restreint");
     assert.equal(ecritures[0]?.valeurs[3], "utilisateur-local");
@@ -234,7 +250,7 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
       [{ dossier: null }, 6],
       [{ cabinet: false }, 6],
     ] as const) {
-      const { base, ecritures } = baseFictive(options);
+      const { base, ecritures } = baseFictive({ taux: 9_000, ...options });
       const resultat = await saisirTempsDuMail(base, { dossierId: "d", minutes, actes: [], intervenantId: null });
       assert.equal(resultat.ok, false);
       assert.equal(ecritures.length, 0);
@@ -243,7 +259,7 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
 
   it("essai négatif : un libellé vide ou un taux nul est refusé par le chemin commun", async () => {
     const { base, ecritures } = baseFictive({});
-    assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "  ", tauxCentimesHeure: 6_000 })).ok, false);
+    assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "  ", tauxCentimesHeure: 9_000 })).ok, false);
     assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "x", tauxCentimesHeure: 0 })).ok, false);
     assert.equal(ecritures.length, 0);
   });

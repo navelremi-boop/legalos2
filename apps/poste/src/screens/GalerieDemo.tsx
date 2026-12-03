@@ -7,7 +7,8 @@ import { CHRONO_DEMO } from "@/coque/chrono/donneesDemo";
 import { DossierOuvert, DOSSIERS_DEMO } from "@/screens/DossierOuvert";
 import { EcranAgenda } from "@/agenda/EcranAgenda";
 import { instantPourHeureParis } from "@/agenda/fuseauParis";
-import { decalerJour, jourCivil } from "@/agenda/navigationAgenda";
+import { decalerJour } from "@/agenda/navigationAgenda";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { EcranFacturation } from "@/facturation/EcranFacturation";
 import { EcranTemps } from "@/screens/EcranTemps";
 import { htTempsCentimes } from "@/facturation/ecrireTemps";
@@ -102,7 +103,7 @@ const COORDONNEES_CONTACTS_DEMO: CoordonneeLue[] = [
 }));
 
 function jourDans(jours: number): string {
-  return decalerJour(jourCivil(new Date()), jours);
+  return decalerJour(aujourdhuiParis(), jours);
 }
 
 /** Données fictives de la rubrique Messagerie des réglages (signature et modèles, sans appel à l'API). */
@@ -308,7 +309,7 @@ export function GalerieDemo() {
     libelle: "Préparation",
   });
   const tempsDemo = useMemo(() => {
-    const aujourd = new Date().toISOString().slice(0, 10);
+    const aujourd = aujourdhuiParis();
     const hier = decalerJour(aujourd, -1);
     const taux = 6_000;
     return [
@@ -595,14 +596,8 @@ export function GalerieDemo() {
     [],
   );
   const agendaDemo = useMemo(() => {
-    const base = new Date();
-    const iso = (heure: number) => {
-      const copie = new Date(base);
-      copie.setHours(heure, 0, 0, 0);
-      const mois = String(copie.getMonth() + 1).padStart(2, "0");
-      const jour = String(copie.getDate()).padStart(2, "0");
-      return `${String(copie.getFullYear())}-${mois}-${jour}T${String(heure).padStart(2, "0")}:00:00`;
-    };
+    const jourDuJeu = aujourdhuiParis();
+    const iso = (heure: number) => `${jourDuJeu}T${String(heure).padStart(2, "0")}:00:00`;
     return [
       {
         id: "ag-1",
@@ -647,7 +642,7 @@ export function GalerieDemo() {
   }, []);
   /** Invitations reçues, aujourd'hui : acceptée, mise à jour à laquelle il reste à répondre, annulée. */
   const invitationsAgendaDemo = useMemo<InvitationLocale[]>(() => {
-    const jour = jourCivil(new Date());
+    const jour = aujourdhuiParis();
     const invitation = (
       id: string,
       heure: number,

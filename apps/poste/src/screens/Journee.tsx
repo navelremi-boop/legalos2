@@ -4,7 +4,7 @@ import { Feuille } from "@/coque/Feuille";
 import { ChoixDossier } from "@/dossiers/ChoixDossier";
 import { BarreActions } from "@/coque/BarreActions";
 import { composantesAffichees } from "@/agenda/fuseauParis";
-import { jourCivil } from "@/agenda/navigationAgenda";
+import { aujourdhuiParis, minutesMaintenantParis } from "@/lib/jourParis";
 import { classerMessage } from "@/messagerie/apiMessagerie";
 import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
 import { propositionTemps } from "@/messagerie/tempsMail";
@@ -333,7 +333,7 @@ export function Journee({
     if (fixe) return;
     let stop = false;
     const charger = () => {
-      const aujourd = jourCivil(new Date());
+      const aujourd = aujourdhuiParis();
       void getPowerSyncDatabase()
         .then(async (database) => {
           const [agendas, dossiers, aClasser, classes, saisies, factures] = await Promise.all([
@@ -527,13 +527,13 @@ export function Journee({
         <div>
           <h1 className="ecran-tete__titre">{fr("La journée")}</h1>
           <p className="ecran-tete__sous-titre journee-date">
-            {fr(`${formatDateLongue(jeu?.jourPage ?? jourCivil(new Date()))} ${(jeu?.jourPage ?? jourCivil(new Date())).slice(0, 4)}`)}
+            {fr(`${formatDateLongue(jeu?.jourPage ?? aujourdhuiParis())} ${(jeu?.jourPage ?? aujourdhuiParis()).slice(0, 4)}`)}
           </p>
         </div>
         <p className="ecran-tete__aside font-bold" data-testid="journee-prochain">
           {fr(
             libelleProchainRendezVous(
-              new Date().getHours() * 60 + new Date().getMinutes(),
+              minutesMaintenantParis(),
               audiences.flatMap((ligne) => {
                 if (ligne.tache || !ligne.heure) return [];
                 const minutes = minutesDepuisLibelle(ligne.heure);

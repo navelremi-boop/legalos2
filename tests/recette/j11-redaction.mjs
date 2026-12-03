@@ -297,6 +297,13 @@ async function main() {
     numero_rg: `RG-J11R-${marque}`,
     restreint: false,
   });
+  // Le poste n'invente aucun taux horaire : le temps tiré d'un mail s'enregistre au taux du cabinet, enregistré ici.
+  const tauxCabinetId = randomUUID();
+  await json("/taux-horaires", jeton, "POST", {
+    id: tauxCabinetId,
+    idempotence_cle: `j11r-taux-${tauxCabinetId}`,
+    centimes_par_heure: 9_000,
+  });
   const adressePerso = `j11.redac.${marque}@cabinet.example`;
   adressesARetirer.push(adressePerso);
   await sqlServeur(

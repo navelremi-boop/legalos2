@@ -1,4 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
+import { anneeCouranteParis } from "@/lib/jourParis";
 import {
   erreurReferenceDepuisCorps,
   type ErreurReferenceCabinet,
@@ -31,17 +32,8 @@ export type MiseAJourReferenceCabinet = {
   numero_depart: number | null;
 };
 
-function anneeParis(date = new Date()): number {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Paris",
-    year: "numeric",
-  }).formatToParts(date);
-  const annee = parts.find((part) => part.type === "year")?.value;
-  return annee === undefined ? date.getFullYear() : Number(annee);
-}
-
 export function apercuHorsLigne(): ApercuReference {
-  return { annee: anneeParis(), prochain: 42, initiales: "XX" };
+  return { annee: anneeCouranteParis(), prochain: 42, initiales: "XX" };
 }
 
 function estRemise(valeur: unknown): valeur is RemiseAZero {

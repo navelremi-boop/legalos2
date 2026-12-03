@@ -1,4 +1,5 @@
 import type { CommonPowerSyncDatabase } from "@powersync/common";
+import { messageSansTauxHoraire, resoudreTauxHoraire, type ResultatTauxHoraire } from "@/facturation/tauxHoraire";
 
 /**
  * Écriture d'une saisie de temps dans la base locale (hors ligne), chemin commun au formulaire de saisie (J8) et à la
@@ -8,9 +9,6 @@ import type { CommonPowerSyncDatabase } from "@powersync/common";
  */
 
 export type BaseTemps = Pick<CommonPowerSyncDatabase, "getAll" | "writeTransaction">;
-
-/** Taux horaire proposé quand le cabinet n'en a enregistré aucun, en centimes par heure (60 €). */
-export const TAUX_PAR_DEFAUT_CENTIMES = 6_000;
 
 /** HT = (minutes × taux_centimes_heure) / 60. Hypothèse F0. */
 export function htTempsCentimes(minutes: number, tauxCentimesHeure: number): number {
@@ -34,15 +32,23 @@ export function centimesDepuisEuros(texte: string): number | null {
   return centimes > 0 ? centimes : null;
 }
 
-/** Dernier taux horaire du cabinet, hors dossier ou client précis ; à défaut `TAUX_PAR_DEFAUT_CENTIMES`. */
-export async function tauxHoraireParDefaut(base: Pick<CommonPowerSyncDatabase, "getAll">): Promise<number> {
+/** Dernier taux horaire enregistré pour le cabinet, hors dossier ou client précis ; null quand il n'y en a aucun. */
+export async function tauxHoraireCabinet(base: Pick<CommonPowerSyncDatabase, "getAll">): Promise<number | null> {
   const taux = await base.getAll<{ centimes_par_heure: number }>(
     `SELECT centimes_par_heure FROM taux_horaires
      WHERE dossier_id IS NULL OR dossier_id = ''
      ORDER BY cree_le DESC LIMIT 1`,
   );
   const premier = taux[0]?.centimes_par_heure;
-  return typeof premier === "number" && premier > 0 ? premier : TAUX_PAR_DEFAUT_CENTIMES;
+  return typeof premier === "number" && premier > 0 ? premier : null;
+}
+
+/**
+ * Taux d'une saisie qui n'a pas de champ de taux (chronomètre, temps tiré d'un mail) : celui du cabinet, ou un refus
+ * en français quand le cabinet n'en a enregistré aucun. Rien n'est supposé.
+ */
+export async function tauxApplicableSansChamp(base: Pick<CommonPowerSyncDatabase, "getAll">): Promise<ResultatTauxHoraire> {
+  return resoudreTauxHoraire({ cabinetCentimes: await tauxHoraireCabinet(base), contexte: "automatique" });
 }
 
 export type SaisieTemps = {
@@ -69,7 +75,7 @@ export async function enregistrerTemps(base: BaseTemps, saisie: SaisieTemps): Pr
     return { ok: false, message: "Saisissez une durée et un libellé." };
   }
   if (!Number.isInteger(tauxCentimesHeure) || tauxCentimesHeure <= 0) {
-    return { ok: false, message: "Indiquez un taux horaire en centimes." };
+    return { ok: false, message: messageSansTauxHoraire("formulaire") };
   }
   const ht = htTempsCentimes(minutes, tauxCentimesHeure);
   if (ht <= 0) return { ok: false, message: "Montant calculé nul." };

@@ -1,5 +1,6 @@
 import { heureDeParisDepuisEntete } from "@/lib/dateEntete";
 import { fr } from "@/lib/fr";
+import { heureMinuteParis } from "@/lib/jourParis";
 
 const NBSP = "\u00a0";
 
@@ -19,9 +20,8 @@ export function formatDuree(totalSeconds: number): string {
  * Heure française (§ 7.7) : « 9 h 12 » (pas « 09:12 »).
  */
 export function formatHeure(date: Date): string {
-  const h = date.getHours();
-  const m = date.getMinutes();
-  return fr(`${String(h)}${NBSP}h${NBSP}${String(m).padStart(2, "0")}`);
+  const { heure, minute } = heureMinuteParis(date);
+  return fr(`${heure}${NBSP}h${NBSP}${minute}`);
 }
 
 const MOIS_COURT = [

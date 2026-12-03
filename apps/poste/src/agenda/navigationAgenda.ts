@@ -1,14 +1,8 @@
 /**
  * Repères de l'écran Agenda : jours civils (AAAA-MM-JJ) et semaines commençant le lundi. Calcul sur le calendrier
- * civil, sans fuseau : un jour décalé reste le même jour à Paris comme ailleurs.
+ * civil, sans fuseau : un jour décalé reste le même jour à Paris comme ailleurs. Le jour d'aujourd'hui vient de
+ * `@/lib/jourParis`, seul module qui lit l'horloge.
  */
-
-/** Jour civil d'une date, d'après l'heure locale de la machine. */
-export function jourCivil(date: Date): string {
-  const mois = String(date.getMonth() + 1).padStart(2, "0");
-  const jour = String(date.getDate()).padStart(2, "0");
-  return `${String(date.getFullYear())}-${mois}-${jour}`;
-}
 
 function enUtc(jour: string): Date {
   const [annee, mois, quantieme] = jour.split("-").map(Number);

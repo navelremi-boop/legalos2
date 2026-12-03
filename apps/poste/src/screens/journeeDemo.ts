@@ -1,7 +1,10 @@
 import { delaiAffiche } from "@/screens/assemblerJournee";
 import { decalerJour } from "@/agenda/navigationAgenda";
-import { htTempsCentimes, TAUX_PAR_DEFAUT_CENTIMES } from "@/facturation/ecrireTemps";
+import { htTempsCentimes } from "@/facturation/ecrireTemps";
 import type { DonneesJournee } from "@/screens/typesJournee";
+
+/** Taux du jeu de la galerie (en centimes par heure) : il ne sert qu'aux captures, jamais à une saisie réelle. */
+const TAUX_GALERIE_CENTIMES = 6_000;
 
 const JOUR_PAGE_GALERIE = "2026-10-28";
 const APPEL_GALERIE = delaiAffiche(JOUR_PAGE_GALERIE, decalerJour(JOUR_PAGE_GALERIE, 2));
@@ -84,5 +87,5 @@ export const JOURNEE_DEMO: DonneesJournee = {
       dossier: { nom: "SCI des Lilas", chemise: "vert-amande", reference: "2026-038" },
     },
   ],
-  nonFacture: { minutes: 90, htCentimes: htTempsCentimes(90, TAUX_PAR_DEFAUT_CENTIMES) },
+  nonFacture: { minutes: 90, htCentimes: htTempsCentimes(90, TAUX_GALERIE_CENTIMES) },
 };

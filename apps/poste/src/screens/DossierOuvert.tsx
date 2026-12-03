@@ -28,7 +28,8 @@ import type { IntervenantAffiche } from "@/contacts/intervenants";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
 import { getPowerSyncDatabase } from "@/sync/database";
-import { decalerJour, jourCivil } from "@/agenda/navigationAgenda";
+import { decalerJour } from "@/agenda/navigationAgenda";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { formatDateCourte } from "@/lib/format";
 
 export type DossierVue = {
@@ -472,7 +473,7 @@ export type DossierDemo = DossierVue;
 
 /** Échéance de démonstration à `jours` du jour courant, pour des captures toujours datées dans le futur. */
 function echeanceDemo(jours: number, partEcoulee: number, intitule: string): DossierVue["echeanceDemo"] {
-  const jour = decalerJour(jourCivil(new Date()), jours);
+  const jour = decalerJour(aujourdhuiParis(), jours);
   return { joursRestants: jours, partEcoulee, intitule, dateLibelle: `échéance le ${formatDateCourte(jour)}` };
 }
 

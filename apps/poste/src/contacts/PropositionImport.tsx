@@ -12,6 +12,7 @@ import { DirigeantsProposes } from "@/contacts/DirigeantsProposes";
 import type { ContactListe } from "@/contacts/listeContacts";
 import { fr } from "@/lib/fr";
 import { formatDateActe } from "@/lib/format";
+import { jourParisDeTexte } from "@/lib/jourParis";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
 
 const COCHES_VIDES: Record<ChampImport, boolean> = {
@@ -158,7 +159,7 @@ export const PropositionImport = forwardRef<PropositionImportHandle, Proposition
             json !== null && typeof json === "object" && typeof (json as { importe_le?: unknown }).importe_le === "string"
               ? (json as { importe_le: string }).importe_le
               : "";
-          const jour = formatDateActe(importe.slice(0, 10));
+          const jour = formatDateActe(jourParisDeTexte(importe) ?? "");
           setSource(jour === "" ? "Source : Recherche d'entreprises." : `Source : Recherche d'entreprises, le ${jour}.`);
         } catch {
           setMessage("L'import n'a pas été enregistré. La saisie manuelle reste possible.");

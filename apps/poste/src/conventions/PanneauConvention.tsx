@@ -15,7 +15,7 @@ import {
 } from "@/conventions/stockConvention";
 import { MOTIFS_LEVEE, type MotifLevee } from "@/conventions/alerteConvention";
 import { fr } from "@/lib/fr";
-import { jourCivil } from "@/agenda/navigationAgenda";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { PanneauLateral } from "@/coque/PanneauLateral";
 
 const LIBELLE_MODE: Record<ModeConvention, string> = {
@@ -45,7 +45,7 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
   const [dateHors, setDateHors] = useState("");
   const [message, setMessage] = useState("");
   const [ouvert, setOuvert] = useState(false);
-  const aujourdhui = jourCivil(new Date());
+  const aujourdhui = aujourdhuiParis();
   const alerte = alerteDuDossier(conventions, aujourdhui);
 
   async function recharger(): Promise<void> {

@@ -30,7 +30,12 @@ export function accordDemande(civilite: string | null): boolean {
 export function dateNaissanceValide(valeur: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(valeur)) return false;
   const date = new Date(`${valeur}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === valeur;
+  if (Number.isNaN(date.getTime())) return false;
+  // Date de naissance : calendrier civil, lu en UTC (le texte est minuit UTC), sans jour « d'aujourd'hui ».
+  const relu = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()]
+    .map((n, i) => String(n).padStart(i === 0 ? 4 : 2, "0"))
+    .join("-");
+  return relu === valeur;
 }
 
 export function optionsCivilite(actuelle: string | null): string[] {

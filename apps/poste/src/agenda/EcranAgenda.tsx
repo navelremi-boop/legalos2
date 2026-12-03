@@ -39,7 +39,6 @@ import {
   debutMois,
   grilleMois,
   INITIALES_JOURS,
-  jourCivil,
   joursSemaineAffiches,
   libelleMois,
   semaineDe,
@@ -49,6 +48,7 @@ import { calculerDelaiComplet } from "@/delais/moteur";
 import { isChemiseId } from "@/lib/chemise";
 import { formatDateCourte, formatDateLongue, formatHeureMur } from "@/lib/format";
 import { fr } from "@/lib/fr";
+import { aujourdhuiParis, minutesMaintenantParis } from "@/lib/jourParis";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import type { InvitationLocale } from "@/messagerie/typesMails";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -106,14 +106,10 @@ function libelleQuand(debut: string): string {
 
 /** Heure courante sur la colonne du jour, remise à jour chaque minute. */
 function TraitMaintenant() {
-  const [minutes, setMinutes] = useState(() => {
-    const maintenant = new Date();
-    return maintenant.getHours() * 60 + maintenant.getMinutes();
-  });
+  const [minutes, setMinutes] = useState(() => minutesMaintenantParis());
   useEffect(() => {
     const minuterie = window.setInterval(() => {
-      const maintenant = new Date();
-      setMinutes(maintenant.getHours() * 60 + maintenant.getMinutes());
+      setMinutes(minutesMaintenantParis());
     }, 60_000);
     return () => {
       window.clearInterval(minuterie);
@@ -402,7 +398,7 @@ export function EcranAgenda({
     }
   }
 
-  const jourRepere = ancre ?? jourCivil(new Date());
+  const jourRepere = ancre ?? aujourdhuiParis();
   const joursOccupes = new Set<string>();
   for (const ligne of lignes) {
     const jour = composantesAffichees(ligne.debut)?.jour;
@@ -434,7 +430,7 @@ export function EcranAgenda({
     if (categorie === "tache") continue;
     comptesPeriode[categorie] += 1;
   }
-  const aujourdhui = jourCivil(new Date());
+  const aujourdhui = aujourdhuiParis();
   const quandPeriode =
     vue === "jour"
       ? jourRepere === aujourdhui
@@ -468,7 +464,7 @@ export function EcranAgenda({
         },
       ];
     }),
-    jourCivil(new Date()),
+    aujourdhuiParis(),
   );
 
   return (
@@ -589,7 +585,7 @@ export function EcranAgenda({
           className="bouton bouton--discret bouton--petit"
           data-testid="agenda-precedent"
           onClick={() => {
-            setAncre(decalerJour(ancre ?? jourCivil(new Date()), vue === "jour" ? -1 : -7));
+            setAncre(decalerJour(ancre ?? aujourdhuiParis(), vue === "jour" ? -1 : -7));
           }}
         >
           {fr(vue === "jour" ? "Jour précédent" : "Semaine précédente")}
@@ -599,7 +595,7 @@ export function EcranAgenda({
           className="bouton bouton--discret bouton--petit"
           data-testid="agenda-suivant"
           onClick={() => {
-            setAncre(decalerJour(ancre ?? jourCivil(new Date()), vue === "jour" ? 1 : 7));
+            setAncre(decalerJour(ancre ?? aujourdhuiParis(), vue === "jour" ? 1 : 7));
           }}
         >
           {fr(vue === "jour" ? "Jour suivant" : "Semaine suivante")}

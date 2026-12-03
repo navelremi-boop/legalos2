@@ -1,4 +1,4 @@
-import { enregistrerTemps, tauxHoraireParDefaut, type BaseTemps, type ResultatSaisieTemps } from "@/facturation/ecrireTemps";
+import { enregistrerTemps, tauxApplicableSansChamp, type BaseTemps, type ResultatSaisieTemps } from "@/facturation/ecrireTemps";
 import { propositionTemps, type ActeMail } from "@/messagerie/tempsMail";
 
 /**
@@ -16,12 +16,13 @@ export async function saisirTempsDuMail(
     maintenant?: Date;
   },
 ): Promise<ResultatSaisieTemps> {
-  const taux = await tauxHoraireParDefaut(base);
+  const taux = await tauxApplicableSansChamp(base);
+  if (!taux.ok) return { ok: false, message: taux.message };
   return enregistrerTemps(base, {
     dossierId: entree.dossierId,
     minutes: entree.minutes,
     libelle: propositionTemps(entree.actes).libelle,
-    tauxCentimesHeure: taux,
+    tauxCentimesHeure: taux.centimes,
     intervenantId: entree.intervenantId,
     maintenant: entree.maintenant,
   });
