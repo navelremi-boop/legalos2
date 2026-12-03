@@ -10,6 +10,7 @@ import {
   repartir,
   valeurNominaleCentimes,
 } from "@/contacts/capital";
+import { ecrireEtatCapitalLocal, envoyerEtatCapital } from "@/contacts/ecrireCapital";
 import type { ContactListe } from "@/contacts/listeContacts";
 import { formatMontantRond } from "@/lib/format";
 
@@ -30,6 +31,9 @@ type Props = {
   participations: Participation[];
   aujourdhui: string;
   onOuvrir?: (contactId: string) => void;
+  instanceUrl?: string;
+  horsLigne?: boolean;
+  onChange?: () => void;
 };
 
 /** Onglet Structure : répartition du capital à une date, donut et légende. */
@@ -41,6 +45,9 @@ export function FicheStructure({
   participations,
   aujourdhui,
   onOuvrir,
+  instanceUrl,
+  horsLigne = false,
+  onChange,
 }: Props) {
   const etatsSociete = useMemo(
     () => etats.filter((e) => e.societeId === societeId).sort((a, b) => a.dateEffet.localeCompare(b.dateEffet)),
@@ -75,6 +82,13 @@ export function FicheStructure({
         <b>Aucun associé renseigné</b>
         Les associés et la répartition du capital ne figurent pas dans les registres publics.
         Saisissez-les d&apos;après les statuts, un procès-verbal ou un ordre de mouvement.
+        <FormulairePremierEtat
+          societeId={societeId}
+          aujourdhui={aujourdhui}
+          horsLigne={horsLigne}
+          instanceUrl={instanceUrl}
+          onChange={onChange}
+        />
       </div>
     );
   }
@@ -379,6 +393,144 @@ function Donut({
         {sousTitre}
       </text>
     </svg>
+  );
+}
+
+function FormulairePremierEtat({
+  societeId,
+  aujourdhui,
+  horsLigne,
+  instanceUrl,
+  onChange,
+}: {
+  societeId: string;
+  aujourdhui: string;
+  horsLigne: boolean;
+  instanceUrl?: string;
+  onChange?: () => void;
+}) {
+  const [dateEffet, setDateEffet] = useState(aujourdhui);
+  const [montantEuros, setMontantEuros] = useState("50000");
+  const [nombreTitres, setNombreTitres] = useState("1000");
+  const [nature, setNature] = useState<"parts_sociales" | "actions">("actions");
+  const [source, setSource] = useState("");
+  const [erreur, setErreur] = useState("");
+  const [enCours, setEnCours] = useState(false);
+
+  return (
+    <form
+      className="mt-4 grid max-w-md gap-2 text-left"
+      data-testid="structure-form-etat"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        void (async () => {
+          setErreur("");
+          setEnCours(true);
+          try {
+            const euros = Number(montantEuros.replace(",", "."));
+            const titres = Number(nombreTitres);
+            if (!Number.isFinite(euros) || euros < 0 || !Number.isFinite(titres) || titres <= 0) {
+              throw new Error("Montant ou nombre de titres invalide");
+            }
+            const etat = {
+              id: crypto.randomUUID(),
+              societeId,
+              dateEffet,
+              montantCentimes: Math.round(euros * 100),
+              monnaie: "EUR",
+              capitalVariable: false,
+              natureTitres: nature,
+              source: source.trim() === "" ? null : source.trim(),
+              categories: [
+                {
+                  id: crypto.randomUUID(),
+                  libelle: nature === "actions" ? "Actions ordinaires" : "Parts sociales",
+                  nombreTitres: titres,
+                  voixParTitre: 1,
+                },
+              ],
+            };
+            if (!horsLigne && instanceUrl) {
+              await envoyerEtatCapital(instanceUrl, societeId, etat);
+            } else {
+              await ecrireEtatCapitalLocal(etat);
+            }
+            onChange?.();
+          } catch (e) {
+            setErreur(e instanceof Error ? e.message : "Enregistrement refusé");
+          } finally {
+            setEnCours(false);
+          }
+        })();
+      }}
+    >
+      <label className="lbl">
+        Date d&apos;effet
+        <input
+          className="block w-full border border-[var(--filet)] px-2 py-1"
+          type="date"
+          value={dateEffet}
+          onChange={(e) => {
+            setDateEffet(e.target.value);
+          }}
+          required
+        />
+      </label>
+      <label className="lbl">
+        Capital (€)
+        <input
+          className="block w-full border border-[var(--filet)] px-2 py-1"
+          value={montantEuros}
+          onChange={(e) => {
+            setMontantEuros(e.target.value);
+          }}
+          required
+        />
+      </label>
+      <label className="lbl">
+        Nombre de titres
+        <input
+          className="block w-full border border-[var(--filet)] px-2 py-1"
+          value={nombreTitres}
+          onChange={(e) => {
+            setNombreTitres(e.target.value);
+          }}
+          required
+        />
+      </label>
+      <label className="lbl">
+        Nature
+        <select
+          className="block w-full border border-[var(--filet)] px-2 py-1"
+          value={nature}
+          onChange={(e) => {
+            setNature(e.target.value as "parts_sociales" | "actions");
+          }}
+        >
+          <option value="actions">Actions</option>
+          <option value="parts_sociales">Parts sociales</option>
+        </select>
+      </label>
+      <label className="lbl">
+        Source
+        <input
+          className="block w-full border border-[var(--filet)] px-2 py-1"
+          value={source}
+          onChange={(e) => {
+            setSource(e.target.value);
+          }}
+          placeholder="Statuts, PV…"
+        />
+      </label>
+      {erreur !== "" ? (
+        <p className="texte-erreur" role="alert">
+          {erreur}
+        </p>
+      ) : null}
+      <button type="submit" className="contacts-act" disabled={enCours} data-testid="structure-enregistrer-etat">
+        {horsLigne ? "Enregistrer hors ligne" : "Enregistrer"}
+      </button>
+    </form>
   );
 }
 

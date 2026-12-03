@@ -948,6 +948,11 @@ export function Contacts({
                         groupes={capitalSync.groupes}
                         participations={capitalSync.participations}
                         aujourdhui={new Date().toISOString().slice(0, 10)}
+                        horsLigne={horsLigne}
+                        instanceUrl={instanceUrl}
+                        onChange={() => {
+                          setRechargement((n) => n + 1);
+                        }}
                         onOuvrir={(id) => {
                           setSelection(id);
                           setOnglet("general");
