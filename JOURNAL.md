@@ -730,3 +730,4 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 2026-12-03 - Diligences: rebuild API demo (073-074) puis LEGALOS_SKIP_TAURI=1 node tests/recette/diligences.mjs.
 2026-12-03 - Diligences: preparer-facture 500 — brouillon_id FK vers brouillons_facture ; migration 075 vers factures ; rebuild API demo.
+2026-12-03 - Diligences: Ecran Temps et FormulaireTemps (date, type, miroir diligence) ; journal sur diligences.

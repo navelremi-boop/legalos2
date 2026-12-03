@@ -21,6 +21,8 @@ export type SaisieDiligence = {
   facturable?: boolean;
   origine?: "saisie" | "chronometre" | "mail" | "reprise";
   diligenceId?: string;
+  /** Lien optionnel vers une ligne `temps_saisis` (reprise / miroir J8). */
+  tempsId?: string | null;
   intervenantId?: string | null;
   maintenant?: Date;
 };
@@ -106,8 +108,8 @@ export async function enregistrerDiligence(
         id, cabinet_id, dossier_id, date_diligence, intervenant_id, description,
         type_id, quantite_milli, prix_unitaire_centimes, montant_ht_centimes,
         facturable, etat, brouillon_id, facture_id, origine, auteur_id, historique,
-        visibilite, revision, cree_le, modifie_le
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'libre', NULL, NULL, ?, ?, NULL, ?, 1, ?, ?)`,
+        visibilite, revision, cree_le, modifie_le, temps_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'libre', NULL, NULL, ?, ?, NULL, ?, 1, ?, ?, ?)`,
       [
         diligenceId,
         cabinetId,
@@ -125,6 +127,7 @@ export async function enregistrerDiligence(
         visibilite,
         maintenant,
         maintenant,
+        saisie.tempsId ?? null,
       ],
     );
   });

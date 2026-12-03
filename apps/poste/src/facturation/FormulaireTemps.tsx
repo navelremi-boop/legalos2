@@ -16,6 +16,9 @@ import {
 } from "@/facturation/ecrireTemps";
 import { resoudreTauxHoraire } from "@/facturation/tauxHoraire";
 import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
+import { ecrireDiligenceLocale } from "@/diligences/ecrireDiligence";
+import { parserDateDiligence } from "@/diligences/saisie";
+import { quantiteVersMilli } from "@/diligences/calculs";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
 
@@ -34,6 +37,14 @@ function champ(form: FormData, nom: string): string {
 }
 
 type DossierOption = { id: string; nom: string };
+
+type TypeOption = {
+  id: string;
+  code: string;
+  libelle: string;
+  categorie: string;
+  prix_defaut_centimes: number;
+};
 
 type BrouillonLocal = {
   factureId: string;
@@ -63,10 +74,14 @@ export function FormulaireTemps({
   const [modeFacture, setModeFacture] = useState<string | null>(null);
   const [cii, setCii] = useState("");
   const [dossiers, setDossiers] = useState<DossierOption[]>([]);
+  const [types, setTypes] = useState<TypeOption[]>([]);
+  const [typeId, setTypeId] = useState("");
   const [tauxSuggere, setTauxSuggere] = useState<number | null>(null);
   const [dossierChoisi, setDossierChoisi] = useState(dossierIdPrefere ?? "");
   const [apercu, setApercu] = useState<{ minutes: number | null; ht: number | null; taux: number | null } | null>(null);
   const tauxTouche = useRef(false);
+  const typeChoisi = types.find((t) => t.id === typeId);
+  const estTemps = (typeChoisi?.code ?? "temps_passe") === "temps_passe";
 
   function relireApercu(formulaire: HTMLFormElement) {
     tauxTouche.current = true;
@@ -93,7 +108,18 @@ export function FormulaireTemps({
       const lignes = await database.getAll<DossierOption>(
         "SELECT id, nom FROM dossiers ORDER BY nom COLLATE NOCASE",
       );
-      if (!annule) setDossiers(lignes);
+      const typesActifs = await database.getAll<TypeOption>(
+        `SELECT id, code, libelle, categorie, prix_defaut_centimes
+         FROM types_diligence WHERE actif = 1 ORDER BY categorie, libelle`,
+      );
+      if (!annule) {
+        setDossiers(lignes);
+        setTypes(typesActifs);
+        setTypeId((actuel) => {
+          if (actuel && typesActifs.some((t) => t.id === actuel)) return actuel;
+          return typesActifs.find((t) => t.code === "temps_passe")?.id ?? typesActifs[0]?.id ?? "";
+        });
+      }
       const taux = await tauxHoraireCabinet(database);
       if (!annule && !tauxTouche.current) {
         setTauxSuggere(taux);
@@ -139,44 +165,116 @@ export function FormulaireTemps({
     event.preventDefault();
     const formulaire = event.currentTarget;
     const form = new FormData(formulaire);
-    const minutes = lireDuree(champ(form, "minutes"));
     const libelle = champ(form, "libelle");
     const dossierId = champ(form, "dossier_id");
-    const tauxSaisi = centimesDepuisEuros(champ(form, "taux_euros"));
-    if (minutes === null || libelle.length === 0) {
-      setMessage(fr("Saisissez une durée et un libellé."));
+    const dateBrute = champ(form, "date_diligence") || "aujourd'hui";
+    const typeChoisiForm = types.find((t) => t.id === (champ(form, "type_id") || typeId));
+    if (!typeChoisiForm) {
+      setMessage(fr("Choisissez un type de diligence."));
+      return;
+    }
+    if (libelle.length === 0) {
+      setMessage(fr("Saisissez une description."));
       return;
     }
     if (dossierId.length === 0) {
       setMessage(fr("Choisissez un dossier existant."));
       return;
     }
-    const resolu = resoudreTauxHoraire({ saisiCentimes: tauxSaisi, contexte: "formulaire" });
-    if (!resolu.ok) {
-      setMessage(fr(resolu.message));
-      return;
-    }
-    const taux = resolu.centimes;
     const existe = dossiers.some((d) => d.id === dossierId);
     if (!existe) {
       setMessage(fr("Dossier introuvable dans la base locale."));
       return;
     }
-    const ht = htTempsCentimes(minutes, taux);
-    if (ht <= 0) {
-      setMessage(fr("Montant calculé nul."));
+    const date = parserDateDiligence(dateBrute);
+    if (!date.ok) {
+      setMessage(fr(date.message));
       return;
     }
-    const database = await getPowerSyncDatabase();
-    const ecrit = await enregistrerTemps(database, { dossierId, minutes, libelle, tauxCentimesHeure: taux });
-    if (!ecrit.ok) {
-      setMessage(fr(ecrit.message));
+
+    if (typeChoisiForm.code === "temps_passe") {
+      const minutes = lireDuree(champ(form, "minutes"));
+      const tauxSaisi = centimesDepuisEuros(champ(form, "taux_euros"));
+      if (minutes === null) {
+        setMessage(fr("Saisissez une durée."));
+        return;
+      }
+      const resolu = resoudreTauxHoraire({ saisiCentimes: tauxSaisi, contexte: "formulaire" });
+      if (!resolu.ok) {
+        setMessage(fr(resolu.message));
+        return;
+      }
+      const taux = resolu.centimes;
+      const ht = htTempsCentimes(minutes, taux);
+      if (ht <= 0) {
+        setMessage(fr("Montant calculé nul."));
+        return;
+      }
+      const database = await getPowerSyncDatabase();
+      const ecrit = await enregistrerTemps(database, {
+        dossierId,
+        minutes,
+        libelle,
+        tauxCentimesHeure: taux,
+      });
+      if (!ecrit.ok) {
+        setMessage(fr(ecrit.message));
+        return;
+      }
+      const miroir = await ecrireDiligenceLocale({
+        dossierId,
+        dateDiligence: date.iso,
+        typeId: typeChoisiForm.id,
+        quantiteMilli: minutes * 1_000,
+        prixUnitaireCentimes: taux,
+        description: libelle,
+        diligenceId: ecrit.tempsId,
+        tempsId: ecrit.tempsId,
+        origine: "saisie",
+      });
+      if (!miroir.ok) {
+        setMessage(fr(miroir.message));
+        return;
+      }
+      setBrouillon({
+        factureId: ecrit.factureId,
+        tempsId: ecrit.tempsId,
+        dossierId,
+        minutes,
+        libelle,
+        ht,
+        taux,
+      });
+      setCii("");
+      setMessage("sans numéro");
+      formulaire.reset();
       return;
     }
-    const { factureId, tempsId } = ecrit;
-    setBrouillon({ factureId, tempsId, dossierId, minutes, libelle, ht, taux });
-    setCii("");
-    setMessage("sans numéro");
+
+    const quantiteBrute = champ(form, "quantite");
+    const q = Number(quantiteBrute.replace(",", "."));
+    const milli = quantiteVersMilli(q);
+    if (milli === null) {
+      setMessage(fr("Quantité invalide (trois décimales au plus)."));
+      return;
+    }
+    const prix =
+      centimesDepuisEuros(champ(form, "prix_euros")) ?? typeChoisiForm.prix_defaut_centimes;
+    const dil = await ecrireDiligenceLocale({
+      dossierId,
+      dateDiligence: date.iso,
+      typeId: typeChoisiForm.id,
+      quantiteMilli: milli,
+      prixUnitaireCentimes: prix,
+      description: libelle,
+      origine: "saisie",
+    });
+    if (!dil.ok) {
+      setMessage(fr(dil.message));
+      return;
+    }
+    setBrouillon(null);
+    setMessage(fr("Diligence enregistrée."));
     formulaire.reset();
   }
 
@@ -253,8 +351,8 @@ export function FormulaireTemps({
         relireApercu(event.currentTarget);
       }}
     >
-      <h2 className="feuille-titre mb-3">{fr("Saisir du temps")}</h2>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+      <h2 className="feuille-titre mb-3">{fr("Saisir une diligence")}</h2>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)]">
         <div>
           <label className="etiquette-champ" htmlFor="temps-dossier-recherche">
             {fr("Dossier")}
@@ -270,17 +368,40 @@ export function FormulaireTemps({
           />
         </div>
         <div>
-          <label className="etiquette-champ" htmlFor="temps-minutes">
-            {fr("Durée")}
+          <label className="etiquette-champ" htmlFor="temps-date">
+            {fr("Date")}
           </label>
           <input
-            id="temps-minutes"
-            name="minutes"
+            id="temps-date"
+            name="date_diligence"
             type="text"
-            required
-            placeholder={fr("1 h 30, 45 min ou 0,75")}
+            defaultValue="aujourd'hui"
+            placeholder={fr("aujourd'hui, hier, j/m/aaaa")}
             className="champ w-full"
+            data-testid="temps-date"
           />
+        </div>
+        <div>
+          <label className="etiquette-champ" htmlFor="temps-type">
+            {fr("Type")}
+          </label>
+          <select
+            id="temps-type"
+            name="type_id"
+            className="champ w-full"
+            data-testid="temps-type"
+            value={typeId}
+            onChange={(event) => {
+              setTypeId(event.target.value);
+            }}
+            required
+          >
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {fr(t.libelle)}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
       <label className="etiquette-champ mt-3" htmlFor="temps-libelle">
@@ -293,22 +414,73 @@ export function FormulaireTemps({
         placeholder={fr("Ce que vous avez fait")}
         className="champ mb-3 w-full"
       />
-      <div className="mb-3 flex items-center gap-3">
-        <label className="etiquette-champ mb-0" htmlFor="temps-taux">
-          {fr("Taux, euros par heure")}
-        </label>
-        <input
-          key={tauxSuggere ?? "aucun"}
-          id="temps-taux"
-          name="taux_euros"
-          type="text"
-          inputMode="decimal"
-          required
-          placeholder={fr("60 ou 60,50")}
-          defaultValue={tauxSuggere === null ? "" : eurosDepuisCentimes(tauxSuggere)}
-          className="champ w-28"
-        />
-      </div>
+      {estTemps ? (
+        <div className="mb-3 grid gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
+          <div>
+            <label className="etiquette-champ" htmlFor="temps-minutes">
+              {fr("Durée")}
+            </label>
+            <input
+              id="temps-minutes"
+              name="minutes"
+              type="text"
+              required
+              placeholder={fr("1 h 30, 45 min ou 0,75")}
+              className="champ w-full"
+            />
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="etiquette-champ mb-0" htmlFor="temps-taux">
+              {fr("Taux, euros par heure")}
+            </label>
+            <input
+              key={tauxSuggere ?? "aucun"}
+              id="temps-taux"
+              name="taux_euros"
+              type="text"
+              inputMode="decimal"
+              required
+              placeholder={fr("60 ou 60,50")}
+              defaultValue={tauxSuggere === null ? "" : eurosDepuisCentimes(tauxSuggere)}
+              className="champ w-28"
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="mb-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="etiquette-champ" htmlFor="temps-quantite">
+              {fr("Quantité")}
+            </label>
+            <input
+              id="temps-quantite"
+              name="quantite"
+              type="text"
+              required
+              className="champ w-full"
+              data-testid="temps-quantite"
+            />
+          </div>
+          <div>
+            <label className="etiquette-champ" htmlFor="temps-prix">
+              {fr("Prix unitaire, euros")}
+            </label>
+            <input
+              id="temps-prix"
+              name="prix_euros"
+              type="text"
+              inputMode="decimal"
+              className="champ w-full"
+              data-testid="temps-prix"
+              defaultValue={
+                typeChoisi && typeChoisi.prix_defaut_centimes > 0
+                  ? eurosDepuisCentimes(typeChoisi.prix_defaut_centimes)
+                  : ""
+              }
+            />
+          </div>
+        </div>
+      )}
       <p className="mb-3 text-[length:var(--font-size-dense)] text-graphite" data-testid="temps-apercu">
         {apercu !== null && apercu.minutes !== null && apercu.ht !== null && apercu.taux !== null
           ? fr(

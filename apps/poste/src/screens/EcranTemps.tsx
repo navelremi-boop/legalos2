@@ -15,6 +15,7 @@ import {
   type EtatChrono,
 } from "@/facturation/chronoTemps";
 import { enregistrerTemps, tauxApplicableSansChamp } from "@/facturation/ecrireTemps";
+import { ecrireDiligenceLocale } from "@/diligences/ecrireDiligence";
 import {
   filtrerSaisies,
   grouperParJour,
@@ -29,7 +30,7 @@ import { isChemiseId } from "@/lib/chemise";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { formatDateCourte, formatDateLongue, formatDuree, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
-import { aujourdhuiParis, jourParisDeTexte } from "@/lib/jourParis";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type EcranTempsProps = {
@@ -45,13 +46,16 @@ type EcranTempsProps = {
 
 type LigneSql = {
   id: string;
-  cree_le: string;
-  minutes: number;
-  libelle: string;
+  date_diligence: string;
+  quantite_milli: number;
+  description: string;
   dossier_id: string;
   intervenant_id: string;
-  taux_centimes_heure: number;
-  ht_centimes: number;
+  prix_unitaire_centimes: number;
+  montant_ht_centimes: number;
+  etat: string;
+  type_code: string;
+  type_libelle: string;
   dossier_nom: string | null;
   dossier_chemise: string | null;
   dossier_reference: string | null;
@@ -90,46 +94,52 @@ export function EcranTemps({
     const charger = () => {
       void getPowerSyncDatabase()
         .then(async (database) => {
-          const temps = await database.getAll<LigneSql>(
-            `SELECT t.id, t.cree_le, t.minutes, t.libelle, t.dossier_id, t.intervenant_id,
-                    t.taux_centimes_heure, t.ht_centimes, d.nom AS dossier_nom,
-                    d.chemise AS dossier_chemise, d.reference AS dossier_reference,
+          const diligences = await database.getAll<LigneSql>(
+            `SELECT dil.id, dil.date_diligence, dil.quantite_milli, dil.description,
+                    dil.dossier_id, dil.intervenant_id, dil.prix_unitaire_centimes,
+                    dil.montant_ht_centimes, dil.etat, td.code AS type_code, td.libelle AS type_libelle,
+                    d.nom AS dossier_nom, d.chemise AS dossier_chemise, d.reference AS dossier_reference,
                     u.email AS intervenant_email, u.civilite AS intervenant_civilite,
                     u.prenom AS intervenant_prenom, u.nom AS intervenant_nom_famille,
                     u.qualite AS intervenant_qualite
-             FROM temps_saisis t
-             LEFT JOIN dossiers d ON d.id = t.dossier_id
-             LEFT JOIN utilisateurs u ON u.id = t.intervenant_id`,
+             FROM diligences dil
+             JOIN types_diligence td ON td.id = dil.type_id
+             LEFT JOIN dossiers d ON d.id = dil.dossier_id
+             LEFT JOIN utilisateurs u ON u.id = dil.intervenant_id`,
           );
-          const factures = await database.getAll<{ temps_id: string }>(
-            "SELECT temps_id FROM brouillons_facture WHERE numero IS NOT NULL",
-          );
-          const facturesIds = new Set(factures.map((ligne) => ligne.temps_id));
-          return temps.map((ligne) => ({
-            id: ligne.id,
-            jour: jourParisDeTexte(ligne.cree_le) ?? ligne.cree_le.slice(0, 10),
-            minutes: ligne.minutes,
-            libelle: ligne.libelle,
-            dossierId: ligne.dossier_id,
-            dossierNom: ligne.dossier_nom ?? "",
-            chemise:
-              ligne.dossier_chemise !== null && isChemiseId(ligne.dossier_chemise)
-                ? ligne.dossier_chemise
-                : undefined,
-            reference: ligne.dossier_reference,
-            intervenantId: ligne.intervenant_id,
-            intervenantNom:
-              libelleMembre({
-                email: ligne.intervenant_email,
-                civilite: ligne.intervenant_civilite,
-                prenom: ligne.intervenant_prenom,
-                nom: ligne.intervenant_nom_famille,
-                qualite: ligne.intervenant_qualite,
-              }) || undefined,
-            tauxCentimesHeure: ligne.taux_centimes_heure,
-            htCentimes: ligne.ht_centimes,
-            facturee: facturesIds.has(ligne.id),
-          }));
+          return diligences.map((ligne) => {
+            const minutes =
+              ligne.type_code === "temps_passe"
+                ? Math.trunc(ligne.quantite_milli / 1_000)
+                : 0;
+            const prefixe =
+              ligne.type_code === "temps_passe" ? "" : `${ligne.type_libelle} · `;
+            return {
+              id: ligne.id,
+              jour: ligne.date_diligence,
+              minutes,
+              libelle: `${prefixe}${ligne.description}`,
+              dossierId: ligne.dossier_id,
+              dossierNom: ligne.dossier_nom ?? "",
+              chemise:
+                ligne.dossier_chemise !== null && isChemiseId(ligne.dossier_chemise)
+                  ? ligne.dossier_chemise
+                  : undefined,
+              reference: ligne.dossier_reference,
+              intervenantId: ligne.intervenant_id,
+              intervenantNom:
+                libelleMembre({
+                  email: ligne.intervenant_email,
+                  civilite: ligne.intervenant_civilite,
+                  prenom: ligne.intervenant_prenom,
+                  nom: ligne.intervenant_nom_famille,
+                  qualite: ligne.intervenant_qualite,
+                }) || undefined,
+              tauxCentimesHeure: ligne.prix_unitaire_centimes,
+              htCentimes: ligne.montant_ht_centimes,
+              facturee: ligne.etat === "facturee",
+            };
+          });
         })
         .then((saisies) => {
           if (!stop) setLignesSync(saisies);
@@ -169,15 +179,37 @@ export function EcranTemps({
       setMessage(fr(taux.message));
       return;
     }
+    const libelle = chrono.libelle.trim() === "" ? fr("Chronomètre") : chrono.libelle.trim();
     const ecrit = await enregistrerTemps(database, {
       dossierId,
       minutes: minutesArret,
-      libelle: chrono.libelle.trim() === "" ? fr("Chronomètre") : chrono.libelle.trim(),
+      libelle,
       tauxCentimesHeure: taux.centimes,
     });
     if (!ecrit.ok) {
       setMessage(fr(ecrit.message));
       return;
+    }
+    const types = await database.getAll<{ id: string }>(
+      `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif = 1 LIMIT 1`,
+    );
+    const typeId = types[0]?.id;
+    if (typeId) {
+      const miroir = await ecrireDiligenceLocale({
+        dossierId,
+        dateDiligence: aujourdhuiParis(),
+        typeId,
+        quantiteMilli: minutesArret * 1_000,
+        prixUnitaireCentimes: taux.centimes,
+        description: libelle,
+        diligenceId: ecrit.tempsId,
+        tempsId: ecrit.tempsId,
+        origine: "chronometre",
+      });
+      if (!miroir.ok) {
+        setMessage(fr(miroir.message));
+        return;
+      }
     }
     onChrono(chronoArrete());
     setMessage(fr(`${formatDuree(minutesArret * 60)} enregistrées.`));
