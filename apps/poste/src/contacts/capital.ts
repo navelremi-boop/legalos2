@@ -150,7 +150,9 @@ export function controlerExcedent(entree: {
   groupes: readonly GroupeParticipation[];
   aDate: string;
 }): ExcedentCategorie[] {
-  const enCours = entree.participations.filter((p) => participationEnVigueur(p, entree.aDate));
+  const enCours = entree.participations.filter(
+    (p) => p.societeId === entree.etat.societeId && participationEnVigueur(p, entree.aDate),
+  );
   const out: ExcedentCategorie[] = [];
   for (const cat of entree.etat.categories) {
     const detenu = titresUniquesParCategorie(enCours, entree.groupes, cat.id);
@@ -189,7 +191,9 @@ export function repartir(entree: {
   groupes: readonly GroupeParticipation[];
   aDate: string;
 }): Repartition {
-  const enCours = entree.participations.filter((p) => participationEnVigueur(p, entree.aDate));
+  const enCours = entree.participations.filter(
+    (p) => p.societeId === entree.etat.societeId && participationEnVigueur(p, entree.aDate),
+  );
   const catParId = new Map(entree.etat.categories.map((c) => [c.id, c]));
   const totalTitres = totalTitresCategories(entree.etat.categories);
   const totalVoix = entree.etat.categories.reduce(

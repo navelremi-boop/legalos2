@@ -273,6 +273,39 @@ describe("capital — répartition (valeurs calculées à la main)", () => {
     assert.equal(apres.parts[0]?.detenteurId, "bob");
   });
 
+  it("ignore les participations d'une autre société (même libellé de catégorie)", () => {
+    const e = etat({ id: "e", dateEffet: "2024-01-01" });
+    const participations: Participation[] = [
+      {
+        id: "1",
+        societeId: "soc",
+        detenteurId: "alice",
+        categorieId: "cat-a",
+        nombreTitres: 600,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+      {
+        id: "autre",
+        societeId: "autre-soc",
+        detenteurId: "bob",
+        categorieId: "cat-a",
+        nombreTitres: 900,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+    ];
+    const r = repartir({ etat: e, participations, groupes: [], aDate: "2026-01-01" });
+    assert.equal(r.parts.length, 1);
+    assert.equal(r.parts[0]?.detenteurId, "alice");
+    assert.equal(r.titresNonRenseignes, 400);
+    assert.equal(controlerExcedent({ etat: e, participations, groupes: [], aDate: "2026-01-01" }).length, 0);
+  });
+
   it("refus d'excédent avec message en français", () => {
     const e = etat({ id: "e", dateEffet: "2024-01-01" });
     const participations: Participation[] = [
