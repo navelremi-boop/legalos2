@@ -16,6 +16,13 @@ type Prefs = {
   revision: number;
 };
 
+type InstanceARapprocher = {
+  instance_id: string;
+  dossier_id: string;
+  texte_origine_juridiction?: string | null;
+  numero_rg?: string | null;
+};
+
 type Props = {
   instanceUrl?: string;
   horsLigne?: boolean;
@@ -28,6 +35,8 @@ export function PanneauReferentiel({ instanceUrl, horsLigne = false }: Props) {
   const [types, setTypes] = useState<string[]>(TYPES_ADMIN.map((t) => t.id));
   const [message, setMessage] = useState("");
   const [syncMsg, setSyncMsg] = useState("");
+  const [aRapprocher, setARapprocher] = useState<InstanceARapprocher[]>([]);
+  const [repriseMsg, setRepriseMsg] = useState("");
 
   async function charger(): Promise<void> {
     if (horsLigne || instanceUrl === undefined) {
@@ -115,6 +124,64 @@ export function PanneauReferentiel({ instanceUrl, horsLigne = false }: Props) {
     } catch {
       setSyncMsg("Synchronisation terminée.");
     }
+  }
+
+  async function chargerARapprocher(): Promise<void> {
+    if (horsLigne || instanceUrl === undefined) {
+      setRepriseMsg("Liste indisponible hors ligne.");
+      return;
+    }
+    const jeton = await assurerJetonAcces();
+    if (jeton === null) {
+      setRepriseMsg("La session a expiré. Reconnectez-vous.");
+      return;
+    }
+    const base = instanceUrl.replace(/\/$/, "");
+    const reponse = await fetch(`${base}/api/cabinet/referentiel/a-rapprocher`, {
+      headers: { authorization: `Bearer ${jeton}` },
+    });
+    if (!reponse.ok) {
+      setRepriseMsg((await reponse.text()).slice(0, 200) || "Lecture refusée");
+      return;
+    }
+    setARapprocher((await reponse.json()) as InstanceARapprocher[]);
+    setRepriseMsg("");
+  }
+
+  async function lancerReprise(): Promise<void> {
+    if (horsLigne || instanceUrl === undefined) {
+      setRepriseMsg("Reprise indisponible hors ligne.");
+      return;
+    }
+    const jeton = await assurerJetonAcces();
+    if (jeton === null) {
+      setRepriseMsg("La session a expiré. Reconnectez-vous.");
+      return;
+    }
+    setRepriseMsg("Reprise en cours…");
+    const base = instanceUrl.replace(/\/$/, "");
+    const reponse = await fetch(`${base}/api/cabinet/referentiel/reprise-instances`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jeton}` },
+    });
+    const texte = await reponse.text();
+    if (!reponse.ok) {
+      setRepriseMsg(texte.slice(0, 240) || "Reprise refusée");
+      return;
+    }
+    try {
+      const corps = JSON.parse(texte) as {
+        traitees: number;
+        rapprochees: number;
+        a_rapprocher: number;
+      };
+      setRepriseMsg(
+        `Reprise : ${String(corps.traitees)} traitée(s), ${String(corps.rapprochees)} rapprochée(s), ${String(corps.a_rapprocher)} à rapprocher.`,
+      );
+    } catch {
+      setRepriseMsg("Reprise terminée.");
+    }
+    await chargerARapprocher();
   }
 
   return (
@@ -207,6 +274,58 @@ export function PanneauReferentiel({ instanceUrl, horsLigne = false }: Props) {
           {fr(syncMsg)}
         </p>
       ) : null}
+
+      <section className="space-y-2 border-t border-filet pt-4" data-testid="referentiel-a-rapprocher">
+        <h3 className="feuille-sous-titre">{fr("Instances à rapprocher")}</h3>
+        <p className="text-sm text-encre-muette">
+          {fr(
+            "Après reprise, les dossiers dont la juridiction n'a pas trouvé de correspondance exacte dans le référentiel apparaissent ici.",
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="act"
+            data-testid="referentiel-charger-a-rapprocher"
+            disabled={horsLigne}
+            onClick={() => {
+              void chargerARapprocher();
+            }}
+          >
+            {fr("Charger la liste")}
+          </button>
+          <button
+            type="button"
+            className="creer"
+            data-testid="referentiel-reprise-instances"
+            disabled={horsLigne}
+            onClick={() => {
+              void lancerReprise();
+            }}
+          >
+            {fr("Relancer la reprise")}
+          </button>
+        </div>
+        {repriseMsg !== "" ? (
+          <p className="text-sm" role="status" data-testid="referentiel-reprise-message">
+            {fr(repriseMsg)}
+          </p>
+        ) : null}
+        {aRapprocher.length === 0 ? (
+          <p className="text-sm text-encre-muette" data-testid="referentiel-a-rapprocher-vide">
+            {fr("Aucune instance à rapprocher.")}
+          </p>
+        ) : (
+          <ul className="space-y-1 text-sm" data-testid="referentiel-a-rapprocher-liste">
+            {aRapprocher.map((ligne) => (
+              <li key={ligne.instance_id} data-testid="referentiel-a-rapprocher-ligne">
+                {fr(ligne.texte_origine_juridiction ?? "Juridiction inconnue")}
+                {ligne.numero_rg ? fr(` — RG ${ligne.numero_rg}`) : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

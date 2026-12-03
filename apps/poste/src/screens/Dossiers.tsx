@@ -5,6 +5,7 @@ import { BarreActions } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
 import { FormulaireDossier } from "@/dossiers/FormulaireDossier";
 import { BlocInstances, type InstanceLue } from "@/dossiers/BlocInstances";
+import { creerInstanceDossier } from "@/dossiers/ecrireInstance";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
 import type { ContactListe } from "@/contacts/listeContacts";
 import { partAnneau } from "@/screens/assemblerJournee";
@@ -69,6 +70,8 @@ type DossiersProps = {
   onNouveauDossier?: () => void;
   onNouveauMail?: () => void;
   onSaisirTemps?: () => void;
+  instanceUrl?: string;
+  horsLigne?: boolean;
   /** Galerie : liste fixe, sans PowerSync. */
   lignesFixes?: LigneDossier[];
 };
@@ -135,6 +138,8 @@ export function Dossiers({
   onOuvrirDossier,
   onNouveauMail,
   onSaisirTemps,
+  instanceUrl,
+  horsLigne = false,
   lignesFixes,
 }: DossiersProps) {
   const [lignesSync, setLignesSync] = useState<LigneDossier[] | null>(null);
@@ -626,6 +631,17 @@ export function Dossiers({
                 dossierId={choisi.id}
                 instances={instancesSync}
                 contacts={contacts}
+                instanceUrl={instanceUrl}
+                horsLigne={horsLigne}
+                onCreer={
+                  horsLigne || instanceUrl === undefined
+                    ? undefined
+                    : async (corps) => {
+                        await creerInstanceDossier(instanceUrl, choisi.id, corps);
+                        const annuaire = await lireAnnuaireLocal();
+                        setContacts(annuaire.contacts);
+                      }
+                }
               />
               {choisi.jours !== null && choisi.echeance ? (
                 <p className="mb-4">

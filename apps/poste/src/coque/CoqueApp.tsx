@@ -434,6 +434,8 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
   } else if (nav === "dossiers") {
     contenu = (
       <Dossiers
+        instanceUrl={instanceUrl}
+        horsLigne={horsLigne}
         onOuvrirDossier={ouvrirDossier}
         onNouveauDossier={() => {
           setPanneau("dossier-form");

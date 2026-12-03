@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { IconPlus } from "@tabler/icons-react";
 import { fr } from "@/lib/fr";
 import { estOrganisme, type ContactListe } from "@/contacts/listeContacts";
+import {
+  rechercherOrganismesReferentiel,
+  retenirOrganismeReferentiel,
+  type FicheReferentielLue,
+} from "@/dossiers/ecrireInstance";
 
 export type InstanceLue = {
   id: string;
@@ -28,6 +33,8 @@ type Props = {
   dossierId: string;
   instances: readonly InstanceLue[];
   contacts: readonly ContactListe[];
+  instanceUrl?: string;
+  horsLigne?: boolean;
   /** Appel API pour créer une instance (en ligne). */
   onCreer?: (corps: {
     id: string;
@@ -44,7 +51,14 @@ export function derniereInstance(instances: readonly InstanceLue[]): InstanceLue
   return [...instances].sort((a, b) => a.ordre - b.ordre).at(-1) ?? null;
 }
 
-export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer }: Props) {
+export function BlocInstances({
+  dossierId,
+  instances: toutes,
+  contacts,
+  instanceUrl,
+  horsLigne = false,
+  onCreer,
+}: Props) {
   const instances = toutes
     .filter((inst) => inst.dossierId === dossierId)
     .sort((a, b) => a.ordre - b.ordre);
@@ -55,11 +69,19 @@ export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer 
   const [rg, setRg] = useState("");
   const [degre, setDegre] = useState("premiere_instance");
   const [message, setMessage] = useState("");
+  const [enLigne, setEnLigne] = useState<FicheReferentielLue[]>([]);
+  const [rechercheMsg, setRechercheMsg] = useState("");
 
-  const juridictions = contacts.filter(
-    (c) => estOrganisme(c) && c.organismeGenre === "juridiction",
+  const juridictions = useMemo(
+    () => contacts.filter((c) => estOrganisme(c) && c.organismeGenre === "juridiction"),
+    [contacts],
   );
-  const suggestions =
+  const refsLocales = useMemo(
+    () =>
+      new Set(juridictions.map((c) => c.referentielId).filter((id): id is string => id !== null)),
+    [juridictions],
+  );
+  const suggestionsLocales =
     q.trim() === ""
       ? []
       : juridictions
@@ -67,6 +89,39 @@ export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer 
           .slice(0, 8);
   const choisie =
     juridictionId === null ? null : (juridictions.find((c) => c.id === juridictionId) ?? null);
+
+  const termeRecherche = q.trim();
+  const baseRecherche =
+    form && !horsLigne && juridictionId === null && termeRecherche.length >= 2 ? instanceUrl : undefined;
+
+  useEffect(() => {
+    if (baseRecherche === undefined) return;
+    let annule = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const fiches = await rechercherOrganismesReferentiel(baseRecherche, termeRecherche);
+          if (annule) return;
+          setEnLigne(
+            fiches
+              .filter((f) => f.genre === "juridiction" && !refsLocales.has(f.referentiel_id))
+              .slice(0, 8),
+          );
+          setRechercheMsg("");
+        } catch (e) {
+          if (annule) return;
+          setEnLigne([]);
+          setRechercheMsg(e instanceof Error ? e.message : "Recherche indisponible");
+        }
+      })();
+    }, 300);
+    return () => {
+      annule = true;
+      window.clearTimeout(timer);
+    };
+  }, [baseRecherche, termeRecherche, refsLocales]);
+
+  const suggestionsReferentiel = baseRecherche === undefined ? [] : enLigne;
 
   return (
     <section className="mt-4" data-testid="dossier-instances" id="instances">
@@ -79,6 +134,7 @@ export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer 
           onClick={() => {
             setForm((v) => !v);
             setMessage("");
+            setRechercheMsg("");
           }}
         >
           <IconPlus size={14} stroke={1.7} aria-hidden />
@@ -142,15 +198,17 @@ export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer 
                 setJuridictionId(null);
                 setQ(e.target.value);
               }}
-              placeholder={fr("Rechercher dans l'annuaire du cabinet")}
+              placeholder={fr("Annuaire du cabinet, puis référentiel en ligne")}
             />
-            {suggestions.length > 0 && juridictionId === null ? (
+            {(suggestionsLocales.length > 0 || suggestionsReferentiel.length > 0) &&
+            juridictionId === null ? (
               <div className="sugg mt-1" data-testid="instance-suggestions">
-                {suggestions.map((c) => (
+                {suggestionsLocales.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     className="block w-full text-left text-sm"
+                    data-testid="instance-suggestion-locale"
                     onClick={() => {
                       setJuridictionId(c.id);
                       setQ(c.nom);
@@ -159,7 +217,44 @@ export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer 
                     {fr(c.nom)}
                   </button>
                 ))}
+                {suggestionsReferentiel.map((f) => (
+                  <button
+                    key={f.referentiel_id}
+                    type="button"
+                    className="block w-full text-left text-sm text-encre-muette"
+                    data-testid="instance-suggestion-referentiel"
+                    onClick={() => {
+                      void (async () => {
+                        if (instanceUrl === undefined) {
+                          setMessage("Instance indisponible.");
+                          return;
+                        }
+                        try {
+                          setRechercheMsg("Retenue dans l'annuaire…");
+                          const retenu = await retenirOrganismeReferentiel(
+                            instanceUrl,
+                            f.referentiel_id,
+                          );
+                          setJuridictionId(retenu.id);
+                          setQ(retenu.nom);
+                          setEnLigne([]);
+                          setRechercheMsg("");
+                        } catch (e) {
+                          setMessage(e instanceof Error ? e.message : "Retenue refusée");
+                          setRechercheMsg("");
+                        }
+                      })();
+                    }}
+                  >
+                    {fr(`${f.nom} (référentiel)`)}
+                  </button>
+                ))}
               </div>
+            ) : null}
+            {baseRecherche !== undefined && rechercheMsg !== "" ? (
+              <p className="text-sm text-encre-muette" data-testid="instance-recherche-message">
+                {fr(rechercheMsg)}
+              </p>
             ) : null}
           </div>
           <div className="grid gap-2 md:grid-cols-2">
@@ -191,6 +286,7 @@ export function BlocInstances({ dossierId, instances: toutes, contacts, onCreer 
             <button
               type="button"
               className="creer"
+              data-testid="dossier-instances-enregistrer"
               onClick={() => {
                 void (async () => {
                   if (onCreer === undefined) {
