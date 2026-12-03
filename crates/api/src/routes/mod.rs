@@ -17,6 +17,7 @@ pub mod file_envoi;
 pub mod health;
 pub mod identite;
 pub mod identite_cabinet;
+pub mod instances;
 pub mod intercalaires;
 pub mod invitations;
 pub mod messagerie;
@@ -24,6 +25,7 @@ pub mod modeles_documents;
 pub mod qualites;
 pub mod recherche_messages;
 pub mod redaction;
+pub mod referentiel;
 pub mod temps;
 
 use std::sync::Arc;
@@ -107,6 +109,50 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/contacts/{contact_id}/historique",
             get(contacts::historique_contact),
+        )
+        .route(
+            "/cabinet/referentiel/prefs",
+            get(referentiel::lire_prefs).patch(referentiel::modifier_prefs),
+        )
+        .route(
+            "/cabinet/referentiel/synchroniser",
+            post(referentiel::synchroniser),
+        )
+        .route(
+            "/cabinet/referentiel/reprise-instances",
+            post(referentiel::reprise_instances),
+        )
+        .route(
+            "/cabinet/referentiel/a-rapprocher",
+            get(referentiel::lister_a_rapprocher),
+        )
+        .route(
+            "/referentiel/organismes",
+            get(referentiel::rechercher_organismes),
+        )
+        .route(
+            "/referentiel/organismes/{referentiel_id}/retenir",
+            post(referentiel::retenir_organisme),
+        )
+        .route(
+            "/contacts/{contact_id}/chambres",
+            post(instances::creer_chambre),
+        )
+        .route(
+            "/contact-chambres/{chambre_id}",
+            patch(instances::patch_chambre),
+        )
+        .route(
+            "/contacts/{contact_id}/services",
+            post(instances::creer_service),
+        )
+        .route(
+            "/dossiers/{dossier_id}/instances",
+            post(instances::creer_instance),
+        )
+        .route(
+            "/dossier-instances/{instance_id}",
+            patch(instances::patch_instance),
         )
         .route(
             "/dossiers/{dossier_id}/intervenants",

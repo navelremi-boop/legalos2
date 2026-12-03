@@ -14,6 +14,13 @@ Les délimiteurs sont `{` et `}`. Le préfixe `{@rawXml}` est réservé à une i
 | `client_representant_designation` | Désignation de l'organe qui représente la société cliente. |
 | `adversaire_designation` | Désignation dans les actes de la partie dont le rôle est « adversaire ». |
 | `cabinet_nom` | Nom du cabinet. |
+| `juridiction_nom` | Nom de la juridiction de la dernière instance du dossier (fiche de genre juridiction). |
+| `juridiction_adresse` | Adresse normalisée de cette juridiction ; « Non publié » n'est pas une valeur de fusion : le champ vide arrête la génération. |
+| `chambre` | Chambre de la dernière instance (choisie ou saisie). |
+| `rg` | Numéro RG de la dernière instance. |
+| `instance_precedente_nom` | Nom de la juridiction de l'instance immédiatement précédente (ordre − 1). |
+| `instance_precedente_rg` | Numéro RG de cette instance précédente. |
+| `instance_precedente_decision` | Nature et date de la décision de l'instance précédente (« jugement du 12 juin 2026 »). |
 
 ## Désignation dans les actes
 
@@ -23,6 +30,14 @@ Les délimiteurs sont `{` et `}`. Le préfixe `{@rawXml}` est réservé à une i
 - **Personne** : « [M. ou Mme] [prénoms] [nom], né(e) [le …] [à …], de nationalité [nationalité], [profession], demeurant [adresse]. »
 - **Professionnel** (avocat, commissaire de justice, notaire, expert, mandataire…) : « Me [prénom nom], avocat(e) au barreau de … », ou « [M. ou Mme] [prénom nom], expert(e)-comptable » pour les professions sans « Me », et équivalents. Point final comme les autres.
 - **Société exerçant une profession réglementée** (par exemple une SARL d'expertise comptable) : formule des sociétés, comme toute société.
+- **Administration** (contact de nature organisme, genre administration) : désignation portée par la fiche (`designation_proposee` puis `designation` une fois validée). Formules proposées à l'import selon le type, listées ci-dessous ; l'utilisateur valide ou corrige. Une désignation encore à l'état « proposée » arrête la fusion d'un acte qui l'utilise, avec un message qui le dit. Point final comme les autres.
+  - SIE : « Le comptable public responsable du service des impôts des entreprises de [nom court], domicilié en ses bureaux, [adresse]. »
+  - Service de gestion comptable (`tresorerie`) : « Le comptable public responsable du service de gestion comptable de [nom court], domicilié en ses bureaux, [adresse]. »
+  - URSSAF : « L'URSSAF [nom court], dont le siège est situé [adresse]. »
+  - CPAM : « La caisse primaire d'assurance maladie de [nom court], dont le siège est situé [adresse]. »
+  - Préfecture : « Le préfet de [département], domicilié en préfecture, [adresse]. »
+  - Autre type : « [nom du référentiel], dont le siège est situé [adresse]. »
+- **Juridiction** : n'entre pas dans les boucles d'intervenants comme partie ; pour les actes, la juridiction saisie est celle de l'instance (`juridiction_nom`, `juridiction_adresse`).
 
 Règles de rédaction :
 

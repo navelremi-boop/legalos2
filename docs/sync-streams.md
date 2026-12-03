@@ -97,7 +97,11 @@ Tous : `auto_subscribe: true`. Colonnes explicites (pas de `SELECT *` sur les ta
 | `intercalaires_publics` | visibilité publique copiée et cabinet du jeton |
 | `intercalaire_elements_publics` | `intercalaire_elements` où `visibilite = 'public'` et `cabinet_id` de la fille — sans jointure |
 | `intercalaires_restreints` / `intercalaire_elements_restreints` | JOIN `groupe_acces_membres` (`auth.user_id()`) — **sans** filtre sur la `visibilite` fille |
-| `contacts_cabinet` | annuaire du cabinet, y compris un contact né d'un dossier restreint (nom et SIREN visibles de tous, sans lien vers le dossier). L'historique (intervenants → dossiers) passe par `intervenants_publics` / `intervenants_restreints` |
+| `contacts_cabinet` | annuaire du cabinet, y compris un contact né d'un dossier restreint (nom et SIREN visibles de tous, sans lien vers le dossier) et les organismes du référentiel DILA (`nature_annuaire`, champs publics). L'historique (intervenants → dossiers) passe par `intervenants_publics` / `intervenants_restreints` |
+| `contact_chambres_cabinet` / `contact_services_cabinet` | couche cabinet des juridictions et administrations (jamais écrasée par le référentiel) |
+| `contact_noms_historiques_cabinet` | anciens noms publics après renommage du référentiel |
+| `cabinet_referentiel_prefs` | types d'administration et départements synchronisés |
+| `dossier_instances_publics` / `dossier_instances_restreints` | instances d'un dossier : public sans jointure ; restreint JOIN `groupe_acces_membres` |
 | `factures_publics` / `encaissements_publics` | factures et encaissements où `visibilite = 'public'` et cabinet du jeton — sans jointure |
 | `factures_restreints` / `encaissements_restreints` | JOIN `groupe_acces_membres` (`auth.user_id()`) — un bucket par groupe ; absents du poste d'un collaborateur hors accès (fiche contact : ni dossier, ni facture, ni mail du dossier restreint) |
 | `contact_notes_cabinet` | notes de fiche, un seau par cabinet, sans jointure ; colonnes `auteur_id` (posé par le serveur depuis le jeton, jamais par le poste) et `modifie_le`. Pas de libellé d'auteur : le poste le compose depuis l'identité du membre (`utilisateurs_cabinet`). Écrites par le poste (`POST /contacts/{id}/notes`, `PATCH /contact-notes/{id}`) |

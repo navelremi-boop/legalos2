@@ -624,3 +624,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : J8 lot correctif coché. En cours : Juridictions et administrations. Prochaine action : lire les critères et docs/versions.md (référentiel DILA), puis démarrer API + migrations additives.
 2026-12-03 - Juridictions et administrations : démarré. Référentiel DILA vérifié (API explore/v2.1, licence ouverte v2.0) inscrit dans docs/versions.md ; types pivot retenus (tgi, ti, tae, tribunal_commerce, cour_appel, prudhommes, ta, caa ; sie/tresorerie/urssaf/cpam/prefecture). Lot serveur lancé (migration additive, client API, nature organisme sans DROP de contrainte).
+
+2026-12-03 - Juridictions et administrations : migration 070 écrite (nature_annuaire, organismes, chambres/services, dossier_instances, prefs, noms historiques ; pas de DROP CONSTRAINT) ; champs de fusion et formules d'administration inscrits dans docs/modeles-champs.md ; simulateur DILA de recette (tests/recette/lib/simulateur-dila.mjs) ; lot serveur repris par l'état-major (client DILA, routes, sync streams).

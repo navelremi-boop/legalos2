@@ -56,6 +56,12 @@ const fluxAttendus = [
   "contacts_cabinet",
   "contact_coordonnees_cabinet",
   "contact_liens_cabinet",
+  "contact_chambres_cabinet",
+  "contact_services_cabinet",
+  "contact_noms_historiques_cabinet",
+  "cabinet_referentiel_prefs",
+  "dossier_instances_publics",
+  "dossier_instances_restreints",
   "qualites_cabinet",
   "factures_publics",
   "factures_restreints",
@@ -268,6 +274,26 @@ if (/\bdossier_id\b/.test(liensCabinet)) {
 }
 if (!/\bnom\b/.test(contactsCabinet) || !/\bsiren\b/.test(contactsCabinet)) {
   fail("contacts_cabinet : nom et SIREN requis (annuaire commun)");
+}
+if (!/\bnature_annuaire\b/.test(contactsCabinet) || !/\breferentiel_id\b/.test(contactsCabinet)) {
+  fail("contacts_cabinet : nature_annuaire et referentiel_id requis (organismes)");
+}
+const instancesPublics = blocFlux("dossier_instances_publics");
+if (/JOIN\s+dossiers/i.test(instancesPublics)) {
+  fail("dossier_instances_publics : JOIN dossiers interdit");
+}
+if (!/visibilite\s*=\s*'public'/.test(instancesPublics)) {
+  fail("dossier_instances_publics : filtre public requis");
+}
+const instancesRestreints = blocFlux("dossier_instances_restreints");
+if (/JOIN\s+dossiers/i.test(instancesRestreints)) {
+  fail("dossier_instances_restreints : JOIN dossiers interdit");
+}
+if (!/groupe_acces_membres/.test(instancesRestreints)) {
+  fail("dossier_instances_restreints : JOIN groupe_acces_membres requis");
+}
+if (!/auth\.user_id\(\)/.test(instancesRestreints)) {
+  fail("dossier_instances_restreints : auth.user_id() requis");
 }
 if (/secret_ref|mot_de_passe|imap_password/i.test(yaml)) {
   fail("sync-config : identifiant de messagerie exposé");

@@ -220,6 +220,7 @@ const contacts = new Table(
   {
     cabinet_id: column.text,
     nature: column.text,
+    nature_annuaire: column.text,
     nom: column.text,
     siren: column.text,
     numero_tva: column.text,
@@ -243,6 +244,25 @@ const contacts = new Table(
     specialite: column.text,
     cour_appel: column.text,
     situation_familiale: column.text,
+    organisme_genre: column.text,
+    organisme_type: column.text,
+    referentiel_id: column.text,
+    nom_brut: column.text,
+    adresse_brute: column.text,
+    adresse_normalisee: column.text,
+    horaires_bruts: column.text,
+    horaires_phrase: column.text,
+    telephone_public: column.text,
+    email_public: column.text,
+    site_public: column.text,
+    code_insee_siege: column.text,
+    codes_insee_ressort: column.text,
+    cour_appel_ressort_id: column.text,
+    statut_referentiel: column.text,
+    designation_proposee: column.text,
+    designation_etat: column.text,
+    designation_auteur_id: column.text,
+    designation_le: column.text,
     a_completer: column.integer,
     archivee: column.integer,
     fusionnee_dans: column.text,
@@ -252,6 +272,85 @@ const contacts = new Table(
     cree_le: column.text,
   },
   { indexes: { cabinet: ["cabinet_id"] } },
+);
+
+/** Chambres d'une juridiction (couche cabinet). */
+const contactChambres = new Table(
+  {
+    cabinet_id: column.text,
+    contact_id: column.text,
+    nom: column.text,
+    email: column.text,
+    telephone: column.text,
+    note: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { contact: ["contact_id"] } },
+);
+
+/** Services d'un organisme (couche cabinet). */
+const contactServices = new Table(
+  {
+    cabinet_id: column.text,
+    contact_id: column.text,
+    nom: column.text,
+    email: column.text,
+    telephone: column.text,
+    note: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { contact: ["contact_id"] } },
+);
+
+/** Anciens noms publics après renommage du référentiel. */
+const contactNomsHistoriques = new Table(
+  {
+    cabinet_id: column.text,
+    contact_id: column.text,
+    ancien_nom: column.text,
+    jusqu_au: column.text,
+    cree_le: column.text,
+  },
+  { indexes: { contact: ["contact_id"] } },
+);
+
+/** Préférences de synchronisation du référentiel DILA. */
+const cabinetReferentielPrefs = new Table(
+  {
+    cabinet_id: column.text,
+    types_administration: column.text,
+    departements: column.text,
+    revision: column.integer,
+    maj_le: column.text,
+  },
+  { indexes: { cabinet: ["cabinet_id"] } },
+);
+
+/** Instances successives d'un dossier (juridiction, RG, décision). */
+const dossierInstances = new Table(
+  {
+    cabinet_id: column.text,
+    dossier_id: column.text,
+    ordre: column.integer,
+    degre: column.text,
+    juridiction_contact_id: column.text,
+    chambre: column.text,
+    numero_rg: column.text,
+    date_saisine: column.text,
+    acte_saisine: column.text,
+    date_decision: column.text,
+    nature_decision: column.text,
+    sens_decision: column.text,
+    a_rapprocher: column.integer,
+    texte_origine_juridiction: column.text,
+    visibilite: column.text,
+    restreint: column.integer,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { dossier: ["dossier_id"], juridiction: ["juridiction_contact_id"] } },
 );
 
 /** Liens entre contacts du cabinet (mandats, associés, parenté). Pas de dossier. */
@@ -554,6 +653,11 @@ export const AppSchema = new Schema({
   contacts,
   contact_coordonnees: contactCoordonnees,
   contact_liens: contactLiens,
+  contact_chambres: contactChambres,
+  contact_services: contactServices,
+  contact_noms_historiques: contactNomsHistoriques,
+  cabinet_referentiel_prefs: cabinetReferentielPrefs,
+  dossier_instances: dossierInstances,
   qualites,
   factures,
   identite_cabinet: identiteCabinet,

@@ -314,13 +314,13 @@ pub async fn creer_contact(
     sqlx::query(
         r#"
         INSERT INTO contacts (
-            id, cabinet_id, nature, nom, siren, numero_tva, type_client, email,
+            id, cabinet_id, nature, nature_annuaire, nom, siren, numero_tva, type_client, email,
             civilite, accord, prenoms, nom_naissance, date_naissance, lieu_naissance,
             nationalite, profession, forme, capital_centimes, monnaie, greffe_rcs, activite,
             profession_reglementee, barreau, toque, specialite, cour_appel, situation_familiale, revision
         )
         VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8,
+            $1, $2, $3, $3, $4, $5, $6, $7, $8,
             $9, $10, $11, $12, $13, $14,
             $15, $16, $17, $18, $19, $20, $21,
             $22, $23, $24, $25, $26, $27, 1
