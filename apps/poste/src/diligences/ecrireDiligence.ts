@@ -4,6 +4,9 @@ import {
   htRemiseCentimes,
   htTempsCentimes,
 } from "@/diligences/calculs";
+import { apiUrl } from "@/lib/auth/client";
+import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { loadInstanceUrl } from "@/lib/session/storage";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 export type BaseDiligence = Pick<CommonPowerSyncDatabase, "getAll" | "writeTransaction" | "execute">;
@@ -198,4 +201,73 @@ export async function modifierDiligenceLocale(
     [description, typeId, quantite, prix, montant, facturable, maintenant, diligenceId],
   );
   return { ok: true };
+}
+
+export type ResultatPreparerFacture =
+  | {
+      ok: true;
+      factureId: string;
+      diligencesReservees: number;
+      nonFacturablesEcartees: number;
+      montantHtCentimes: number;
+      montantTvaCentimes: number;
+      montantTtcCentimes: number;
+    }
+  | { ok: false; message: string };
+
+/** Prépare un brouillon de facture en ligne à partir des diligences libres facturables. */
+export async function preparerFactureEnLigne(entree: {
+  dossierId: string;
+  diligenceIds?: string[];
+  releveDetaille?: boolean;
+}): Promise<ResultatPreparerFacture> {
+  const instanceUrl = loadInstanceUrl();
+  if (instanceUrl === null) {
+    return { ok: false, message: "Préparer une facture demande une connexion à l'instance." };
+  }
+  const jeton = await assurerJetonAcces();
+  if (jeton === null) {
+    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
+  }
+  const reponse = await fetch(apiUrl(instanceUrl, "/diligences/preparer-facture"), {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${jeton}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      id: crypto.randomUUID(),
+      dossier_id: entree.dossierId,
+      idempotence_cle: crypto.randomUUID(),
+      diligence_ids: entree.diligenceIds,
+      releve_detaille: entree.releveDetaille ?? false,
+    }),
+  });
+  if (!reponse.ok) {
+    let message = await reponse.text();
+    try {
+      const corps = JSON.parse(message) as { message?: string };
+      if (corps.message) message = corps.message;
+    } catch {
+      /* texte brut */
+    }
+    return { ok: false, message: message.slice(0, 400) || "Préparation de la facture refusée." };
+  }
+  const corps = (await reponse.json()) as {
+    facture_id: string;
+    diligences_reservees: number;
+    non_facturables_ecartees: number;
+    montant_ht_centimes: number;
+    montant_tva_centimes: number;
+    montant_ttc_centimes: number;
+  };
+  return {
+    ok: true,
+    factureId: corps.facture_id,
+    diligencesReservees: corps.diligences_reservees,
+    nonFacturablesEcartees: corps.non_facturables_ecartees,
+    montantHtCentimes: corps.montant_ht_centimes,
+    montantTvaCentimes: corps.montant_tva_centimes,
+    montantTtcCentimes: corps.montant_ttc_centimes,
+  };
 }

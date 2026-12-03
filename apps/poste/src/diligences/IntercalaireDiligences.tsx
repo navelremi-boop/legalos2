@@ -8,7 +8,11 @@ import {
   totauxSelection,
   type LigneRegroupement,
 } from "@/diligences/calculs";
-import { ecrireDiligenceLocale, modifierDiligenceLocale } from "@/diligences/ecrireDiligence";
+import {
+  ecrireDiligenceLocale,
+  modifierDiligenceLocale,
+  preparerFactureEnLigne,
+} from "@/diligences/ecrireDiligence";
 import { parserDateDiligence, parserDureeMinutes, formaterDuree } from "@/diligences/saisie";
 import { formatDateCourte, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
@@ -261,6 +265,37 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     setSelection(new Set());
   }
 
+  async function preparerFacture() {
+    setMessage(null);
+    const ids =
+      selection.size > 0
+        ? [...selection]
+        : lignes.filter((l) => l.etat === "libre" && l.facturable === 1).map((l) => l.id);
+    if (ids.length === 0) {
+      setMessage(fr("Aucune diligence libre et facturable à facturer."));
+      return;
+    }
+    const r = await preparerFactureEnLigne({
+      dossierId,
+      diligenceIds: selection.size > 0 ? ids : undefined,
+    });
+    if (!r.ok) {
+      setMessage(r.message);
+      return;
+    }
+    setSelection(new Set());
+    const ecartes =
+      r.nonFacturablesEcartees > 0
+        ? ` ${String(r.nonFacturablesEcartees)} non facturable(s) écartée(s).`
+        : "";
+    setMessage(
+      fr(
+        `Brouillon préparé : ${String(r.diligencesReservees)} diligence(s) réservée(s).${ecartes}`,
+      ),
+    );
+    onPreparerFacture();
+  }
+
   function renderLigne(l: DiligenceRow) {
     const t = typesParId.get(l.type_id);
     const libre = l.etat === "libre";
@@ -509,7 +544,14 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
       >
         {avecSelection ? (
           <>
-            <button type="button" className="bouton" onClick={onPreparerFacture}>
+            <button
+              type="button"
+              className="bouton"
+              data-testid="diligences-facturer-selection"
+              onClick={() => {
+                void preparerFacture();
+              }}
+            >
               {fr("Facturer la sélection")}
             </button>
             <button
@@ -539,7 +581,14 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
             <button type="button" className="bouton" onClick={onSaisirTemps}>
               {fr("Saisir du temps")}
             </button>
-            <button type="button" className="bouton bouton--prim" onClick={onPreparerFacture}>
+            <button
+              type="button"
+              className="bouton bouton--prim"
+              data-testid="diligences-preparer-facture"
+              onClick={() => {
+                void preparerFacture();
+              }}
+            >
               {fr("Préparer une facture")}
             </button>
           </>
