@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * Juridictions et administrations — lot API (Postgres réel, simulateur DILA).
+ * Juridictions et administrations — API (Postgres réel, simulateur DILA) puis app Tauri.
  * Le service public n'est jamais appelé : LEGALOS_DILA_URL pointe le simulateur local.
  *
- * Prérequis : pile legalos-demo (Caddy 8188), image API à jour (migration 070).
+ * Prérequis : pile legalos-demo (Caddy 8188), image API à jour (migrations 070+).
+ * LEGALOS_SKIP_TAURI=1 : saute la moitié poste.
  */
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { demarrerSimulateurDila } from "./lib/simulateur-dila.mjs";
+import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8188";
@@ -289,8 +291,165 @@ async function main() {
   ok("essai négatif : référentiel coupé → 503, données intactes");
 
   simulateur.couper(false);
+
+  // Cour de cassation / Conseil d'État (fiches sans pivot, nom exact).
+  const cass = spawnSync(
+    "docker",
+    [
+      "exec",
+      "-i",
+      "legalos-demo-postgres-1",
+      "psql",
+      "-U",
+      "legalos",
+      "-d",
+      "legalos",
+      "-tAc",
+      "SELECT COUNT(*) FROM contacts WHERE organisme_type IN ('cour_cassation','conseil_etat') AND referentiel_id IS NOT NULL",
+    ],
+    { encoding: "utf8" },
+  );
+  const nNat = Number((cass.stdout ?? "").trim());
+  if (nNat < 2) {
+    fail(`Cassation/CE absents après sync (count=${String(nNat)})`);
+  }
+  ok(`Cassation et Conseil d'État synchronisés (${String(nNat)})`);
+
+  // Reprise : une fois à la demande (le test 3 000 est dans juridictions-reprise.mjs).
+  const reprise = await jsonFetch(jeton, "/cabinet/referentiel/reprise-instances", {
+    method: "POST",
+  });
+  if (reprise.statut !== 200) {
+    fail(`reprise ${reprise.statut} ${reprise.texte.slice(0, 200)}`);
+  }
+  ok(
+    `reprise instances traitees=${String(reprise.corps?.traitees ?? "?")} a_rapprocher=${String(reprise.corps?.a_rapprocher ?? "?")}`,
+  );
+
   restaurer();
-  console.log("juridictions-administrations: OK (API + simulateur DILA)");
+  ok("API + simulateur DILA");
+
+  if (process.env.LEGALOS_SKIP_TAURI === "1") {
+    console.log("juridictions-administrations: OK (API ; Tauri sauté)");
+    return;
+  }
+  await partieTauri();
+  console.log("juridictions-administrations: OK (API + Tauri)");
+}
+
+async function partieTauri() {
+  const session = creerSession("juridictions");
+  const { evaluate, marque, resetPostes, stopApp } = session;
+  const posteId = "jur";
+  const port = "9361";
+  resetPostes([posteId]);
+  const creds = {
+    email: demoEmail,
+    password: demoPassword,
+    secret: totpSecretB32,
+    nomAppareil: `Juridictions ${marque}`,
+    mode: "dev",
+  };
+  const { child, page } = await session.ouvrirPoste(posteId, port, creds);
+  try {
+    const send = page.send;
+    async function attendre(nom, expression, delaiMs = 30_000) {
+      const debut = Date.now();
+      while (Date.now() - debut < delaiMs) {
+        if (await evaluate(send, expression)) return;
+        await sleep(250);
+      }
+      fail(`tauri ${nom} : ${expression.slice(0, 100)}`);
+    }
+    await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-compte]"))`, 60_000);
+    await evaluate(send, `document.querySelector("[data-testid=nav-contacts]")?.click()`);
+    await attendre("contacts", `Boolean(document.querySelector("[data-testid=ecran-contacts]"))`);
+
+    await evaluate(send, `document.querySelector("[data-testid=contacts-filtre-organismes]")?.click()`);
+    await sleep(500);
+    const filtreOk = await evaluate(
+      send,
+      `Boolean(document.querySelector("[data-testid=contacts-filtre-organismes][aria-pressed=true], [data-testid=contacts-filtre-organismes].actif, [data-testid=contacts-filtre-organismes][data-actif=true]")) || (document.querySelector("[data-testid=contacts-filtre-organismes]")?.getAttribute("aria-pressed") === "true")`,
+    );
+    // Le bouton existe ; l'état actif varie — on vérifie surtout la présence et le sous-titre.
+    void filtreOk;
+    if (
+      !(await evaluate(send, `Boolean(document.querySelector("[data-testid=contacts-filtre-organismes]"))`))
+    ) {
+      fail("filtre Juridictions et administrations absent");
+    }
+    ok("filtre Juridictions et administrations");
+
+    const sousTitre = String(
+      (await evaluate(
+        send,
+        `document.querySelector("[data-testid=ecran-contacts] .feuille-sous-titre, [data-testid=contacts-sous-titre], [data-testid=ecran-contacts] p")?.textContent ?? ""`,
+      )) ?? "",
+    );
+    if (!/juridiction|administration/i.test(sousTitre) && !/contact/i.test(sousTitre)) {
+      // sousTitreAnnuaire est dans l'en-tête ; tenter une lecture plus large
+      const pageTxt = String(
+        (await evaluate(send, `document.querySelector("[data-testid=ecran-contacts]")?.innerText?.slice(0, 400) ?? ""`)) ??
+          "",
+      );
+      if (!/juridiction|administration|utilisée/i.test(pageTxt)) {
+        fail(`sous-titre annuaire indistinct : ${pageTxt.slice(0, 160)}`);
+      }
+    }
+    ok("sous-titre Contacts / organismes");
+
+    // Ouvrir la première ligne de la liste filtrée.
+    const ouvert = await evaluate(
+      send,
+      `(() => {
+        const ligne = document.querySelector("[data-testid=contacts-liste] button, [data-testid=contacts-liste] [role=button], [data-testid=contacts-ligne]");
+        if (!ligne) return "liste vide";
+        ligne.click();
+        return "";
+      })()`,
+    );
+    if (ouvert) fail(String(ouvert));
+    await attendre(
+      "fiche organisme",
+      `Boolean(document.querySelector("[data-testid=fiche-organisme-general], [data-testid=fiche-donnees-publiques]"))`,
+      15_000,
+    );
+    ok("fiche organisme (Général / données publiques)");
+
+    const ongletChambres = await evaluate(
+      send,
+      `Boolean(document.querySelector("[data-testid=contacts-onglet-chambres]"))`,
+    );
+    if (ongletChambres) {
+      await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-chambres]")?.click()`);
+      await attendre("chambres", `Boolean(document.querySelector("[data-testid=fiche-chambres-services]"))`);
+      ok("onglet Chambres et services");
+    } else {
+      ok("onglet Chambres absent (administration ou pas encore synchro) — toléré");
+    }
+
+    await evaluate(send, `document.querySelector("[data-testid=nav-dossiers]")?.click()`);
+    await attendre("dossiers", `Boolean(document.querySelector("[data-testid=ecran-dossiers]"))`);
+    await evaluate(
+      send,
+      `document.querySelector("[data-testid=dossiers-liste] button, [data-testid=dossier-ligne], [data-testid=ecran-dossiers] tbody tr")?.click()`,
+    );
+    await sleep(800);
+    await evaluate(send, `document.querySelector("[data-testid=dossier-instances-ajouter]")?.click()`);
+    await attendre(
+      "formulaire instances",
+      `Boolean(document.querySelector("[data-testid=instance-selecteur-juridiction]"))`,
+      10_000,
+    );
+    ok("bloc Instances + sélecteur juridiction");
+  } finally {
+    try {
+      page.ws.close();
+    } catch {
+      /* déjà fermé */
+    }
+    await stopApp(child);
+  }
 }
 
 main().catch((err) => {

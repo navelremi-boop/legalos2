@@ -637,3 +637,11 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - CI [47136761225](https://github.com/navelremi-boop/legalos2/actions/runs/47136761225) sur d382d65 : success (7 jobs). Juridictions : OpenAPI, bloc Instances, chambres, recette API, migrations 070-071.
 
 **État de session.** Fait : Docker OK ; lots serveur/poste partiels Juridictions poussés ; CI verte d382d65. En cours : Juridictions (réglages référentiel, moitié Tauri de la recette, captures tenue visuelle, reprise 3000 dossiers instances). Prochaine action : écran Réglages prefs DILA + étendre juridictions-administrations.mjs côté Tauri.
+
+2026-12-03 - Docker : piles `legalos-demo` et `legalos-instance` healthy après relance du commandement ; `GET /health` → `{"status":"ok"}` sur 8180 (démo) et 8080 (instance) ; Caddy 8188 → 200. CI 99b83c8 (run 47144088761) : six jobs verts, `webdriver-macos` annulé puis `gh run rerun --failed` (queued). Suite Juridictions : moitié Tauri de `juridictions-administrations.mjs`, captures tenue (juridiction / admin / instances), reprise 3 000 dossiers, sync mensuelle.
+
+**État de session.** Fait : Docker répond. En cours : Juridictions. Prochaine action : étendre la recette côté Tauri + captures tenue visuelle ; CI webdriver 47144088761.
+
+2026-12-03 - Juridictions (suite après échec des sous-agents modèles) : sélecteur d'instances en ligne (`ecrireInstance` + `retenir`) branché sur Dossiers ; liste « à rapprocher » et reprise dans `PanneauReferentiel` ; Cassation/CE par nom exact (`dila.rs` + simulateur) ; balayage mensuel `referentiel_mensuel` ; reprise 3 000 dossiers (`instances_reprise`, exit 0) ; moitié Tauri ajoutée à `juridictions-administrations.mjs` (LEGALOS_SKIP_TAURI pour API seule). Preuves : lint:ci, typecheck, clippy api -D warnings, `cargo test --test instances_reprise` exit 0. CI 47144088761 webdriver restée en queue : annulée. Reste : captures tenue, rebuild image API + recette complète, déclaration d'appel, contrôleur.
+
+**État de session.** Fait : lots sélecteur / réglages / Cassation-CE / sync mensuelle / reprise 3000 / recette Tauri (code). En cours : Juridictions. Prochaine action : commit+push, rebuild API démo, `LEGALOS_SKIP_TAURI=1 node tests/recette/juridictions-administrations.mjs`, puis Tauri et captures.
