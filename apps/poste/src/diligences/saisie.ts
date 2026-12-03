@@ -1,5 +1,10 @@
 import { aujourdhuiParis } from "@/lib/jourParis";
 
+/** Formate une date civile UTC (composants calendaires) en AAAA-MM-JJ. */
+function isoCivil(annee: number, mois: number, jour: number): string {
+  return `${String(annee).padStart(4, "0")}-${String(mois).padStart(2, "0")}-${String(jour).padStart(2, "0")}`;
+}
+
 /** Parse une date civile française (« aujourd'hui », « hier », « j/m », « j/m/aaaa »). Refus si postérieure à aujourd'hui. */
 export function parserDateDiligence(
   texte: string,
@@ -13,10 +18,13 @@ export function parserDateDiligence(
   const ay = parts[0] ?? 0;
   const am = parts[1] ?? 1;
   const ad = parts[2] ?? 1;
-  const ref = new Date(ay, am - 1, ad);
   if (brut === "hier") {
-    const h = new Date(ref.getTime() - 86_400_000);
-    return { ok: true, iso: isoLocal(h) };
+    const h = new Date(Date.UTC(ay, am - 1, ad));
+    h.setUTCDate(h.getUTCDate() - 1);
+    return {
+      ok: true,
+      iso: isoCivil(h.getUTCFullYear(), h.getUTCMonth() + 1, h.getUTCDate()),
+    };
   }
   const m = brut.match(/^(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?$/);
   if (!m) {
@@ -29,22 +37,19 @@ export function parserDateDiligence(
   if (mois < 1 || mois > 12 || jour < 1 || jour > 31) {
     return { ok: false, message: "Date invalide." };
   }
-  const date = new Date(annee, mois - 1, jour);
-  if (date.getFullYear() !== annee || date.getMonth() !== mois - 1 || date.getDate() !== jour) {
+  const date = new Date(Date.UTC(annee, mois - 1, jour));
+  if (
+    date.getUTCFullYear() !== annee ||
+    date.getUTCMonth() !== mois - 1 ||
+    date.getUTCDate() !== jour
+  ) {
     return { ok: false, message: "Date invalide." };
   }
-  const iso = isoLocal(date);
+  const iso = isoCivil(annee, mois, jour);
   if (iso > aujourdhui) {
     return { ok: false, message: "La date de diligence ne peut pas être postérieure à aujourd'hui." };
   }
   return { ok: true, iso };
-}
-
-function isoLocal(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${String(y)}-${m}-${day}`;
 }
 
 /**
