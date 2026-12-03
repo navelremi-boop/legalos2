@@ -88,7 +88,7 @@ pub async fn controler_excedent(
         // Pleine propriété (hors groupe).
         let pleine: i64 = sqlx::query_scalar(
             r#"
-            SELECT COALESCE(SUM(nombre_titres), 0) FROM participations
+            SELECT COALESCE(SUM(nombre_titres), 0)::bigint FROM participations
             WHERE cabinet_id = $1 AND societe_id = $2
               AND categorie_libelle = $3
               AND groupe_id IS NULL
@@ -107,7 +107,7 @@ pub async fn controler_excedent(
         // Groupes distincts encore en vigueur (au moins un membre actif).
         let groupes: i64 = sqlx::query_scalar(
             r#"
-            SELECT COALESCE(SUM(g.nombre_titres), 0)
+            SELECT COALESCE(SUM(g.nombre_titres), 0)::bigint
             FROM participation_groupes g
             WHERE g.cabinet_id = $1 AND g.societe_id = $2
               AND g.categorie_libelle = $3
