@@ -4,6 +4,7 @@ import {
   controlerExcedent,
   etatADate,
   formaterPourcentage,
+  liensAssociesDerives,
   messageExcedent,
   participationEnVigueur,
   repartir,
@@ -183,6 +184,116 @@ describe("capital — répartition (valeurs calculées à la main)", () => {
     assert.equal(formaterPourcentage(800, 1000), "80");
   });
 
+  it("indivision : titres du groupe comptés une fois, répartis au prorata", () => {
+    // 300 titres indivis (alice 2/3, bob 1/3) + 700 pleine Charlie = 1000.
+    const e = etat({ id: "e", dateEffet: "2024-01-01", regimeVote: "legal" });
+    const groupes: GroupeParticipation[] = [
+      { id: "g-ind", categorieId: "cat-a", nature: "indivision", nombreTitres: 300 },
+    ];
+    const participations: Participation[] = [
+      {
+        id: "ia",
+        societeId: "soc",
+        detenteurId: "alice",
+        categorieId: "cat-a",
+        nombreTitres: 2,
+        mode: "indivision",
+        groupeId: "g-ind",
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+      {
+        id: "ib",
+        societeId: "soc",
+        detenteurId: "bob",
+        categorieId: "cat-a",
+        nombreTitres: 1,
+        mode: "indivision",
+        groupeId: "g-ind",
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+      {
+        id: "c",
+        societeId: "soc",
+        detenteurId: "charlie",
+        categorieId: "cat-a",
+        nombreTitres: 700,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+    ];
+    const r = repartir({ etat: e, participations, groupes, aDate: "2026-01-01" });
+    const alice = r.parts.find((p) => p.detenteurId === "alice");
+    const bob = r.parts.find((p) => p.detenteurId === "bob");
+    const charlie = r.parts.find((p) => p.detenteurId === "charlie");
+    assert.ok(alice);
+    assert.equal(alice.titres, 200);
+    assert.equal(alice.voix, 200);
+    assert.equal(alice.demembree, false);
+    assert.ok(bob);
+    assert.equal(bob.titres, 100);
+    assert.equal(bob.voix, 100);
+    assert.ok(charlie);
+    assert.equal(charlie.titres, 700);
+    assert.equal(r.titresNonRenseignes, 0);
+    assert.equal(
+      controlerExcedent({ etat: e, participations, groupes, aDate: "2026-01-01" }).length,
+      0,
+    );
+  });
+
+  it("régime statutaire : même attribution de vote que le légal par défaut", () => {
+    assert.equal(votePourParticipation("nue_propriete", "statutaire"), "detenteur");
+    assert.equal(votePourParticipation("usufruit", "statutaire"), "aucun");
+    const e = etat({ id: "e", dateEffet: "2024-01-01", regimeVote: "statutaire" });
+    const groupes: GroupeParticipation[] = [
+      { id: "g1", categorieId: "cat-a", nature: "demembrement", nombreTitres: 100 },
+    ];
+    const participations: Participation[] = [
+      {
+        id: "u",
+        societeId: "soc",
+        detenteurId: "usufruitier",
+        categorieId: "cat-a",
+        nombreTitres: 100,
+        mode: "usufruit",
+        groupeId: "g1",
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+      {
+        id: "n",
+        societeId: "soc",
+        detenteurId: "nu",
+        categorieId: "cat-a",
+        nombreTitres: 100,
+        mode: "nue_propriete",
+        groupeId: "g1",
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+      {
+        id: "a",
+        societeId: "soc",
+        detenteurId: "alice",
+        categorieId: "cat-a",
+        nombreTitres: 900,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+    ];
+    const r = repartir({ etat: e, participations, groupes, aDate: "2026-01-01" });
+    const nu = r.parts.find((p) => p.detenteurId === "nu");
+    assert.ok(nu);
+    assert.equal(nu.voix, 100);
+    assert.equal(nu.demembree, true);
+  });
+
   it("actions sans vote et droit de vote double", () => {
     const e = etat({
       id: "e",
@@ -343,5 +454,62 @@ describe("capital — répartition (valeurs calculées à la main)", () => {
     assert.match(messageExcedent(exc[0]!), /15\/06\/2026|2026-06-15/);
     assert.match(messageExcedent(exc[0]!), /Actions ordinaires/);
     assert.match(messageExcedent(exc[0]!), /100/);
+  });
+});
+
+describe("capital — lien associé dérivé", () => {
+  it("une participation en cours produit un seul lien associé, sans les sorties", () => {
+    const contacts = [
+      { id: "alice", nom: "Martin", civilite: "Mme", prenoms: "Alice" },
+      { id: "soc", nom: "SAS Essai", civilite: null, prenoms: null },
+      { id: "bob", nom: "Bernard", civilite: "M.", prenoms: "Bob" },
+    ];
+    const participations: Participation[] = [
+      {
+        id: "1",
+        societeId: "soc",
+        detenteurId: "alice",
+        categorieId: "cat-a",
+        nombreTitres: 600,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-01-01",
+        dateSortie: null,
+      },
+      {
+        id: "2",
+        societeId: "soc",
+        detenteurId: "alice",
+        categorieId: "cat-a",
+        nombreTitres: 50,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-06-01",
+        dateSortie: null,
+      },
+      {
+        id: "3",
+        societeId: "soc",
+        detenteurId: "bob",
+        categorieId: "cat-a",
+        nombreTitres: 100,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2020-01-01",
+        dateSortie: "2023-12-31",
+      },
+    ];
+    const liens = liensAssociesDerives({
+      participations,
+      aDate: "2026-01-01",
+      contacts,
+    });
+    assert.equal(liens.length, 1);
+    assert.equal(liens[0]?.typeLien, "associe");
+    assert.equal(liens[0]?.sourceId, "alice");
+    assert.equal(liens[0]?.cibleId, "soc");
+    assert.equal(liens[0]?.debut, "2024-01-01");
+    assert.equal(liens[0]?.sourceNom, "Martin");
+    assert.equal(liens[0]?.cibleNom, "SAS Essai");
   });
 });

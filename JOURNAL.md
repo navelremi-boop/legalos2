@@ -690,3 +690,10 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Structures : correctif aujourdhuiParis (`f05e88b`, sans-bouchon) ; CI [47197990020](https://github.com/navelremi-boop/legalos2/actions/runs/47197990020) success 7/7 sur HEAD. Contrôleur Structures lancé.
 
 **État de session.** Fait : fondations, recettes, captures, CI verte f05e88b. En cours : contrôleur Structures et capital. Prochaine action : verdict contrôleur, puis plan: coche si VALIDÉ.
+2026-12-03 - Contrôleur Structures REFUSÉ : indivision absente des tests à la main ; saisie hors ligne et lien associé non prouvés par la recette ; rgba en dur dans FicheStructure (§ 5.6) ; moitié Tauri trop mince ; URL démo 8188 non propagée au poste (8088). Correctifs en cours.
+
+**État de session.** Fait : refus contrôleur Structures. En cours : soldes (indivision, jetons, hors ligne, associé, recette). Prochaine action : preuves puis nouveau contrôleur.
+
+2026-12-03 - Structures, soldes du refus contrôleur : tests indivision + statutaire + lien associé (12/12) ; jetons `--trait-hachure` / `--legende-hachure` (plus de rgba) ; connecteur PowerSync `capital_etats` / `participations` / `participation_groupes` ; recette `structures-capital` API+Tauri exit 0 (Structure, Associé, Participations, hors ligne versé). clippy, lint:ci, sans-bouchon, coque-app OK.
+
+**État de session.** Fait : soldes refus Structures. En cours : commit + CI + nouveau contrôleur. Prochaine action : pousser, `gh run watch`, contrôleur.

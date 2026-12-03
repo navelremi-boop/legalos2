@@ -222,9 +222,7 @@ export function FicheStructure({
                     className="inline-block h-2 w-2 rounded-full mr-2"
                     style={{
                       background: COULEURS[i % COULEURS.length],
-                      backgroundImage: l.demembree
-                        ? "repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(0,0,0,.25) 2px, rgba(0,0,0,.25) 4px)"
-                        : undefined,
+                      backgroundImage: l.demembree ? "var(--legende-hachure)" : undefined,
                     }}
                     aria-hidden
                   />
@@ -351,7 +349,7 @@ function Donut({
     >
       <defs>
         <pattern id="hachure-demembrement" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(0,0,0,.35)" strokeWidth="2" />
+          <line x1="0" y1="0" x2="0" y2="6" stroke="var(--trait-hachure)" strokeWidth="2" />
         </pattern>
       </defs>
       <circle cx="116" cy="116" r={r} fill="none" stroke="var(--gris-pale)" strokeWidth="28" />

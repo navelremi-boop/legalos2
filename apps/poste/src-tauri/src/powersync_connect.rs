@@ -157,6 +157,15 @@ async fn traiter_entree(
         return envoyer_brouillon(session, db, entry).await;
     }
 
+    // États du capital : catégories imbriquées lues en local (une seule création API).
+    if entry.table == "capital_etats" && matches!(entry.update_type, UpdateType::Put) {
+        return envoyer_capital_etat(session, db, entry).await;
+    }
+    // Catégories : portées par l'upload de capital_etats ; avancer la file.
+    if entry.table == "categories_titres" {
+        return Ok(());
+    }
+
     let Some(ressource) = ressource_connue(&entry.table) else {
         consign_refus(
             db,
@@ -385,6 +394,41 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         champs_entiers: &[],
         champs_booleens: &["restreint"],
     };
+    static PARTICIPATION_GROUPES: Ressource = Ressource {
+        table: "participation_groupes",
+        patch_chemin: |id| format!("/api/participation-groupes/{id}"),
+        put_chemin: |data| {
+            let societe_id = json_text(data.get("societe_id"))
+                .ok_or_else(|| "société du groupe absente".to_string())?;
+            Ok(format!("/api/contacts/{societe_id}/participation-groupes"))
+        },
+        champs_modifiables: &["genre", "nombre_titres", "categorie_libelle"],
+        champs_entiers: &["nombre_titres"],
+        champs_booleens: &[],
+    };
+    static PARTICIPATIONS: Ressource = Ressource {
+        table: "participations",
+        patch_chemin: |id| format!("/api/participations/{id}"),
+        put_chemin: |data| {
+            let societe_id = json_text(data.get("societe_id"))
+                .ok_or_else(|| "société de la participation absente".to_string())?;
+            Ok(format!("/api/contacts/{societe_id}/participations"))
+        },
+        champs_modifiables: &[
+            "detenteur_id",
+            "categorie_libelle",
+            "nombre_titres",
+            "mode",
+            "groupe_id",
+            "date_entree",
+            "date_sortie",
+            "origine",
+            "source",
+            "note",
+        ],
+        champs_entiers: &["nombre_titres"],
+        champs_booleens: &[],
+    };
     match table {
         "cabinets" => Some(&CABINETS),
         "dossiers" => Some(&DOSSIERS),
@@ -401,6 +445,8 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         "dossier_intervenants" => Some(&INTERVENANTS),
         "dossier_liens" => Some(&DOSSIER_LIENS),
         "agenda_elements" => Some(&AGENDA),
+        "participation_groupes" => Some(&PARTICIPATION_GROUPES),
+        "participations" => Some(&PARTICIPATIONS),
         _ => None,
     }
 }
@@ -670,8 +716,115 @@ fn champs_creation(table: &str) -> Option<&'static [&'static str]> {
             "cour_appel",
             "situation_familiale",
         ]),
+        // La société est dans le chemin.
+        "participations" => Some(&[
+            "detenteur_id",
+            "categorie_libelle",
+            "nombre_titres",
+            "mode",
+            "groupe_id",
+            "date_entree",
+            "date_sortie",
+            "origine",
+            "source",
+            "note",
+        ]),
+        "participation_groupes" => Some(&["genre", "nombre_titres", "categorie_libelle"]),
         _ => None,
     }
+}
+
+/// Création d'un état du capital hors ligne : lit les catégories locales et les envoie imbriquées.
+async fn envoyer_capital_etat(
+    session: &Arc<Mutex<SessionSync>>,
+    db: &PowerSyncDatabase,
+    entry: &CrudEntry,
+) -> Result<(), PowerSyncError> {
+    let data = entry.data.as_ref().cloned().unwrap_or_default();
+    let societe_id = match json_text(data.get("societe_id")) {
+        Some(id) => id,
+        None => {
+            consign_refus(
+                db,
+                "capital_etats",
+                &entry.id,
+                "PUT",
+                None,
+                "société de l'état absente",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let categories = {
+        let conn = db.writer().await?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, libelle, nombre_titres, voix_par_titre FROM categories_titres WHERE capital_etat_id = ?1",
+            )
+            .map_err(|err| upload_err(format!("catégories capital : {err}")))?;
+        let lignes = stmt
+            .query_map(rusqlite::params![entry.id.as_str()], |row| {
+                Ok(json!({
+                    "id": row.get::<_, String>(0)?,
+                    "libelle": row.get::<_, String>(1)?,
+                    "nombre_titres": row.get::<_, i64>(2)?,
+                    "voix_par_titre": row.get::<_, i64>(3)?,
+                }))
+            })
+            .map_err(|err| upload_err(format!("lecture catégories : {err}")))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| upload_err(format!("catégories : {err}")))?;
+        lignes
+    };
+    if categories.is_empty() {
+        consign_refus(
+            db,
+            "capital_etats",
+            &entry.id,
+            "PUT",
+            None,
+            "Au moins une catégorie de titres",
+        )
+        .await?;
+        return Ok(());
+    }
+    let mut body = Map::new();
+    body.insert("id".into(), json!(entry.id));
+    body.insert(
+        "idempotence_cle".into(),
+        json!(format!("{}:capital_etats:put", entry.id)),
+    );
+    for cle in ["date_effet", "monnaie", "nature_titres", "source"] {
+        if let Some(v) = data.get(cle) {
+            body.insert(cle.into(), v.clone());
+        }
+    }
+    if let Some(v) = data.get("montant_centimes") {
+        body.insert(
+            "montant_centimes".into(),
+            match v {
+                Value::Number(_) => v.clone(),
+                Value::String(s) => s
+                    .parse::<i64>()
+                    .map(Value::from)
+                    .unwrap_or_else(|_| v.clone()),
+                _ => v.clone(),
+            },
+        );
+    }
+    if let Some(v) = data.get("capital_variable") {
+        let bool_v = match v {
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+            Value::String(s) => s == "1" || s.eq_ignore_ascii_case("true"),
+            _ => false,
+        };
+        body.insert("capital_variable".into(), Value::Bool(bool_v));
+    }
+    body.insert("categories".into(), Value::Array(categories));
+    let chemin = format!("/api/contacts/{societe_id}/capital-etats");
+    envoyer_http(session, db, "capital_etats", &entry.id, "PUT", &chemin, &body).await
 }
 
 /// Corps de la création (`POST`) d'une ligne écrite localement : l'identifiant du client, une clé d'idempotence

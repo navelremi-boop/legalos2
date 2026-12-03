@@ -131,6 +131,15 @@
   --ombre-dock:
     0 18px 40px -20px rgb(0 0 0 / 0.35), inset 0 0 0 1px rgb(20 26 28 / 0.1);
   --shadow-floating: 0 12px 40px rgb(31 38 41 / 0.12);
+  /* Graphique Structure : hachures des titres démembrés (légende + donut) */
+  --trait-hachure: rgb(0 0 0 / 0.35);
+  --legende-hachure: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 2px,
+    rgb(0 0 0 / 0.25) 2px,
+    rgb(0 0 0 / 0.25) 4px
+  );
 
   --font-family: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI",
     sans-serif;
@@ -287,6 +296,14 @@
   --ombre-dock:
     0 18px 40px -12px rgb(0 0 0 / 0.8), inset 0 0 0 1px rgb(255 255 255 / 0.14);
   --shadow-floating: 0 12px 40px rgb(0 0 0 / 0.45);
+  --trait-hachure: rgb(255 255 255 / 0.35);
+  --legende-hachure: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 2px,
+    rgb(255 255 255 / 0.25) 2px,
+    rgb(255 255 255 / 0.25) 4px
+  );
 }
 
 @media (prefers-color-scheme: dark) {
@@ -388,6 +405,14 @@
     --ombre-dock:
       0 18px 40px -12px rgb(0 0 0 / 0.8), inset 0 0 0 1px rgb(255 255 255 / 0.14);
     --shadow-floating: 0 12px 40px rgb(0 0 0 / 0.45);
+    --trait-hachure: rgb(255 255 255 / 0.35);
+    --legende-hachure: repeating-linear-gradient(
+      45deg,
+      transparent,
+      transparent 2px,
+      rgb(255 255 255 / 0.25) 2px,
+      rgb(255 255 255 / 0.25) 4px
+    );
   }
 }
 
