@@ -50,6 +50,10 @@ const ECRANS = [
   { id: "contacts-societe", nav: "nav-contacts", testid: "ecran-contacts", contacts: "societe" },
   { id: "contacts-personne", nav: "nav-contacts", testid: "ecran-contacts", contacts: "personne" },
   { id: "contacts-siren", nav: "nav-contacts", testid: "ecran-contacts", contacts: "siren" },
+  { id: "contacts-structure", nav: "nav-contacts", testid: "ecran-contacts", contacts: "structure" },
+  { id: "contacts-structure-vote", nav: "nav-contacts", testid: "ecran-contacts", contacts: "structure-vote" },
+  { id: "contacts-structure-2020", nav: "nav-contacts", testid: "ecran-contacts", contacts: "structure-2020" },
+  { id: "contacts-participations", nav: "nav-contacts", testid: "ecran-contacts", contacts: "participations" },
   {
     id: "juridiction-general",
     nav: "nav-contacts",
@@ -472,6 +476,50 @@ async function preparerContacts(etape) {
     await ouvrirFiche("société", ["Ferrand Métal"]);
     await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-general]")?.click(); true`);
     await attendre("fiche société", `Boolean(document.querySelector("[data-testid=contacts-siren]"))`);
+    await sleep(300);
+    return;
+  }
+  if (etape === "structure" || etape === "structure-vote" || etape === "structure-2020") {
+    await ouvrirFiche("société", ["Ferrand Métal"]);
+    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-structure]")?.click(); true`);
+    await attendre(
+      "onglet Structure",
+      `Boolean(document.querySelector("[data-testid=fiche-structure], [data-testid=structure-vide]"))`,
+    );
+    if (etape === "structure-2020") {
+      await evaluate(
+        send,
+        `(() => {
+          const btns = [...document.querySelectorAll('[data-testid=fiche-structure] .segment button')];
+          const cible = btns.find((b) => (b.textContent || '').includes('2020'));
+          cible?.click();
+          return Boolean(cible);
+        })()`,
+      );
+      await sleep(400);
+    }
+    if (etape === "structure-vote") {
+      await evaluate(
+        send,
+        `(() => {
+          const btns = [...document.querySelectorAll('[data-testid=fiche-structure] .segment button')];
+          const cible = btns.find((b) => (b.textContent || '').includes('Droits de vote') || (b.textContent || '').includes('vote'));
+          cible?.click();
+          return Boolean(cible);
+        })()`,
+      );
+      await sleep(400);
+    }
+    await sleep(300);
+    return;
+  }
+  if (etape === "participations") {
+    await ouvrirFiche("personne", ["Antoine", "Ferrand"], ["Métal"]);
+    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-participations]")?.click(); true`);
+    await attendre(
+      "onglet Participations",
+      `Boolean(document.querySelector("[data-testid=fiche-participations], [data-testid=participations-vide]"))`,
+    );
     await sleep(300);
     return;
   }

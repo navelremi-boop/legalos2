@@ -290,7 +290,16 @@ async function assurerContacts() {
     });
     return somme % 10 === 0;
   };
-  const TABLES = new Set(["contacts", "contact_coordonnees", "contact_liens", "contact_notes", "dossier_intervenants", "dossiers"]);
+  const TABLES = new Set([
+    "contacts",
+    "contact_coordonnees",
+    "contact_liens",
+    "contact_notes",
+    "dossier_intervenants",
+    "dossiers",
+    "capital_etats",
+    "participations",
+  ]);
   const compte = { crees: 0, presents: 0 };
   async function assurer(table, chemin, corps) {
     if (!TABLES.has(table)) fail(`table inattendue : ${table}`);
@@ -497,6 +506,96 @@ async function assurerContacts() {
       id: idDe(`note:${cle}`),
       idempotence_cle: `tenue-annuaire-note-${cle}`,
       texte,
+    });
+  }
+
+  // Structures et capital — Ferrand Métal : trois dates, actions ordinaires + double vote.
+  await sql(
+    `UPDATE contacts SET regime_vote = 'legal', regime_vote_texte = NULL
+     WHERE id = '${contact("ferrand")}' AND (regime_vote IS NULL OR regime_vote <> 'legal')`,
+  );
+  const etatsCapital = [
+    {
+      cle: "ferrand-2020",
+      date: "2020-01-15",
+      montant: 4_000_000_00,
+      titres: 800,
+      source: "Statuts du 15 janvier 2020",
+    },
+    {
+      cle: "ferrand-2024",
+      date: "2024-06-01",
+      montant: 5_000_000_00,
+      titres: 1000,
+      source: "PV d'assemblée du 1er juin 2024",
+    },
+    {
+      cle: "ferrand-2025",
+      date: "2025-03-12",
+      montant: 5_000_000_00,
+      titres: 1000,
+      source: "Procès-verbal du 12 mars 2025",
+    },
+  ];
+  for (const e of etatsCapital) {
+    const etatId = idDe(`capital-etat:${e.cle}`);
+    const catOrd = idDe(`capital-cat:${e.cle}:ord`);
+    const catDbl = idDe(`capital-cat:${e.cle}:dbl`);
+    const nOrd = Math.trunc(e.titres * 0.8);
+    const nDbl = e.titres - nOrd;
+    await assurer("capital_etats", `/contacts/${contact("ferrand")}/capital-etats`, {
+      id: etatId,
+      idempotence_cle: `tenue-capital-${e.cle}`,
+      date_effet: e.date,
+      montant_centimes: e.montant,
+      monnaie: "EUR",
+      capital_variable: false,
+      nature_titres: "actions",
+      source: e.source,
+      categories: [
+        { id: catOrd, libelle: "Actions ordinaires", nombre_titres: nOrd, voix_par_titre: 1 },
+        { id: catDbl, libelle: "Actions à droit de vote double", nombre_titres: nDbl, voix_par_titre: 2 },
+      ],
+    });
+  }
+  // Participations actuelles (état 2025) : Antoine 600 ordinaires, Claire 200 ordinaires, Holding 200 double.
+  const parts = [
+    {
+      cle: "antoine-ord",
+      det: "antoine",
+      cat: "Actions ordinaires",
+      n: 600,
+      mode: "pleine_propriete",
+      entree: "2020-01-15",
+    },
+    {
+      cle: "claire-ord",
+      det: "claire",
+      cat: "Actions ordinaires",
+      n: 200,
+      mode: "pleine_propriete",
+      entree: "2024-06-01",
+    },
+    {
+      cle: "perrache-dbl",
+      det: "perrache",
+      cat: "Actions à droit de vote double",
+      n: 200,
+      mode: "pleine_propriete",
+      entree: "2025-03-12",
+    },
+  ];
+  for (const p of parts) {
+    await assurer("participations", `/contacts/${contact("ferrand")}/participations`, {
+      id: idDe(`participation:${p.cle}`),
+      idempotence_cle: `tenue-part-${p.cle}`,
+      detenteur_id: contact(p.det),
+      categorie_libelle: p.cat,
+      nombre_titres: p.n,
+      mode: p.mode,
+      date_entree: p.entree,
+      origine: "souscription",
+      source: "Registre des mouvements (démonstration)",
     });
   }
 
