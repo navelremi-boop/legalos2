@@ -116,7 +116,7 @@ async fn exiger_organisme_juridiction(
     .fetch_optional(pool)
     .await
     .map_err(|_| ApiError::internal("lecture juridiction"))?
-    .ok_or_else(|| ApiError::bad_request("Juridiction introuvable dans l'annuaire du cabinet"))?;
+    .ok_or_else(|| ApiError::not_found("Juridiction introuvable dans l'annuaire du cabinet"))?;
     let genre: String = row
         .try_get("organisme_genre")
         .map_err(|_| ApiError::internal("genre"))?;
