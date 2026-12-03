@@ -1705,6 +1705,62 @@
         ]
       }
     },
+    "/contacts/{contact_id}/capital-etats": {
+      "post": {
+        "tags": [
+          "contacts"
+        ],
+        "operationId": "creer_etat_capital",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerEtatCapitalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "État du capital créé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EtatCapitalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/contacts/{contact_id}/chambres": {
       "post": {
         "tags": [
@@ -2316,6 +2372,108 @@
           },
           "409": {
             "description": "Identifiant déjà utilisé par une autre note",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/contacts/{contact_id}/participation-groupes": {
+      "post": {
+        "tags": [
+          "contacts"
+        ],
+        "operationId": "creer_groupe_participation",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerGroupeParticipationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Groupe créé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupeParticipationResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/contacts/{contact_id}/participations": {
+      "post": {
+        "tags": [
+          "contacts"
+        ],
+        "operationId": "creer_participation",
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerParticipationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Participation créée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParticipationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Excédent ou refus",
             "content": {
               "application/json": {
                 "schema": {
@@ -8176,6 +8334,31 @@
           }
         }
       },
+      "CategorieTitresRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "libelle",
+          "nombre_titres"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "libelle": {
+            "type": "string"
+          },
+          "nombre_titres": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "voix_par_titre": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "ChambreResponse": {
         "type": "object",
         "required": [
@@ -9538,6 +9721,54 @@
           }
         }
       },
+      "CreerEtatCapitalRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "date_effet",
+          "montant_centimes",
+          "nature_titres",
+          "categories",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "capital_variable": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CategorieTitresRequest"
+            }
+          },
+          "date_effet": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "monnaie": {
+            "type": "string"
+          },
+          "montant_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nature_titres": {
+            "type": "string"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CreerFactureRequest": {
         "type": "object",
         "required": [
@@ -9589,6 +9820,35 @@
               "null"
             ],
             "description": "professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : celui de la fiche du client si\n`contact_id` est donné (un type différent est refusé), sinon professionnel. À la validation, il doit être\ncelui de la fiche du client."
+          }
+        }
+      },
+      "CreerGroupeParticipationRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "genre",
+          "nombre_titres",
+          "categorie_libelle",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "categorie_libelle": {
+            "type": "string"
+          },
+          "genre": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "nombre_titres": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -9840,6 +10100,72 @@
           },
           "texte": {
             "type": "string"
+          }
+        }
+      },
+      "CreerParticipationRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "detenteur_id",
+          "categorie_libelle",
+          "nombre_titres",
+          "mode",
+          "date_entree",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "categorie_libelle": {
+            "type": "string"
+          },
+          "date_entree": {
+            "type": "string"
+          },
+          "date_sortie": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detenteur_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupe_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "nombre_titres": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origine": {
+            "type": "string"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -10648,6 +10974,55 @@
           }
         }
       },
+      "EtatCapitalResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "societe_id",
+          "date_effet",
+          "montant_centimes",
+          "monnaie",
+          "capital_variable",
+          "nature_titres",
+          "revision"
+        ],
+        "properties": {
+          "capital_variable": {
+            "type": "boolean"
+          },
+          "date_effet": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "monnaie": {
+            "type": "string"
+          },
+          "montant_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nature_titres": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "societe_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "FactureResponse": {
         "type": "object",
         "required": [
@@ -10913,6 +11288,41 @@
           },
           "idempotence_cle": {
             "type": "string"
+          }
+        }
+      },
+      "GroupeParticipationResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "societe_id",
+          "genre",
+          "nombre_titres",
+          "categorie_libelle",
+          "revision"
+        ],
+        "properties": {
+          "categorie_libelle": {
+            "type": "string"
+          },
+          "genre": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nombre_titres": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "societe_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -11956,6 +12366,63 @@
           "revision": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ParticipationResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "societe_id",
+          "detenteur_id",
+          "categorie_libelle",
+          "nombre_titres",
+          "mode",
+          "date_entree",
+          "revision"
+        ],
+        "properties": {
+          "categorie_libelle": {
+            "type": "string"
+          },
+          "date_entree": {
+            "type": "string"
+          },
+          "date_sortie": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detenteur_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupe_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "nombre_titres": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "societe_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

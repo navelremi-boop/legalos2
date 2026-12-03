@@ -24,9 +24,15 @@ export type LigneIntervenant = {
   rattache_a: string;
 };
 
-export type DonneesFusion = Readonly<Record<string, string | readonly LigneIntervenant[]>>;
+/** Ligne générique d'une boucle de fusion (intervenants, associés…). */
+export type LigneBoucleFusion = Readonly<Record<string, string>>;
 
+export type DonneesFusion = Readonly<Record<string, string | readonly LigneBoucleFusion[]>>;
+
+/** Champs exigés s'ils figurent dans le modèle, pour les boucles d'intervenants. */
 const CHAMPS_BOUCLE_OBLIGATOIRES = ["nom", "designation", "adresse"] as const;
+/** Champs exigés pour la boucle `{#associes}`. */
+const CHAMPS_ASSOCIES_OBLIGATOIRES = ["nom", "titres", "pourcentage", "mode"] as const;
 
 const STYLES_LIVRES =
   '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:styleId="Normal" w:type="paragraph"><w:name w:val="Normal"/><w:rPr><w:sz w:val="22"/></w:rPr></w:style></w:styles>';
@@ -113,10 +119,12 @@ export function champsManquants(balises: readonly string[], donnees: DonneesFusi
       manquants.push(boucle.nom);
       continue;
     }
-    for (const ligne of lignes as readonly LigneIntervenant[]) {
-      for (const champ of CHAMPS_BOUCLE_OBLIGATOIRES) {
+    const obligatoires =
+      boucle.nom === "associes" ? CHAMPS_ASSOCIES_OBLIGATOIRES : CHAMPS_BOUCLE_OBLIGATOIRES;
+    for (const ligne of lignes as readonly LigneBoucleFusion[]) {
+      for (const champ of obligatoires) {
         if (!boucle.champs.includes(champ)) continue;
-        const valeur = ligne[champ];
+        const valeur = ligne[champ] ?? "";
         if (valeur.trim() === "") manquants.push(`${boucle.nom}.${champ}`);
       }
     }

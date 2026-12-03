@@ -21,6 +21,9 @@ Les délimiteurs sont `{` et `}`. Le préfixe `{@rawXml}` est réservé à une i
 | `instance_precedente_nom` | Nom de la juridiction de l'instance immédiatement précédente (ordre − 1). |
 | `instance_precedente_rg` | Numéro RG de cette instance précédente. |
 | `instance_precedente_decision` | Nature et date de la décision de l'instance précédente (« jugement du 12 juin 2026 »). |
+| `societe_capital` | Capital social de la personne morale à la date de génération (ou à une date choisie), libellé « au capital de … ». |
+| `societe_titres` | Nombre total de titres de l'état du capital applicable à cette date. |
+| Boucle `{#associes}` | Associés à cette date : `{nom}`, `{titres}`, `{pourcentage}`, `{mode}` (pleine propriété, nue-propriété…). |
 
 ## Désignation dans les actes
 

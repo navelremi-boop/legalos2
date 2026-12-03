@@ -404,6 +404,22 @@ export interface paths {
         patch: operations["patch_contact"];
         trace?: never;
     };
+    "/contacts/{contact_id}/capital-etats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_etat_capital"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/contacts/{contact_id}/chambres": {
         parameters: {
             query?: never;
@@ -542,6 +558,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["creer_note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/contacts/{contact_id}/participation-groupes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_groupe_participation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/contacts/{contact_id}/participations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_participation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1996,6 +2044,15 @@ export interface components {
             slug: string;
             totp_obligatoire: boolean;
         };
+        CategorieTitresRequest: {
+            /** Format: uuid */
+            id: string;
+            libelle: string;
+            /** Format: int64 */
+            nombre_titres: number;
+            /** Format: int32 */
+            voix_par_titre?: number;
+        };
         ChambreResponse: {
             /** Format: uuid */
             contact_id: string;
@@ -2374,6 +2431,19 @@ export interface components {
             origine_message_id?: string | null;
             references?: string[];
         };
+        CreerEtatCapitalRequest: {
+            capital_variable?: boolean;
+            categories: components["schemas"]["CategorieTitresRequest"][];
+            date_effet: string;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            monnaie?: string;
+            /** Format: int64 */
+            montant_centimes: number;
+            nature_titres: string;
+            source?: string | null;
+        };
         CreerFactureRequest: {
             /**
              * Format: uuid
@@ -2400,6 +2470,15 @@ export interface components {
              *     celui de la fiche du client.
              */
             type_client?: string | null;
+        };
+        CreerGroupeParticipationRequest: {
+            categorie_libelle: string;
+            genre: string;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            /** Format: int64 */
+            nombre_titres: number;
         };
         CreerInstanceRequest: {
             acte_saisine?: string | null;
@@ -2467,6 +2546,24 @@ export interface components {
             id: string;
             idempotence_cle: string;
             texte: string;
+        };
+        CreerParticipationRequest: {
+            categorie_libelle: string;
+            date_entree: string;
+            date_sortie?: string | null;
+            /** Format: uuid */
+            detenteur_id: string;
+            /** Format: uuid */
+            groupe_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            mode: string;
+            /** Format: int64 */
+            nombre_titres: number;
+            note?: string | null;
+            origine?: string;
+            source?: string | null;
         };
         CreerPartieRequest: {
             /** Format: uuid */
@@ -2707,6 +2804,21 @@ export interface components {
             /** Format: int64 */
             montant_centimes: number;
         };
+        EtatCapitalResponse: {
+            capital_variable: boolean;
+            date_effet: string;
+            /** Format: uuid */
+            id: string;
+            monnaie: string;
+            /** Format: int64 */
+            montant_centimes: number;
+            nature_titres: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uuid */
+            societe_id: string;
+            source?: string | null;
+        };
         FactureResponse: {
             /** @description Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon. */
             date_echeance?: string | null;
@@ -2772,6 +2884,18 @@ export interface components {
             absorbee_id: string;
             champs_absorbes: string[];
             idempotence_cle: string;
+        };
+        GroupeParticipationResponse: {
+            categorie_libelle: string;
+            genre: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            nombre_titres: number;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uuid */
+            societe_id: string;
         };
         HealthResponse: {
             status: string;
@@ -3100,6 +3224,24 @@ export interface components {
             referentiel_id: string;
             /** Format: int64 */
             revision: number;
+        };
+        ParticipationResponse: {
+            categorie_libelle: string;
+            date_entree: string;
+            date_sortie?: string | null;
+            /** Format: uuid */
+            detenteur_id: string;
+            /** Format: uuid */
+            groupe_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            mode: string;
+            /** Format: int64 */
+            nombre_titres: number;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uuid */
+            societe_id: string;
         };
         PartieDetailResponse: {
             /** Format: uuid */
@@ -4903,6 +5045,41 @@ export interface operations {
             };
         };
     };
+    creer_etat_capital: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerEtatCapitalRequest"];
+            };
+        };
+        responses: {
+            /** @description État du capital créé */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtatCapitalResponse"];
+                };
+            };
+            /** @description Refus */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     creer_chambre: {
         parameters: {
             query?: never;
@@ -5325,6 +5502,67 @@ export interface operations {
             };
             /** @description Identifiant déjà utilisé par une autre note */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    creer_groupe_participation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerGroupeParticipationRequest"];
+            };
+        };
+        responses: {
+            /** @description Groupe créé */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupeParticipationResponse"];
+                };
+            };
+        };
+    };
+    creer_participation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerParticipationRequest"];
+            };
+        };
+        responses: {
+            /** @description Participation créée */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParticipationResponse"];
+                };
+            };
+            /** @description Excédent ou refus */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

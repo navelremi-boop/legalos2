@@ -328,6 +328,51 @@ async fn reporter_references(
     .execute(&mut **tx)
     .await
     .map_err(|_| ApiError::internal("notes"))?;
+    // Structures et capital : états, groupes et participations suivent la fiche conservée.
+    sqlx::query(
+        "UPDATE capital_etats SET societe_id = $1 WHERE societe_id = $2 AND cabinet_id = $3",
+    )
+    .bind(conservee)
+    .bind(absorbee)
+    .bind(cabinet_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("capital_etats"))?;
+    sqlx::query(
+        "UPDATE participation_groupes SET societe_id = $1 WHERE societe_id = $2 AND cabinet_id = $3",
+    )
+    .bind(conservee)
+    .bind(absorbee)
+    .bind(cabinet_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("participation_groupes"))?;
+    sqlx::query(
+        "UPDATE participations SET societe_id = $1 WHERE societe_id = $2 AND cabinet_id = $3",
+    )
+    .bind(conservee)
+    .bind(absorbee)
+    .bind(cabinet_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("participations société"))?;
+    sqlx::query(
+        "UPDATE participations SET detenteur_id = $1 WHERE detenteur_id = $2 AND cabinet_id = $3 AND societe_id <> $1",
+    )
+    .bind(conservee)
+    .bind(absorbee)
+    .bind(cabinet_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("participations détenteur"))?;
+    sqlx::query(
+        "DELETE FROM participations WHERE detenteur_id = societe_id AND cabinet_id = $1 AND (detenteur_id = $2 OR societe_id = $2)",
+    )
+    .bind(cabinet_id)
+    .bind(conservee)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("participations auto"))?;
     sqlx::query(
         r#"
         UPDATE contact_liens

@@ -46,6 +46,14 @@ import {
   type ChambreServiceLue,
 } from "@/contacts/FicheChambresServices";
 import { creerChambreContact } from "@/contacts/ecrireChambre";
+import { FicheParticipations, FicheStructure } from "@/contacts/FicheStructure";
+import { lireCapitalLocal, type CapitalLocal } from "@/contacts/lireCapital";
+import {
+  liensAssociesDerives,
+  type EtatCapital,
+  type GroupeParticipation,
+  type Participation,
+} from "@/contacts/capital";
 import { designationActe, accordDe } from "@/contacts/designation";
 import { ecrireCoordonnee, type GenreCoordonnee, type UsageCoordonnee } from "@/contacts/ecrireCoordonnee";
 import { avecCommune, communesDuCode, estAdresseFrance } from "@/contacts/codesPostaux";
@@ -181,6 +189,11 @@ export function Contacts({
   const [coordsSync, setCoordsSync] = useState<CoordonneeLue[]>(() => [...(coordonneesFixes ?? [])]);
   const [liensSync, setLiensSync] = useState<LienAffiche[]>([]);
   const [chambresSync, setChambresSync] = useState<ChambreServiceLue[]>([]);
+  const [capitalSync, setCapitalSync] = useState<CapitalLocal>({
+    etats: [] as EtatCapital[],
+    groupes: [] as GroupeParticipation[],
+    participations: [] as Participation[],
+  });
   const [filtre, setFiltre] = useState<FiltreContacts>("tous");
   const [recherche, setRecherche] = useState("");
   const [selection, setSelection] = useState<string | null>(selectionInitiale ?? null);
@@ -229,18 +242,22 @@ export function Contacts({
     const charger = () => {
       void (async () => {
         try {
-          const [annuaire, comptesDossiers] = await Promise.all([
+          const [annuaire, comptesDossiers, capital] = await Promise.all([
             lireAnnuaireLocal(),
             compterDossiersParContact(),
+            lireCapitalLocal().catch(
+              (): CapitalLocal => ({ etats: [], groupes: [], participations: [] }),
+            ),
           ]);
           if (ignore) return;
-          const lue = empreinte([annuaire, [...comptesDossiers]]);
+          const lue = empreinte([annuaire, [...comptesDossiers], capital]);
           if (lue === derniereEmpreinte) return;
           derniereEmpreinte = lue;
           setCoordsSync(annuaire.coordonnees);
           setLiensSync(annuaire.liens);
           setLignesSync(annuaire.contacts);
           setChambresSync(annuaire.chambresServices);
+          setCapitalSync(capital);
           setDossiersParContactSync(comptesDossiers);
         } catch {
           if (!ignore) setLignesSync([]);
@@ -265,7 +282,7 @@ export function Contacts({
   const liens = useMemo(() => {
     const base = liensFixes ?? liensSync;
     const tous = [...base, ...liensAjoutes.filter((ajoute) => !base.some((lien) => lien.id === ajoute.id))];
-    return tous.map((lien) => {
+    const manuels = tous.map((lien) => {
       const modifie = liensModifies[lien.id];
       if (modifie === undefined) return lien;
       return {
@@ -275,7 +292,27 @@ export function Contacts({
         source: modifie.source === undefined ? lien.source : modifie.source,
       };
     });
-  }, [liensFixes, liensSync, liensAjoutes, liensModifies]);
+    const aujourdhui = new Date().toISOString().slice(0, 10);
+    const derives = liensAssociesDerives({
+      participations: capitalSync.participations,
+      aDate: aujourdhui,
+      contacts: (lignes ?? []).map((c) => ({
+        id: c.id,
+        nom: c.nom,
+        civilite: c.civilite,
+        prenoms: c.prenoms,
+      })),
+    }).filter(
+      (derive) =>
+        !manuels.some(
+          (lien) =>
+            lien.typeLien === "associe" &&
+            ((lien.sourceId === derive.sourceId && lien.cibleId === derive.cibleId) ||
+              (lien.sourceId === derive.cibleId && lien.cibleId === derive.sourceId)),
+        ),
+    );
+    return [...manuels, ...derives];
+  }, [liensFixes, liensSync, liensAjoutes, liensModifies, capitalSync.participations, lignes]);
 
   const comptes = useMemo(() => compteursFiltres(lignes ?? []), [lignes]);
   const corpsParId = useMemo(() => {
@@ -479,9 +516,18 @@ export function Contacts({
           factures: historique.factures.length,
           mails: historique.mails.length,
         };
+  const detientParticipations =
+    choisi !== null &&
+    capitalSync.participations.some(
+      (p) =>
+        p.detenteurId === choisi.id &&
+        (p.dateSortie === null || p.dateSortie > new Date().toISOString().slice(0, 10)),
+    );
   const onglets = ongletsFiche(compteursOnglets, {
     organisme: choisi !== null && estOrganisme(choisi),
     juridiction: choisi?.organismeGenre === "juridiction",
+    morale: choisi !== null && !estOrganisme(choisi) && choisi.nature === "morale",
+    participations: detientParticipations,
   });
   // Un onglet qui disparaît (plus aucune facture) ramène à Général.
   const onglet = onglets.some((entree) => entree.id === ongletChoisi) ? ongletChoisi : "general";
@@ -892,6 +938,48 @@ export function Contacts({
                               setRechargement((n) => n + 1);
                             }
                       }
+                    />
+                  ) : onglet === "structure" ? (
+                    <>
+                      <FicheStructure
+                        societeId={choisi.id}
+                        contacts={lignes ?? []}
+                        etats={capitalSync.etats}
+                        groupes={capitalSync.groupes}
+                        participations={capitalSync.participations}
+                        aujourdhui={new Date().toISOString().slice(0, 10)}
+                        onOuvrir={(id) => {
+                          setSelection(id);
+                          setOnglet("general");
+                        }}
+                      />
+                      {detientParticipations ? (
+                        <FicheParticipations
+                          detenteurId={choisi.id}
+                          contacts={lignes ?? []}
+                          etats={capitalSync.etats}
+                          groupes={capitalSync.groupes}
+                          participations={capitalSync.participations}
+                          aujourdhui={new Date().toISOString().slice(0, 10)}
+                          onOuvrir={(id) => {
+                            setSelection(id);
+                            setOnglet("structure");
+                          }}
+                        />
+                      ) : null}
+                    </>
+                  ) : onglet === "participations" ? (
+                    <FicheParticipations
+                      detenteurId={choisi.id}
+                      contacts={lignes ?? []}
+                      etats={capitalSync.etats}
+                      groupes={capitalSync.groupes}
+                      participations={capitalSync.participations}
+                      aujourdhui={new Date().toISOString().slice(0, 10)}
+                      onOuvrir={(id) => {
+                        setSelection(id);
+                        setOnglet("structure");
+                      }}
                     />
                   ) : onglet === "dossiers" ||
                     onglet === "factures" ||

@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
 import { lireAttente, memoriserAttente, oublierAttente, type DepotEnAttente } from "@/modeles/attenteDepot";
 import { champsAnnuaireFusion } from "@/modeles/champsFusionAnnuaire";
+import { champsCapitalFusion } from "@/modeles/champsFusionCapital";
 import { champsInstancesFusion } from "@/modeles/champsFusionInstances";
+import { lireCapitalLocal } from "@/contacts/lireCapital";
 import { DepotDiffere, empreinteSha256, verserDocument } from "@/modeles/depotCabinet";
 import {
   balisesResiduelles,
@@ -47,7 +49,7 @@ async function donneesDossier(dossierId: string): Promise<{
     "SELECT nom FROM parties WHERE dossier_id = ? AND role = 'client' ORDER BY cree_le LIMIT 1",
     [dossierId],
   );
-  const annuaire = await lireAnnuaireLocal();
+  const [annuaire, capital] = await Promise.all([lireAnnuaireLocal(), lireCapitalLocal()]);
   const parties = await database.getAll<{ role: string; contact_id: string | null }>(
     "SELECT role, contact_id FROM parties WHERE dossier_id = ? ORDER BY cree_le",
     [dossierId],
@@ -97,6 +99,20 @@ async function donneesDossier(dossierId: string): Promise<{
         contacts: annuaire.contacts,
         liens: annuaire.liens,
       }),
+      ...(() => {
+        const clientId = parties.find((p) => p.role === "client")?.contact_id;
+        if (clientId === null || clientId === undefined) {
+          return { societe_capital: "", societe_titres: "", associes: [] as const };
+        }
+        return champsCapitalFusion({
+          societeId: clientId,
+          aDate: new Date().toISOString().slice(0, 10),
+          contacts: annuaire.contacts,
+          etats: capital.etats,
+          groupes: capital.groupes,
+          participations: capital.participations,
+        });
+      })(),
       ...champsInstancesFusion({
         instances: instances.map((ligne) => ({
           ordre: ligne.ordre,

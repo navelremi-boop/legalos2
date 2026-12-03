@@ -153,6 +153,8 @@ export const FILTRES_CONTACTS: { id: FiltreContacts; label: string }[] = [
 
 export type OngletFicheContact =
   | "general"
+  | "structure"
+  | "participations"
   | "chambres"
   | "liens"
   | "dossiers"
@@ -162,6 +164,8 @@ export type OngletFicheContact =
 
 export const ONGLETS_FICHE: { id: OngletFicheContact; label: string }[] = [
   { id: "general", label: "Général" },
+  { id: "structure", label: "Structure" },
+  { id: "participations", label: "Participations" },
   { id: "chambres", label: "Chambres et services" },
   { id: "liens", label: "Liens" },
   { id: "dossiers", label: "Dossiers" },
@@ -199,12 +203,27 @@ export function libelleRessort(codes: string[]): string | null {
  */
 export function ongletsFiche(
   compteurs: Partial<Record<OngletFicheContact, number>>,
-  options?: { organisme?: boolean; juridiction?: boolean },
+  options?: {
+    organisme?: boolean;
+    juridiction?: boolean;
+    /** Personne morale : onglet Structure. */
+    morale?: boolean;
+    /** Afficher Participations (détenteur ou société avec participations détenues). */
+    participations?: boolean;
+  },
 ): { id: OngletFicheContact; label: string }[] {
   return ONGLETS_FICHE.filter((entree) => {
     if (entree.id === "factures") {
       if (options?.organisme) return false;
       return (compteurs.factures ?? 0) > 0;
+    }
+    if (entree.id === "structure") {
+      if (options?.organisme) return false;
+      return options?.morale === true;
+    }
+    if (entree.id === "participations") {
+      if (options?.organisme) return false;
+      return options?.participations === true;
     }
     if (options?.organisme) {
       if (entree.id === "liens" || entree.id === "mails") return false;

@@ -663,3 +663,11 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Contrôleur Juridictions : VALIDÉ sur 8f3c823 (18532dab). CI 47176450726 success 7/7. Captures Instances avec saisine/décision. B9 : le commandement valide sur son écran.
 
 **État de session.** Fait : jalon Juridictions VALIDÉ. En cours : coche plan:. Prochaine action : Structures et capital.
+
+2026-12-03 - Structures et capital : démarré. Inventaire : maquette dans prototype-contacts.html ; tables capital_etats/categories_titres/participations, capital.ts, recette et sync absents. Migration `072_structures_capital.sql` posée. Lots serveur (API/sync/fusion) et module `capital.ts` lancés en parallèle.
+
+**État de session.** Fait : Juridictions coché (`9b4942d`). En cours : Structures et capital. Prochaine action : revue des lots serveur et capital.ts, puis UI Structure/Participations et recette.
+
+2026-12-03 - Structures et capital, lot fondations : migration 072 ; `capital.ts` + 8 tests ; FicheStructure/Participations ; AppSchema + sync streams ; API `capital.rs` + routes créer état/participation/groupe ; fusion reporte capital ; OpenAPI régénéré. Reste : écritures hors ligne poste, contrôle associé dérivé, recette `structures-capital.mjs`, captures, tests d'intégration API.
+
+**État de session.** Fait : fondations Structures (migration, calculs, UI lecture, API création, sync). En cours : Structures et capital. Prochaine action : commit du lot, puis écritures locales + recette.

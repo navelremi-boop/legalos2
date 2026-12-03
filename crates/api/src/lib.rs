@@ -1,5 +1,6 @@
 pub mod actions_messages;
 pub mod auth;
+pub mod capital;
 pub mod config;
 pub mod conflits;
 pub mod db;

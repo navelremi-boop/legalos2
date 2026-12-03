@@ -268,10 +268,78 @@ const contacts = new Table(
     fusionnee_dans: column.text,
     source_import: column.text,
     importe_le: column.text,
+    regime_vote: column.text,
+    regime_vote_texte: column.text,
     revision: column.integer,
     cree_le: column.text,
   },
   { indexes: { cabinet: ["cabinet_id"] } },
+);
+
+/** États datés du capital d'une personne morale. */
+const capitalEtats = new Table(
+  {
+    cabinet_id: column.text,
+    societe_id: column.text,
+    date_effet: column.text,
+    montant_centimes: column.integer,
+    monnaie: column.text,
+    capital_variable: column.integer,
+    nature_titres: column.text,
+    source: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { societe: ["societe_id"] } },
+);
+
+/** Catégories de titres d'un état du capital. */
+const categoriesTitres = new Table(
+  {
+    cabinet_id: column.text,
+    capital_etat_id: column.text,
+    libelle: column.text,
+    nombre_titres: column.integer,
+    voix_par_titre: column.integer,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { etat: ["capital_etat_id"] } },
+);
+
+/** Groupe de démembrement ou d'indivision. */
+const participationGroupes = new Table(
+  {
+    cabinet_id: column.text,
+    societe_id: column.text,
+    genre: column.text,
+    nombre_titres: column.integer,
+    categorie_libelle: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { societe: ["societe_id"] } },
+);
+
+/** Participations au capital. */
+const participations = new Table(
+  {
+    cabinet_id: column.text,
+    societe_id: column.text,
+    detenteur_id: column.text,
+    categorie_libelle: column.text,
+    nombre_titres: column.integer,
+    mode: column.text,
+    groupe_id: column.text,
+    date_entree: column.text,
+    date_sortie: column.text,
+    origine: column.text,
+    source: column.text,
+    note: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { societe: ["societe_id"], detenteur: ["detenteur_id"] } },
 );
 
 /** Chambres d'une juridiction (couche cabinet). */
@@ -653,6 +721,10 @@ export const AppSchema = new Schema({
   contacts,
   contact_coordonnees: contactCoordonnees,
   contact_liens: contactLiens,
+  capital_etats: capitalEtats,
+  categories_titres: categoriesTitres,
+  participation_groupes: participationGroupes,
+  participations,
   contact_chambres: contactChambres,
   contact_services: contactServices,
   contact_noms_historiques: contactNomsHistoriques,

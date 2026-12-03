@@ -187,7 +187,23 @@ streams:
 
   contacts_cabinet:
     auto_subscribe: true
-    query: SELECT id, cabinet_id, nature, nature_annuaire, nom, siren, numero_tva, type_client, civilite, accord, prenoms, nom_naissance, date_naissance, lieu_naissance, nationalite, profession, situation_familiale, forme, capital_centimes, monnaie, greffe_rcs, activite, profession_reglementee, barreau, toque, specialite, cour_appel, organisme_genre, organisme_type, referentiel_id, nom_brut, adresse_brute, adresse_normalisee, horaires_bruts, horaires_phrase, telephone_public, email_public, site_public, code_insee_siege, codes_insee_ressort::text AS codes_insee_ressort, cour_appel_ressort_id, statut_referentiel, designation_proposee, designation_etat, designation_auteur_id, designation_le::text AS designation_le, CAST(a_completer AS INTEGER) AS a_completer, CAST(archivee AS INTEGER) AS archivee, fusionnee_dans, source_import, importe_le::text AS importe_le, revision, cree_le::text AS cree_le FROM contacts WHERE cabinet_id::text = auth.parameter('cabinet_id')
+    query: SELECT id, cabinet_id, nature, nature_annuaire, nom, siren, numero_tva, type_client, civilite, accord, prenoms, nom_naissance, date_naissance, lieu_naissance, nationalite, profession, situation_familiale, forme, capital_centimes, monnaie, greffe_rcs, activite, profession_reglementee, barreau, toque, specialite, cour_appel, organisme_genre, organisme_type, referentiel_id, nom_brut, adresse_brute, adresse_normalisee, horaires_bruts, horaires_phrase, telephone_public, email_public, site_public, code_insee_siege, codes_insee_ressort::text AS codes_insee_ressort, cour_appel_ressort_id, statut_referentiel, designation_proposee, designation_etat, designation_auteur_id, designation_le::text AS designation_le, CAST(a_completer AS INTEGER) AS a_completer, CAST(archivee AS INTEGER) AS archivee, fusionnee_dans, source_import, importe_le::text AS importe_le, regime_vote, regime_vote_texte, revision, cree_le::text AS cree_le FROM contacts WHERE cabinet_id::text = auth.parameter('cabinet_id')
+
+  capital_etats_cabinet:
+    auto_subscribe: true
+    query: SELECT id, cabinet_id, societe_id, date_effet::text AS date_effet, montant_centimes, monnaie, CAST(capital_variable AS INTEGER) AS capital_variable, nature_titres, source, revision, cree_le::text AS cree_le FROM capital_etats WHERE cabinet_id::text = auth.parameter('cabinet_id')
+
+  categories_titres_cabinet:
+    auto_subscribe: true
+    query: SELECT id, cabinet_id, capital_etat_id, libelle, nombre_titres, voix_par_titre, revision, cree_le::text AS cree_le FROM categories_titres WHERE cabinet_id::text = auth.parameter('cabinet_id')
+
+  participation_groupes_cabinet:
+    auto_subscribe: true
+    query: SELECT id, cabinet_id, societe_id, genre, nombre_titres, categorie_libelle, revision, cree_le::text AS cree_le FROM participation_groupes WHERE cabinet_id::text = auth.parameter('cabinet_id')
+
+  participations_cabinet:
+    auto_subscribe: true
+    query: SELECT id, cabinet_id, societe_id, detenteur_id, categorie_libelle, nombre_titres, mode, groupe_id, date_entree::text AS date_entree, date_sortie::text AS date_sortie, origine, source, note, revision, cree_le::text AS cree_le FROM participations WHERE cabinet_id::text = auth.parameter('cabinet_id')
 
   contact_chambres_cabinet:
     auto_subscribe: true

@@ -3640,6 +3640,49 @@
     background: var(--feuille-2);
   }
 
+  /* --- Structure du capital --- */
+  .st-cap .lbl {
+    display: block;
+    font-size: 11px;
+    color: var(--graphite);
+    margin-bottom: 4px;
+  }
+
+  .st-corps .leg {
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .st-corps .leg th,
+  .st-corps .leg td {
+    text-align: left;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--filet);
+  }
+
+  .st-corps .leg th {
+    color: var(--graphite);
+    font-weight: 600;
+  }
+
+  .vide-f {
+    padding: 24px 8px;
+    color: var(--graphite);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .vide-f b {
+    display: block;
+    color: var(--encre);
+    margin-bottom: 6px;
+  }
+
+  .sec-t {
+    font-weight: 700;
+    margin: 16px 0 8px;
+  }
+
   .contacts-actions-secondaires {
     display: flex;
     flex-wrap: wrap;

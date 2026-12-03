@@ -4,6 +4,7 @@ pub mod auth;
 pub mod boites;
 pub mod brouillons;
 pub mod cabinets;
+pub mod capital;
 pub mod collaborateurs;
 pub mod connexion_boites;
 pub mod contact_notes;
@@ -75,6 +76,18 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/contacts/{contact_id}/liens", post(contacts::creer_lien))
         .route("/contact-liens/{lien_id}", patch(contacts::patch_lien))
+        .route(
+            "/contacts/{contact_id}/capital-etats",
+            post(capital::creer_etat_capital),
+        )
+        .route(
+            "/contacts/{contact_id}/participations",
+            post(capital::creer_participation),
+        )
+        .route(
+            "/contacts/{contact_id}/participation-groupes",
+            post(capital::creer_groupe_participation),
+        )
         .route(
             "/contacts/{contact_id}/notes",
             post(contact_notes::creer_note),
