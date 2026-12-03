@@ -615,3 +615,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - s9-poste-tauri exit 0 (LEGALOS_INSTANCE_URL=8188, LEGALOS_PSQL_CONTENEUR=legalos-demo-postgres-1) ; saisie identité inclut le taux de TVA ; reset identité avant saisie pour rejouer après s9-factures.
 
 **État de session.** Fait : Docker OK ; preuves TVA (API + s9-factures + s9-poste) vertes ; correctifs de recette s9-poste. En cours : commit recettes, contrôleur J8. Prochaine action : contrôleur borné J8, puis CI et coche plan:.
+2026-12-03 - s9-poste-tauri exit 0 (LEGALOS_INSTANCE_URL=8188, LEGALOS_PSQL_CONTENEUR=legalos-demo-postgres-1) ; saisie identité inclut le taux de TVA ; reset identité avant saisie pour rejouer après s9-factures.
+
+**État de session.** Fait : Docker OK ; preuves TVA (API + s9-factures + s9-poste) vertes ; correctifs de recette s9-poste. En cours : commit recettes, contrôleur J8. Prochaine action : contrôleur borné J8, puis CI et coche plan:.
