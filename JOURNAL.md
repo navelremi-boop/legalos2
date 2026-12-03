@@ -703,3 +703,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Contrôleur Structures VALIDÉ (b0879488) sur 3d2c818, CI 47208737295. Complément mouvements datés 56ccf65 (liste + atténuation, jetons part/gris-pale). Coche plan:.
 
 **État de session.** Fait : Structures VALIDÉ et coché. En cours : Diligences. Prochaine action : inventaire Diligences (migration, types, calculs, intercalaire), sans anticiper Conventions.
+2026-12-03 - Diligences démarré : migration 073 (types_diligence + diligences), calculs.ts 10/10, intercalaire standard. Reste : API/sync, UI intercalaire, reprise temps, recette.
+
+**État de session.** Fait : Structures coché ; fondations Diligences poussées. En cours : Diligences. Prochaine action : API diligences + AppSchema/sync, sans anticiper Conventions.
