@@ -727,3 +727,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Diligences: DELETE et POST deplacer (F13 taux dossier/cabinet, journal_modifications). sans-bouchon saisie UTC OK (a91d3f4).
 
 **Etat de session.** Fait: preparer-facture + delete/deplacer API. En cours: Diligences. Prochaine action: recette diligences.mjs + captures.
+
+2026-12-03 - Diligences: rebuild API demo (073-074) puis LEGALOS_SKIP_TAURI=1 node tests/recette/diligences.mjs.
+2026-12-03 - Diligences: preparer-facture 500 — brouillon_id FK vers brouillons_facture ; migration 075 vers factures ; rebuild API demo.

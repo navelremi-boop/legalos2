@@ -1,0 +1,336 @@
+#!/usr/bin/env node
+/**
+ * Diligences — API (Postgres réel) puis app Tauri optionnelle.
+ * Prérequis : pile legalos-demo (Caddy 8188), image API à jour (migrations 073–074+).
+ * LEGALOS_SKIP_TAURI=1 : saute la moitié poste.
+ */
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { creerSession, sleep } from "./lib/poste-session.mjs";
+
+/** Démo (8188) : l'API et le poste Tauri doivent viser la même instance. */
+const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8188";
+process.env.LEGALOS_INSTANCE_URL = instance;
+const api = `${instance.replace(/\/$/, "")}/api`;
+
+function fail(message) {
+  console.error(`diligences: FAIL — ${message}`);
+  process.exit(1);
+}
+
+function ok(etape) {
+  console.log(`diligences: ${etape}`);
+}
+
+function sqlDemo(requete) {
+  const r = spawnSync(
+    "docker",
+    [
+      "compose",
+      "-p",
+      "legalos-demo",
+      "--env-file",
+      ".env.demo",
+      "-f",
+      "instance/docker-compose.yml",
+      "exec",
+      "-T",
+      "postgres",
+      "psql",
+      "-U",
+      "legalos",
+      "-d",
+      "legalos",
+      "-tAc",
+      requete,
+    ],
+    { encoding: "utf8" },
+  );
+  if (r.status !== 0) {
+    fail(`psql: ${(r.stderr || r.stdout || "").slice(0, 300)}`);
+  }
+  return (r.stdout || "").trim();
+}
+
+async function jsonFetch(jeton, chemin, opts = {}) {
+  const reponse = await fetch(`${api}${chemin}`, {
+    ...opts,
+    headers: {
+      authorization: `Bearer ${jeton}`,
+      "content-type": "application/json",
+      ...(opts.headers ?? {}),
+    },
+    signal: AbortSignal.timeout(60_000),
+  });
+  const texte = await reponse.text();
+  let corps = null;
+  try {
+    corps = texte ? JSON.parse(texte) : null;
+  } catch {
+    corps = texte;
+  }
+  return { statut: reponse.status, corps, texte };
+}
+
+async function attendreSante() {
+  for (let i = 0; i < 30; i += 1) {
+    const s = await fetch(`${instance}/health`).catch(() => null);
+    if (s?.ok) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  fail("instance démo injoignable (8188)");
+}
+
+async function creerDossier(jeton, nom) {
+  const id = randomUUID();
+  const r = await jsonFetch(jeton, "/dossiers", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      nom,
+      chemise: "kraft",
+      juridiction: "TJ Paris",
+      numero_rg: `DIL-${id.slice(0, 8)}`,
+      type_dossier: "contentieux",
+      etape: "instruction",
+      restreint: false,
+      idempotence_cle: `dil-d-${id}`,
+    }),
+  });
+  if (r.statut !== 200 && r.statut !== 201) {
+    fail(`création dossier ${nom}: ${r.statut} ${r.texte.slice(0, 200)}`);
+  }
+  return id;
+}
+
+async function main() {
+  await attendreSante();
+  const jeton = await demoAccessToken(api, `dil-${randomUUID().slice(0, 8)}`);
+  const suffixe = randomUUID().slice(0, 8);
+
+  const typeTemps = sqlDemo(
+    `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif LIMIT 1`,
+  );
+  const typeCopies = sqlDemo(
+    `SELECT id FROM types_diligence WHERE code = 'copies' AND actif LIMIT 1`,
+  );
+  const typeRemise = sqlDemo(
+    `SELECT id FROM types_diligence WHERE code = 'remise' AND actif LIMIT 1`,
+  );
+  if (!typeTemps || !typeCopies || !typeRemise) {
+    fail("types_diligence absents (migration 073 non appliquée sur la démo)");
+  }
+
+  const dossierA = await creerDossier(jeton, `Diligences A ${suffixe}`);
+  const dossierB = await creerDossier(jeton, `Diligences B ${suffixe}`);
+  ok("dossiers créés");
+
+  const idTemps = randomUUID();
+  const temps = await jsonFetch(jeton, "/diligences", {
+    method: "POST",
+    body: JSON.stringify({
+      id: idTemps,
+      dossier_id: dossierA,
+      date_diligence: "2026-12-01",
+      type_id: typeTemps,
+      quantite_milli: 90_000,
+      prix_unitaire_centimes: 25_000,
+      description: "Conférence client",
+      idempotence_cle: `dil-t-${idTemps}`,
+    }),
+  });
+  if (temps.statut !== 200) fail(`création temps ${temps.statut} ${temps.texte.slice(0, 200)}`);
+  if (temps.corps?.montant_ht_centimes !== 37_500) {
+    fail(`F0 attendu 37500, reçu ${String(temps.corps?.montant_ht_centimes)}`);
+  }
+  ok("temps passé F0");
+
+  const idCopies = randomUUID();
+  const copies = await jsonFetch(jeton, "/diligences", {
+    method: "POST",
+    body: JSON.stringify({
+      id: idCopies,
+      dossier_id: dossierA,
+      date_diligence: "2026-12-01",
+      type_id: typeCopies,
+      quantite_milli: 240_000,
+      prix_unitaire_centimes: 15,
+      description: "Copies",
+      idempotence_cle: `dil-c-${idCopies}`,
+    }),
+  });
+  if (copies.statut !== 200) fail(`création copies ${copies.statut}`);
+  if (copies.corps?.montant_ht_centimes !== 3_600) {
+    fail(`F11 attendu 3600, reçu ${String(copies.corps?.montant_ht_centimes)}`);
+  }
+  ok("copies F11");
+
+  const idRemise = randomUUID();
+  const remise = await jsonFetch(jeton, "/diligences", {
+    method: "POST",
+    body: JSON.stringify({
+      id: idRemise,
+      dossier_id: dossierA,
+      date_diligence: "2026-12-01",
+      type_id: typeRemise,
+      quantite_milli: 1_000,
+      prix_unitaire_centimes: 5_000,
+      description: "Remise commerciale",
+      idempotence_cle: `dil-r-${idRemise}`,
+    }),
+  });
+  if (remise.statut !== 200) fail(`création remise ${remise.statut}`);
+  if (!(remise.corps?.montant_ht_centimes < 0)) {
+    fail(`remise non négative : ${String(remise.corps?.montant_ht_centimes)}`);
+  }
+  ok("remise négative");
+
+  const patch = await jsonFetch(jeton, `/diligences/${idTemps}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      base_revision: temps.corps.revision,
+      idempotence_cle: `dil-p-${idTemps}`,
+      description: "Conférence client (suite)",
+    }),
+  });
+  if (patch.statut !== 200) fail(`PATCH libre ${patch.statut} ${patch.texte.slice(0, 200)}`);
+  ok("PATCH description libre");
+
+  const idSuppr = randomUUID();
+  const aSuppr = await jsonFetch(jeton, "/diligences", {
+    method: "POST",
+    body: JSON.stringify({
+      id: idSuppr,
+      dossier_id: dossierA,
+      date_diligence: "2026-12-01",
+      type_id: typeCopies,
+      quantite_milli: 10_000,
+      prix_unitaire_centimes: 15,
+      idempotence_cle: `dil-s-${idSuppr}`,
+    }),
+  });
+  if (aSuppr.statut !== 200) fail(`création à supprimer ${aSuppr.statut}`);
+  const del = await jsonFetch(jeton, `/diligences/${idSuppr}`, { method: "DELETE" });
+  if (del.statut !== 200) fail(`DELETE libre ${del.statut} ${del.texte.slice(0, 200)}`);
+  ok("DELETE libre");
+
+  const idMove = randomUUID();
+  const aMove = await jsonFetch(jeton, "/diligences", {
+    method: "POST",
+    body: JSON.stringify({
+      id: idMove,
+      dossier_id: dossierA,
+      date_diligence: "2026-12-01",
+      type_id: typeCopies,
+      quantite_milli: 20_000,
+      prix_unitaire_centimes: 15,
+      idempotence_cle: `dil-m-${idMove}`,
+    }),
+  });
+  if (aMove.statut !== 200) fail(`création à déplacer ${aMove.statut}`);
+  const move = await jsonFetch(jeton, `/diligences/${idMove}/deplacer`, {
+    method: "POST",
+    body: JSON.stringify({
+      dossier_cible_id: dossierB,
+      base_revision: aMove.corps.revision,
+      idempotence_cle: `dil-mv-${idMove}`,
+    }),
+  });
+  if (move.statut !== 200) fail(`déplacer ${move.statut} ${move.texte.slice(0, 200)}`);
+  if (move.corps?.dossier_id !== dossierB) fail("dossier cible non appliqué");
+  ok("déplacer vers autre dossier");
+
+  const prep = await jsonFetch(jeton, "/diligences/preparer-facture", {
+    method: "POST",
+    body: JSON.stringify({
+      id: randomUUID(),
+      dossier_id: dossierA,
+      diligence_ids: [idTemps, idCopies],
+      idempotence_cle: `dil-prep-${suffixe}`,
+    }),
+  });
+  if (prep.statut !== 200) {
+    fail(`preparer-facture ${prep.statut} ${prep.texte.slice(0, 300)}`);
+  }
+  if (!(prep.corps?.diligences_reservees >= 2)) {
+    fail(`réservation insuffisante : ${JSON.stringify(prep.corps)}`);
+  }
+  ok("preparer-facture réserve");
+
+  const patchReserve = await jsonFetch(jeton, `/diligences/${idTemps}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      base_revision: (patch.corps?.revision ?? 1) + 1,
+      idempotence_cle: `dil-pr-${idTemps}`,
+      description: "ne doit pas passer",
+    }),
+  });
+  if (patchReserve.statut !== 409) {
+    fail(`PATCH réservée attendu 409, reçu ${patchReserve.statut}`);
+  }
+  ok("PATCH réservée refusée");
+
+  if (process.env.LEGALOS_SKIP_TAURI === "1") {
+    ok("API seule (SKIP_TAURI)");
+    console.log("diligences: OK");
+    return;
+  }
+
+  const session = creerSession("diligences");
+  const { marque, resetPostes } = session;
+  const posteId = "dil";
+  const port = "9363";
+  resetPostes([posteId]);
+  const { demoEmail, demoPassword, totpSecretB32 } = await import("./lib/demo-auth.mjs");
+  const { child, page } = await session.ouvrirPoste(posteId, port, {
+    email: demoEmail,
+    password: demoPassword,
+    secret: totpSecretB32,
+    nomAppareil: `Diligences ${marque}`,
+    mode: "dev",
+  });
+  try {
+    async function evaluate(expression) {
+      const r = await page.send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      return r?.result?.result?.value;
+    }
+    async function attendre(nom, expression, delaiMs = 60_000) {
+      const debut = Date.now();
+      while (Date.now() - debut < delaiMs) {
+        if (await evaluate(expression)) return;
+        await sleep(400);
+      }
+      fail(`tauri ${nom}`);
+    }
+    await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-compte]"))`);
+    await evaluate(`document.querySelector("[data-testid=nav-dossiers]")?.click()`);
+    await attendre("dossiers", `Boolean(document.querySelector("[data-testid=ecran-dossiers]"))`);
+    await evaluate(`(() => {
+      const ligne = [...document.querySelectorAll("[data-testid=dossiers-ligne], [data-testid=dossier-ligne]")]
+        .find((el) => (el.textContent || "").includes(${JSON.stringify(`Diligences A ${suffixe}`)}));
+      ligne?.click();
+      return Boolean(ligne);
+    })()`);
+    await attendre(
+      "intercalaire diligences",
+      `Boolean(document.querySelector("[data-testid=intercalaire-diligences], [data-testid=diligences-dock]"))`,
+      90_000,
+    );
+    ok("intercalaire Diligences visible (Tauri)");
+  } finally {
+    child.kill();
+    session.fermer();
+  }
+
+  console.log("diligences: OK");
+}
+
+main().catch((err) => {
+  console.error(err);
+  fail(String(err?.message ?? err));
+});
