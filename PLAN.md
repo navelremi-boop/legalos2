@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-03 (**Juridictions et administrations** validé ; jalon en cours : **Structures et capital** ; **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-03 (**Structures et capital** validé ; jalon en cours : **Diligences** ; **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -340,7 +340,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : fiche d'une juridiction (Général, Chambres et services), fiche d'une administration, bloc Instances avec le sélecteur ouvert, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Structures et capital** — § 4.2 n° 2, répartition du capital à date — critères validés par l'architecte le 29/10/2026 — après Juridictions et administrations, avant Diligences
+- [x] **Structures et capital** — VALIDÉ `3d2c818` (contrôleur [rejeu](b0879488-9b6e-4ce0-ba8e-dcb7e30fd913) après refus [2487cf65](2487cf65-cb32-44ef-ac8a-36f705beda9e), CI [47208737295](https://github.com/navelremi-boop/legalos2/actions/runs/47208737295) ; complément mouvements datés `56ccf65`) — § 4.2 n° 2, répartition du capital à date — critères validés par l'architecte le 29/10/2026 — après Juridictions et administrations, avant Diligences
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/structures-capital.mjs` → exit 0 (API, Postgres réel, puis app Tauri) :
       - **États du capital, datés.** Table `capital_etats` : société, date d'effet, montant, monnaie, capital variable (oui ou non), nature des titres (parts sociales ou actions), source. Table `categories_titres` par état : libellé, nombre de titres, voix par titre (0 pour une action sans droit de vote, 2 pour un droit de vote double). Valeur nominale calculée (montant divisé par le nombre total de titres), affichée, jamais saisie.
