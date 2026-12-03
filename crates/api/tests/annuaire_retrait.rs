@@ -67,7 +67,7 @@ async fn un_contact_lie_s_archive_et_un_contact_seul_disparait() {
     .await
     .expect("poste");
     sqlx::query(
-        "INSERT INTO contacts (id, cabinet_id, nature, nom, type_client) VALUES ($1, $3, 'physique', 'Lié', 'particulier'), ($2, $3, 'physique', 'Seul', 'particulier')",
+        "INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client) VALUES ($1, $3, 'physique', 'physique', 'Lié', 'particulier'), ($2, $3, 'physique', 'physique', 'Seul', 'particulier')",
     )
     .bind(lie)
     .bind(seul)
@@ -187,7 +187,7 @@ async fn un_contact_lie_s_archive_et_un_contact_seul_disparait() {
     // Une fiche qui n'a que des notes s'archive : supprimer la fiche perdrait ses notes.
     let avec_notes = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO contacts (id, cabinet_id, nature, nom, type_client, revision) VALUES ($1, $2, 'physique', 'Notes seules', 'particulier', 1)",
+        "INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client, revision) VALUES ($1, $2, 'physique', 'physique', 'Notes seules', 'particulier', 1)",
     )
     .bind(avec_notes)
     .bind(cabinet)

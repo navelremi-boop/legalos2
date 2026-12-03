@@ -69,11 +69,11 @@ async fn la_fusion_deplace_les_references_et_se_rejoue_sans_effet() {
     .expect("poste");
     sqlx::query(
         r#"
-        INSERT INTO contacts (id, cabinet_id, nature, nom, prenoms, type_client, siren)
+        INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, prenoms, type_client, siren)
         VALUES
-            ($1, $4, 'physique', 'Garde', 'Anne', 'particulier', '100000009'),
-            ($2, $4, 'physique', 'Autre', 'Camille', 'particulier', '100 000 009'),
-            ($3, $4, 'morale', 'Tiers', NULL, 'professionnel', NULL)
+            ($1, $4, 'physique', 'physique', 'Garde', 'Anne', 'particulier', '100000009'),
+            ($2, $4, 'physique', 'physique', 'Autre', 'Camille', 'particulier', '100 000 009'),
+            ($3, $4, 'morale', 'morale', 'Tiers', NULL, 'professionnel', NULL)
         "#,
     )
     .bind(conservee)

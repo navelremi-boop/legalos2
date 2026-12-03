@@ -48,9 +48,9 @@ async fn un_import_retient_les_champs_coches_et_consigne_la_source() {
     sqlx::query(
         r#"
         INSERT INTO contacts (
-            id, cabinet_id, nature, nom, type_client, forme, capital_centimes, greffe_rcs
+            id, cabinet_id, nature, nature_annuaire, nom, type_client, forme, capital_centimes, greffe_rcs
         )
-        VALUES ($1, $2, 'morale', 'Ancien nom', 'professionnel', 'ancienne forme', 1000000, 'RCS de Lyon')
+        VALUES ($1, $2, 'morale', 'morale', 'Ancien nom', 'professionnel', 'ancienne forme', 1000000, 'RCS de Lyon')
         "#,
     )
     .bind(contact)
@@ -113,8 +113,8 @@ async fn un_import_retient_les_champs_coches_et_consigne_la_source() {
 
     sqlx::query(
         r#"
-        INSERT INTO contacts (id, cabinet_id, nature, nom, type_client)
-        VALUES ($1, $2, 'morale', 'Nouvelle société', 'professionnel')
+        INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client)
+        VALUES ($1, $2, 'morale', 'morale', 'Nouvelle société', 'professionnel')
         "#,
     )
     .bind(cree)

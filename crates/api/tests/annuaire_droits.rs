@@ -80,7 +80,7 @@ async fn le_poste_b_voit_la_fiche_et_pas_le_dossier_restreint() {
     .await
     .expect("accès");
     sqlx::query(
-        "INSERT INTO contacts (id, cabinet_id, nature, nom, type_client) VALUES ($1, $2, 'morale', 'Société visible', 'professionnel')",
+        "INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client) VALUES ($1, $2, 'morale', 'morale', 'Société visible', 'professionnel')",
     )
     .bind(contact)
     .bind(cabinet)

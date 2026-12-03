@@ -202,7 +202,14 @@ export function demarrerSimulateurDila(opts = {}) {
       const mType = /search\(\s*pivot\s*,\s*"([^"]+)"\s*\)/i.exec(where);
       if (mType) {
         const type = mType[1];
-        filtrées = fiches.filter((f) => f.pivot.includes(`"type_service_local": "${type}"`));
+        filtrées = fiches.filter((f) => {
+          try {
+            const pivots = JSON.parse(f.pivot);
+            return pivots.some((p) => p.type_service_local === type);
+          } catch {
+            return false;
+          }
+        });
       }
       if (/nom\s*=\s*'Cour de cassation'/i.test(where) || /Cour de cassation/i.test(where)) {
         filtrées = [];

@@ -81,8 +81,8 @@ async fn reprise_de_trois_mille_dossiers_est_idempotente() {
     let contact_jean = Uuid::now_v7();
     sqlx::query(
         r#"
-        INSERT INTO contacts (id, cabinet_id, nature, nom, type_client, a_completer, revision)
-        VALUES ($1, $2, 'physique', 'Jean Martin', 'particulier', FALSE, 1)
+        INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client, a_completer, revision)
+        VALUES ($1, $2, 'physique', 'physique', 'Jean Martin', 'particulier', FALSE, 1)
         "#,
     )
     .bind(contact_jean)

@@ -72,7 +72,7 @@ async fn une_qualite_utilisee_s_archive_une_qualite_seule_est_retiree() {
     .await
     .expect("dossier");
     sqlx::query(
-        "INSERT INTO contacts (id, cabinet_id, nature, nom, type_client) VALUES ($1, $2, 'physique', 'Conseil', 'particulier')",
+        "INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client) VALUES ($1, $2, 'physique', 'physique', 'Conseil', 'particulier')",
     )
     .bind(contact)
     .bind(cabinet)

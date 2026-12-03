@@ -280,7 +280,7 @@ async fn cabinet_etranger(pool: &sqlx::PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
     );
     for (id, nature) in [(c1, "physique"), (c2, "morale")] {
         sqlx::query(
-            "INSERT INTO contacts (id, cabinet_id, nature, nom, type_client, revision) VALUES ($1, $2, $3, 'Etranger', 'professionnel', 1)",
+            "INSERT INTO contacts (id, cabinet_id, nature, nature_annuaire, nom, type_client, revision) VALUES ($1, $2, $3, $3, 'Etranger', 'professionnel', 1)",
         )
         .bind(id)
         .bind(cabinet)
