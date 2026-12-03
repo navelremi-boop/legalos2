@@ -130,13 +130,14 @@ function versContact(ligne: LigneSql): ContactListe | null {
   return {
     id: ligne.id,
     nature: ligne.nature,
-    natureAnnuaire,
     nom: ligne.nom,
     siren: ligne.siren,
     numeroTva: ligne.numero_tva,
     typeClient: ligne.type_client,
     professionReglementee: code !== null,
     ...champsFicheVides(),
+    // Après champsFicheVides : celui-ci pose natureAnnuaire à undefined.
+    natureAnnuaire,
     organismeGenre,
     organismeType: ligne.organisme_type,
     referentielId: ligne.referentiel_id,

@@ -2,8 +2,8 @@
 /**
  * Captures Tenue visuelle : jour et nuit, 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440,
  * pour Dossiers, un dossier, Mails, Agenda, La journée, Temps, Réglages, Réglages (section « Identité du cabinet »,
- * J8) et Contacts (liste avec fiche affichée, fiche d'une société, fiche d'une personne, création par SIREN),
- * soit 12 écrans × 2 thèmes × 3 tailles = 72 captures sous design/captures/tenue/.
+ * J8), Contacts (liste, société, personne, SIREN), fiche juridiction (Général, Chambres), fiche administration,
+ * et bloc Instances (sélecteur ouvert) — 16 écrans × 2 thèmes × 3 tailles = 96 captures sous design/captures/tenue/.
  * Usage : node tests/recette/tenue-visuelle-captures.mjs
  * Prérequis : l'instance de démonstration (port 8188) chargée par `node tests/recette/tenue-demo.mjs`.
  * Création par SIREN : le registre n'est jamais le service public. Un petit serveur local répond avec une société
@@ -50,6 +50,30 @@ const ECRANS = [
   { id: "contacts-societe", nav: "nav-contacts", testid: "ecran-contacts", contacts: "societe" },
   { id: "contacts-personne", nav: "nav-contacts", testid: "ecran-contacts", contacts: "personne" },
   { id: "contacts-siren", nav: "nav-contacts", testid: "ecran-contacts", contacts: "siren" },
+  {
+    id: "juridiction-general",
+    nav: "nav-contacts",
+    testid: "ecran-contacts",
+    organismes: "juridiction-general",
+  },
+  {
+    id: "juridiction-chambres",
+    nav: "nav-contacts",
+    testid: "ecran-contacts",
+    organismes: "juridiction-chambres",
+  },
+  {
+    id: "administration-general",
+    nav: "nav-contacts",
+    testid: "ecran-contacts",
+    organismes: "administration",
+  },
+  {
+    id: "dossier-instances",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    instances: true,
+  },
 ];
 
 /** Registre fictif : SIREN fictif de la forme 1000000xx, sans rapport avec une entreprise réelle. */
@@ -148,6 +172,7 @@ try {
   await demarrerRegistre();
   apiRedirigee = true;
   if (!relancerApiDemo(URL_REGISTRE)) fail("API de démonstration non relancée vers le registre fictif");
+  session.resetPostes(["tvd"]);
   ({ child, page } = await session.ouvrirPoste("tvd", "9298", creds));
 } catch (err) {
   registre?.close();
@@ -222,6 +247,8 @@ async function aller(ecran) {
   }
   await attendre(ecran.id, `Boolean(document.querySelector("[data-testid=${ecran.testid}]"))`);
   if (ecran.contacts) await etapeContacts(ecran.contacts);
+  if (ecran.organismes) await etapeOrganismes(ecran.organismes);
+  if (ecran.instances) await etapeInstances();
   await sleep(300);
 }
 
@@ -289,6 +316,126 @@ async function cadrerContacts(nom) {
 async function etapeContacts(etape) {
   await preparerContacts(etape);
   await cadrerContacts(etape);
+}
+
+/** Fiches juridiction / administration (filtre organismes, repli recherche). */
+async function etapeOrganismes(etape) {
+  await evaluate(
+    send,
+    `(() => {
+      document.querySelector("[data-testid=contacts-nouveau-contact]")?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      return true;
+    })()`,
+  );
+  await attendre(
+    "organismes synchronisés",
+    `(async () => {
+      if (typeof window.__legalosRecette?.lireSqlite !== "function") return false;
+      const rows = await window.__legalosRecette.lireSqlite(
+        "SELECT COUNT(*) AS n FROM contacts WHERE nature_annuaire = ?",
+        ["organisme"],
+      );
+      return Number(rows?.[0]?.n ?? 0) >= 2;
+    })()`,
+    90_000,
+  );
+  await evaluate(send, `document.querySelector("[data-testid=nav-dossiers]")?.click(); true`);
+  await sleep(400);
+  await evaluate(send, `document.querySelector("[data-testid=nav-contacts]")?.click(); true`);
+  await attendre("contacts", `Boolean(document.querySelector("[data-testid=ecran-contacts]"))`);
+
+  const motifs =
+    etape === "administration"
+      ? ["Service des impôts des entreprises de Lyon 1 (tenue)"]
+      : ["Tribunal judiciaire de Lyon (tenue)"];
+  const needle = motifs[0];
+
+  // Filtre organismes, puis recherche du nom si la liste filtrée reste vide (poll Contacts).
+  await evaluate(send, `document.querySelector("[data-testid=contacts-filtre-organismes]")?.click(); true`);
+  await sleep(500);
+  let listeOk = await evaluate(
+    send,
+    `Number(document.querySelector("[data-testid=contacts-liste]")?.getAttribute("data-total") ?? "0") >= 1`,
+  );
+  if (!listeOk) {
+    await evaluate(send, `document.querySelector("[data-testid=contacts-filtre-tous]")?.click(); true`);
+    await evaluate(
+      send,
+      `(() => {
+        const el = document.querySelector("[data-testid=contacts-recherche]");
+        if (!el) return false;
+        const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+        if (el._valueTracker) el._valueTracker.setValue("");
+        proto.set.call(el, ${JSON.stringify(needle)});
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`,
+    );
+    await attendre(
+      `recherche ${needle}`,
+      `${LIGNE_CONTACT}.some((l) => (l.textContent || "").includes(${JSON.stringify(needle)}))`,
+      60_000,
+    );
+  }
+
+  const choisie = await evaluate(
+    send,
+    `(() => {
+      const contient = ${JSON.stringify(motifs)};
+      const ligne = ${LIGNE_CONTACT}.find((l) => {
+        const t = (l.textContent || "").replace(/[\\u00a0\\u202f]/g, " ");
+        return contient.every((m) => t.includes(m));
+      });
+      if (!ligne) return false;
+      ligne.click();
+      return true;
+    })()`,
+  );
+  if (!choisie) fail(`organisme de démonstration absent : ${etape} (node tests/recette/tenue-demo.mjs)`);
+  await attendre(`fiche ${etape}`, `document.querySelector("[data-testid=contacts-ligne][data-selected=true]") !== null`);
+  if (etape === "juridiction-chambres") {
+    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-chambres]")?.click(); true`);
+    await attendre("chambres", `Boolean(document.querySelector("[data-testid=fiche-chambres-services]"))`);
+  } else {
+    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-general]")?.click(); true`);
+    await attendre(`général ${etape}`, `Boolean(document.querySelector("[data-testid=fiche-organisme-general]"))`);
+  }
+  await cadrerContacts(etape);
+}
+
+/** Bloc Instances du dossier Tenue, sélecteur de juridiction ouvert. */
+async function etapeInstances() {
+  await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
+  // Survol seulement : un clic ouvre le dossier plein écran et quitte l'aperçu (où vit BlocInstances).
+  await evaluate(
+    send,
+    `(() => {
+      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
+      const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
+      const cible = tenue ?? lignes[0];
+      if (!cible) return false;
+      cible.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+      return true;
+    })()`,
+  );
+  await attendre(
+    "apercu Tenue",
+    `(() => {
+      const apercu = document.querySelector("[data-testid=dossiers-apercu]");
+      if (!apercu) return false;
+      const titre = apercu.querySelector("h2")?.textContent || "";
+      return titre.includes("Tenue") || document.querySelector("[data-testid=dossier-instances]") !== null;
+    })()`,
+  );
+  await evaluate(send, `document.querySelector("[data-testid=dossier-instances-ajouter]")?.click(); true`);
+  await attendre(
+    "sélecteur instances",
+    `Boolean(document.querySelector("[data-testid=instance-selecteur-juridiction]"))`,
+  );
+  await sleep(400);
 }
 
 async function preparerContacts(etape) {

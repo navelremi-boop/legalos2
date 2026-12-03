@@ -7,7 +7,7 @@
  * pour les captures de l'écran Contacts. Rejouable sans doublon : identifiants déterminés, rien n'est recréé s'il existe.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
@@ -552,4 +552,108 @@ async function assurerContacts() {
     }
   }
   ok(`annuaire fictif : ${compte.crees} éléments créés, ${compte.presents} déjà présents`);
+  await assurerOrganismesReferentiel(idDe, compte);
+}
+
+/**
+ * Juridiction et administration fictives pour les captures (nature organisme).
+ * Insertion SQL : l'API de création de contact ne pose pas la nature organisme / le genre.
+ */
+async function assurerOrganismesReferentiel(idDe, compte) {
+  const cabinet = await sql(
+    `SELECT cabinet_id FROM utilisateurs WHERE email = 'demo@cabinet-fictif.example' LIMIT 1`,
+  );
+  if (cabinet === "") fail("cabinet de démonstration introuvable");
+
+  const tj = idDe("organisme:tj-lyon");
+  const sie = idDe("organisme:sie-lyon");
+  const chambre = idDe("chambre:tj-lyon-1");
+  const instance = idDe("instance:tenue-tj");
+
+  const presentTj = Number(await sql(`SELECT COUNT(*) FROM contacts WHERE id = '${tj}'`)) > 0;
+  if (!presentTj) {
+    await sql(
+      `INSERT INTO contacts (
+         id, cabinet_id, nature, nature_annuaire, nom, type_client,
+         organisme_genre, organisme_type, referentiel_id,
+         adresse_normalisee, telephone_public, email_public, a_completer, revision
+       ) VALUES (
+         '${tj}', '${cabinet}', 'morale', 'organisme', 'Tribunal judiciaire de Lyon (tenue)',
+         'professionnel', 'juridiction', 'tribunal_judiciaire', 'tenue-ref-tj-lyon',
+         '67 rue Servient, 69003 Lyon', '04 72 60 70 12', 'tj-lyon@justice.example',
+         FALSE, 1
+       )`,
+    );
+    compte.crees += 1;
+  } else {
+    compte.presents += 1;
+  }
+
+  const presentSie = Number(await sql(`SELECT COUNT(*) FROM contacts WHERE id = '${sie}'`)) > 0;
+  if (!presentSie) {
+    await sql(
+      `INSERT INTO contacts (
+         id, cabinet_id, nature, nature_annuaire, nom, type_client,
+         organisme_genre, organisme_type, referentiel_id,
+         adresse_normalisee, telephone_public, designation_proposee, designation_etat,
+         a_completer, revision
+       ) VALUES (
+         '${sie}', '${cabinet}', 'morale', 'organisme',
+         'Service des impôts des entreprises de Lyon 1 (tenue)',
+         'professionnel', 'administration', 'sie', 'tenue-ref-sie-lyon',
+         '3 rue de la Charité, 69002 Lyon', '0806 807 807',
+         'Le comptable public responsable du service des impôts des entreprises de Lyon 1.',
+         'validee', FALSE, 1
+       )`,
+    );
+    compte.crees += 1;
+  } else {
+    compte.presents += 1;
+  }
+
+  const presentCh = Number(await sql(`SELECT COUNT(*) FROM contact_chambres WHERE id = '${chambre}'`)) > 0;
+  if (!presentCh) {
+    await sql(
+      `INSERT INTO contact_chambres (id, cabinet_id, contact_id, nom, email, telephone, note, revision)
+       VALUES (
+         '${chambre}', '${cabinet}', '${tj}', '4e chambre civile',
+         'ch4@tj-lyon.example', '04 72 60 70 40', 'Contentieux civil', 1
+       )`,
+    );
+    compte.crees += 1;
+  } else {
+    compte.presents += 1;
+  }
+
+  // Instance sur le premier dossier « Tenue — … » pour le bloc Instances des captures.
+  const dossierTenue = await sql(
+    `SELECT id FROM dossiers WHERE cabinet_id = '${cabinet}' AND nom LIKE 'Tenue — %' ORDER BY nom LIMIT 1`,
+  );
+  if (dossierTenue !== "") {
+    const presentInst =
+      Number(await sql(`SELECT COUNT(*) FROM dossier_instances WHERE id = '${instance}'`)) > 0;
+    if (!presentInst) {
+      const ordre = Number(
+        await sql(
+          `SELECT COALESCE(MAX(ordre), 0) + 1 FROM dossier_instances WHERE dossier_id = '${dossierTenue}'`,
+        ),
+      );
+      await sql(
+        `INSERT INTO dossier_instances (
+           id, cabinet_id, dossier_id, ordre, degre, juridiction_contact_id, chambre,
+           numero_rg, visibilite, restreint, revision
+         ) VALUES (
+           '${instance}', '${cabinet}', '${dossierTenue}', ${ordre}, 'premiere_instance',
+           '${tj}', '4e chambre civile', '24/05678', 'public', FALSE, 1
+         )`,
+      );
+      compte.crees += 1;
+    } else {
+      compte.presents += 1;
+    }
+  }
+  // Relance PowerSync pour que les INSERT SQL descendent sur les postes.
+  spawnSync("docker", ["restart", "legalos-demo-powersync-1"], { stdio: "inherit" });
+  await new Promise((r) => setTimeout(r, 8_000));
+  ok(`organismes tenue : TJ + SIE + chambre + instance (PowerSync relancé)`);
 }

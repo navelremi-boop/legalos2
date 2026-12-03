@@ -55,4 +55,19 @@ describe("filtre organismes", () => {
     assert.equal(libelleRessort(["69383"]), "1 commune");
     assert.equal(libelleRessort(["a", "b", "c"]), "3 communes");
   });
+
+  it("natureAnnuaire survit à champsFicheVides si posé après le spread", () => {
+    const efface = {
+      nature: "morale" as const,
+      natureAnnuaire: "organisme" as const,
+      ...champsFicheVides(),
+    };
+    assert.equal(estOrganisme(efface), false);
+    const conserve = {
+      nature: "morale" as const,
+      ...champsFicheVides(),
+      natureAnnuaire: "organisme" as const,
+    };
+    assert.equal(estOrganisme(conserve), true);
+  });
 });
