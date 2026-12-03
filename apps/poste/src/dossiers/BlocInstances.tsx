@@ -16,6 +16,11 @@ export type InstanceLue = {
   juridictionContactId: string | null;
   chambre: string | null;
   numeroRg: string | null;
+  dateSaisine: string | null;
+  acteSaisine: string | null;
+  dateDecision: string | null;
+  natureDecision: string | null;
+  sensDecision: string | null;
   aRapprocher: boolean;
   texteOrigine: string | null;
 };
@@ -43,6 +48,11 @@ type Props = {
     juridictionContactId: string | null;
     chambre: string;
     numeroRg: string;
+    dateSaisine: string;
+    acteSaisine: string;
+    dateDecision: string;
+    natureDecision: string;
+    sensDecision: string;
   }) => Promise<void>;
 };
 
@@ -67,6 +77,11 @@ export function BlocInstances({
   const [juridictionId, setJuridictionId] = useState<string | null>(null);
   const [chambre, setChambre] = useState("");
   const [rg, setRg] = useState("");
+  const [dateSaisine, setDateSaisine] = useState("");
+  const [acteSaisine, setActeSaisine] = useState("");
+  const [dateDecision, setDateDecision] = useState("");
+  const [natureDecision, setNatureDecision] = useState("");
+  const [sensDecision, setSensDecision] = useState("");
   const [degre, setDegre] = useState("premiere_instance");
   const [message, setMessage] = useState("");
   const [enLigne, setEnLigne] = useState<FicheReferentielLue[]>([]);
@@ -160,6 +175,16 @@ export function BlocInstances({
                     : fr("Juridiction à préciser")}
                 {inst.chambre ? fr(`, ${inst.chambre}`) : ""}
                 {inst.numeroRg ? fr(`, RG ${inst.numeroRg}`) : ""}
+                {inst.dateSaisine || inst.acteSaisine
+                  ? fr(
+                      ` — saisine${inst.acteSaisine ? ` ${inst.acteSaisine}` : ""}${inst.dateSaisine ? ` du ${inst.dateSaisine}` : ""}`,
+                    )
+                  : ""}
+                {inst.natureDecision || inst.dateDecision
+                  ? fr(
+                      ` — ${inst.natureDecision?.trim() || "décision"}${inst.dateDecision ? ` du ${inst.dateDecision}` : ""}${inst.sensDecision ? ` (${inst.sensDecision})` : ""}`,
+                    )
+                  : ""}
                 {inst.aRapprocher ? (
                   <span className="ml-2 text-echeance">{fr("à rapprocher")}</span>
                 ) : null}
@@ -281,6 +306,75 @@ export function BlocInstances({
               />
             </div>
           </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            <div className="f">
+              <label htmlFor="i-date-sai">{fr("Date de saisine")}</label>
+              <input
+                id="i-date-sai"
+                type="date"
+                className="champ w-full"
+                data-testid="instance-date-saisine"
+                value={dateSaisine}
+                onChange={(e) => {
+                  setDateSaisine(e.target.value);
+                }}
+              />
+            </div>
+            <div className="f">
+              <label htmlFor="i-acte-sai">{fr("Acte de saisine")}</label>
+              <input
+                id="i-acte-sai"
+                className="champ w-full"
+                data-testid="instance-acte-saisine"
+                value={acteSaisine}
+                onChange={(e) => {
+                  setActeSaisine(e.target.value);
+                }}
+                placeholder={fr("Assignation, requête…")}
+              />
+            </div>
+          </div>
+          <div className="grid gap-2 md:grid-cols-3">
+            <div className="f">
+              <label htmlFor="i-date-dec">{fr("Date de la décision")}</label>
+              <input
+                id="i-date-dec"
+                type="date"
+                className="champ w-full"
+                data-testid="instance-date-decision"
+                value={dateDecision}
+                onChange={(e) => {
+                  setDateDecision(e.target.value);
+                }}
+              />
+            </div>
+            <div className="f">
+              <label htmlFor="i-nat-dec">{fr("Nature")}</label>
+              <input
+                id="i-nat-dec"
+                className="champ w-full"
+                data-testid="instance-nature-decision"
+                value={natureDecision}
+                onChange={(e) => {
+                  setNatureDecision(e.target.value);
+                }}
+                placeholder={fr("jugement, arrêt…")}
+              />
+            </div>
+            <div className="f">
+              <label htmlFor="i-sens-dec">{fr("Sens")}</label>
+              <input
+                id="i-sens-dec"
+                className="champ w-full"
+                data-testid="instance-sens-decision"
+                value={sensDecision}
+                onChange={(e) => {
+                  setSensDecision(e.target.value);
+                }}
+                placeholder={fr("confirmation, infirmation…")}
+              />
+            </div>
+          </div>
           {message !== "" ? <p className="text-sm text-echeance">{fr(message)}</p> : null}
           <div className="flex gap-2">
             <button
@@ -301,12 +395,22 @@ export function BlocInstances({
                       juridictionContactId: juridictionId,
                       chambre,
                       numeroRg: rg,
+                      dateSaisine,
+                      acteSaisine,
+                      dateDecision,
+                      natureDecision,
+                      sensDecision,
                     });
                     setForm(false);
                     setQ("");
                     setJuridictionId(null);
                     setChambre("");
                     setRg("");
+                    setDateSaisine("");
+                    setActeSaisine("");
+                    setDateDecision("");
+                    setNatureDecision("");
+                    setSensDecision("");
                   } catch (e) {
                     setMessage(e instanceof Error ? e.message : "Enregistrement refusé");
                   }

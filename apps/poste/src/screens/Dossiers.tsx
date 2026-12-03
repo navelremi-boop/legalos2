@@ -213,10 +213,16 @@ export function Dossiers({
               juridiction_contact_id: string | null;
               chambre: string | null;
               numero_rg: string | null;
+              date_saisine: string | null;
+              acte_saisine: string | null;
+              date_decision: string | null;
+              nature_decision: string | null;
+              sens_decision: string | null;
               a_rapprocher: number | null;
               texte_origine_juridiction: string | null;
             }>(
               `SELECT id, dossier_id, ordre, degre, juridiction_contact_id, chambre, numero_rg,
+                      date_saisine, acte_saisine, date_decision, nature_decision, sens_decision,
                       a_rapprocher, texte_origine_juridiction FROM dossier_instances`,
             ),
           ]);
@@ -306,6 +312,11 @@ export function Dossiers({
               juridictionContactId: ligne.juridiction_contact_id,
               chambre: ligne.chambre,
               numeroRg: ligne.numero_rg,
+              dateSaisine: ligne.date_saisine,
+              acteSaisine: ligne.acte_saisine,
+              dateDecision: ligne.date_decision,
+              natureDecision: ligne.nature_decision,
+              sensDecision: ligne.sens_decision,
               aRapprocher: ligne.a_rapprocher === 1,
               texteOrigine: ligne.texte_origine_juridiction,
             })),
