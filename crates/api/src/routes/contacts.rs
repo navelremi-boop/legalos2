@@ -431,6 +431,20 @@ pub async fn patch_contact(
             return Err(ApiError::bad_request("type_client inconnu"));
         }
     }
+    let nature_annuaire = sqlx::query_scalar::<_, String>(
+        "SELECT nature_annuaire FROM contacts WHERE id = $1 AND cabinet_id = $2",
+    )
+    .bind(contact_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("lecture contact"))?
+    .ok_or_else(|| ApiError::not_found("Contact introuvable"))?;
+    if nature_annuaire == "organisme" && body.nom.is_some() {
+        return Err(ApiError::bad_request(
+            "Les données publiques d'un organisme du référentiel ne se modifient pas. Seules les chambres, services et notes du cabinet s'y ajoutent.",
+        ));
+    }
     controler_fiche(
         body.civilite.as_deref(),
         body.accord.as_deref(),

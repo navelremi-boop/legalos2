@@ -725,6 +725,108 @@ pub async fn reprise_instances(
     }))
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ValiderDesignationRequest {
+    pub base_revision: i64,
+    /// Texte retenu ; si absent, conserve `designation_proposee`.
+    pub designation: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DesignationResponse {
+    pub id: Uuid,
+    pub designation_proposee: Option<String>,
+    pub designation_etat: Option<String>,
+    pub designation_auteur_id: Option<Uuid>,
+    pub revision: i64,
+}
+
+#[utoipa::path(
+    post,
+    path = "/contacts/{contact_id}/designation",
+    tag = "referentiel",
+    security(("bearer_auth" = [])),
+    request_body = ValiderDesignationRequest,
+    responses(
+        (status = 200, description = "Désignation validée", body = DesignationResponse),
+        (status = 400, description = "Pas une administration", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn valider_designation(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    Path(contact_id): Path<Uuid>,
+    Json(body): Json<ValiderDesignationRequest>,
+) -> Result<Json<DesignationResponse>, ApiError> {
+    if body.base_revision < 1 {
+        return Err(ApiError::bad_request("Révision de base invalide"));
+    }
+    let row = sqlx::query(
+        r#"
+        SELECT revision, organisme_genre, designation_proposee, nature_annuaire
+        FROM contacts WHERE id = $1 AND cabinet_id = $2
+        "#,
+    )
+    .bind(contact_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("lecture contact"))?
+    .ok_or_else(|| ApiError::not_found("Contact introuvable"))?;
+    let nature: String = row
+        .try_get("nature_annuaire")
+        .map_err(|_| ApiError::internal("nature"))?;
+    let genre: Option<String> = row.try_get("organisme_genre").ok();
+    if nature != "organisme" || genre.as_deref() != Some("administration") {
+        return Err(ApiError::bad_request(
+            "Seule une administration porte une désignation à valider",
+        ));
+    }
+    let revision: i64 = row
+        .try_get("revision")
+        .map_err(|_| ApiError::internal("revision"))?;
+    if revision != body.base_revision {
+        return Err(ApiError::conflict("La fiche a été modifiée ailleurs"));
+    }
+    let proposee: Option<String> = row.try_get("designation_proposee").ok();
+    let texte = body
+        .designation
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or(proposee)
+        .ok_or_else(|| ApiError::bad_request("Désignation vide"))?;
+    let updated = sqlx::query(
+        r#"
+        UPDATE contacts SET
+            designation_proposee = $3,
+            designation_etat = 'validee',
+            designation_auteur_id = $4,
+            designation_le = NOW(),
+            revision = revision + 1
+        WHERE id = $1 AND cabinet_id = $2
+        RETURNING designation_proposee, designation_etat, designation_auteur_id, revision
+        "#,
+    )
+    .bind(contact_id)
+    .bind(claims.cabinet_id)
+    .bind(&texte)
+    .bind(claims.sub)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("validation désignation"))?;
+    Ok(Json(DesignationResponse {
+        id: contact_id,
+        designation_proposee: updated.try_get("designation_proposee").ok(),
+        designation_etat: updated.try_get("designation_etat").ok(),
+        designation_auteur_id: updated.try_get("designation_auteur_id").ok(),
+        revision: updated
+            .try_get("revision")
+            .map_err(|_| ApiError::internal("revision"))?,
+    }))
+}
+
 #[utoipa::path(
     get,
     path = "/cabinet/referentiel/a-rapprocher",

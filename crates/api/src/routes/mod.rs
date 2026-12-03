@@ -135,6 +135,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(referentiel::retenir_organisme),
         )
         .route(
+            "/contacts/{contact_id}/designation",
+            post(referentiel::valider_designation),
+        )
+        .route(
             "/contacts/{contact_id}/chambres",
             post(instances::creer_chambre),
         )
