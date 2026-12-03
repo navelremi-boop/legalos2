@@ -3,7 +3,7 @@
  * Captures Tenue visuelle : jour et nuit, 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440,
  * pour Dossiers, un dossier, Mails, Agenda, La journée, Temps, Réglages, Réglages (section « Identité du cabinet »,
  * J8), Contacts (liste, société, personne, SIREN), fiche juridiction (Général, Chambres), fiche administration,
- * et bloc Instances (sélecteur ouvert) — 16 écrans × 2 thèmes × 3 tailles = 96 captures sous design/captures/tenue/.
+ * et bloc Instances (sélecteur ouvert), Structure/Participations — 20 écrans × 2 thèmes × 3 tailles = 120 captures sous design/captures/tenue/.
  * Usage : node tests/recette/tenue-visuelle-captures.mjs
  * Prérequis : l'instance de démonstration (port 8188) chargée par `node tests/recette/tenue-demo.mjs`.
  * Création par SIREN : le registre n'est jamais le service public. Un petit serveur local répond avec une société
@@ -84,6 +84,17 @@ const ECRANS = [
 const SIREN_REGISTRE = "100000058";
 const PORT_REGISTRE = 18188;
 const URL_REGISTRE = `http://host.docker.internal:${PORT_REGISTRE}/search`;
+
+const filtreIds = (process.env.LEGALOS_CAPTURES_IDS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const ecransACapturer =
+  filtreIds.length === 0 ? ECRANS : ECRANS.filter((e) => filtreIds.includes(e.id));
+if (filtreIds.length > 0 && ecransACapturer.length === 0) {
+  console.error(`tenue-captures: FAIL — aucun écran pour LEGALOS_CAPTURES_IDS=${filtreIds.join(",")}`);
+  process.exit(1);
+}
 
 const session = creerSession("tenue-captures");
 const { fail, ok, evaluate, setField } = session;
@@ -566,7 +577,7 @@ try {
     await vue(taille.largeur, taille.hauteur);
     for (const mode of THEMES) {
       await theme(mode.valeur);
-      for (const ecran of ECRANS) {
+      for (const ecran of ecransACapturer) {
         await aller(ecran);
         const nom = `${ecran.id}-${taille.largeur}x${taille.hauteur}-${mode.nom}.png`;
         const mesure = await capturer(join(dossier, nom));
