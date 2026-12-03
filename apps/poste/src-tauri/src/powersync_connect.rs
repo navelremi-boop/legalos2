@@ -824,7 +824,16 @@ async fn envoyer_capital_etat(
     }
     body.insert("categories".into(), Value::Array(categories));
     let chemin = format!("/api/contacts/{societe_id}/capital-etats");
-    envoyer_http(session, db, "capital_etats", &entry.id, "PUT", &chemin, &body).await
+    envoyer_http(
+        session,
+        db,
+        "capital_etats",
+        &entry.id,
+        "PUT",
+        &chemin,
+        &body,
+    )
+    .await
 }
 
 /// Corps de la création (`POST`) d'une ligne écrite localement : l'identifiant du client, une clé d'idempotence
