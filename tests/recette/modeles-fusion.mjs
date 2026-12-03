@@ -39,6 +39,13 @@ for (const champ of [
   "adversaire_designation",
   "cabinet_nom",
   "intervenants_<code>",
+  "juridiction_nom",
+  "juridiction_adresse",
+  "chambre",
+  "rg",
+  "instance_precedente_nom",
+  "instance_precedente_rg",
+  "instance_precedente_decision",
 ]) {
   if (!catalogue.includes(`\`${champ}\``)) fail(`catalogue sans ${champ}`);
 }
@@ -264,6 +271,80 @@ try {
     if (!ligne.includes(genre)) fail(`${genre} absent du cabinet (${ligne})`);
     ok(`${genre} versionné, styles conservés, stocké pour le cabinet`);
   }
+
+  // Déclaration d'appel d'essai : juridiction d'appel + décision de première instance.
+  const modeleAppel = docx([
+    "Déclaration d'appel",
+    "Devant {juridiction_nom}",
+    "Contre la décision {instance_precedente_decision} du {instance_precedente_nom}, RG {instance_precedente_rg}",
+  ]);
+  const b64Appel = await evaluate(
+    send,
+    `(async () => {
+      const { champsInstancesFusion } = await import("/src/modeles/champsFusionInstances.ts");
+      const { fusionnerDocx } = await import("/src/modeles/fusionDocx.ts");
+      const { champsFicheVides } = await import("/src/contacts/listeContacts.ts");
+      const org = (id, nom) => ({
+        id,
+        nature: "morale",
+        nom,
+        siren: null,
+        numeroTva: null,
+        typeClient: "professionnel",
+        professionReglementee: false,
+        ...champsFicheVides(),
+        natureAnnuaire: "organisme",
+        organismeGenre: "juridiction",
+        adresseNormalisee: null,
+      });
+      const champs = champsInstancesFusion({
+        contacts: [
+          org("tj-appel", "Tribunal judiciaire de Lyon"),
+          org("ca-appel", "Cour d'appel de Lyon"),
+        ],
+        instances: [
+          {
+            ordre: 1,
+            degre: "premiere_instance",
+            juridictionContactId: "tj-appel",
+            chambre: "4e chambre civile",
+            numeroRg: "23/06118",
+            dateDecision: "2026-06-12",
+            natureDecision: "jugement",
+          },
+          {
+            ordre: 2,
+            degre: "appel",
+            juridictionContactId: "ca-appel",
+            chambre: "1re chambre civile",
+            numeroRg: "26/04417",
+            dateDecision: null,
+            natureDecision: null,
+          },
+        ],
+      });
+      const bin = Uint8Array.from(atob(${JSON.stringify(modeleAppel.toString("base64"))}), (c) =>
+        c.charCodeAt(0),
+      );
+      const produit = fusionnerDocx(bin, champs);
+      let s = "";
+      for (const b of produit) s += String.fromCharCode(b);
+      return btoa(s);
+    })()`,
+  );
+  const texteAppel = texteDe(Buffer.from(String(b64Appel), "base64")).replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  const attendusAppel = [
+    "Cour d'appel de Lyon",
+    "jugement du 2026-06-12",
+    "Tribunal judiciaire de Lyon",
+    "23/06118",
+  ];
+  for (const attendu of attendusAppel) {
+    if (!texteAppel.includes(attendu)) {
+      fail(`déclaration d'appel : « ${attendu} » absent (${texteAppel.slice(0, 200)})`);
+    }
+  }
+  ok("déclaration d'appel : juridiction d'appel et décision de première instance");
 
   const avant = await sqlServeur(`SELECT COUNT(*) FROM documents WHERE dossier_id = '${dossierId}'`);
   await setField(send, "fusion-genre", "courrier");

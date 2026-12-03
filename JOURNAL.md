@@ -649,3 +649,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Juridictions : bug `natureAnnuaire` effacé par `champsFicheVides` dans `versContact` (`lireAnnuaire`) — organismes invisibles au filtre ; corrigé (`natureAnnuaire` après le spread). Captures tenue 96/96 exit 0 (`juridiction-general`/`chambres`, `administration-general`, `dossier-instances`) ; seed `tenue-demo` TJ/SIE/chambre/instance ; `etapeInstances` par mouseenter (un clic ouvre le plein écran). Test organismes 4/4. CI 920c51f (47153647979) : 6 jobs verts, `webdriver-macos` annulé.
 
 **État de session.** Fait : captures Juridictions + correctif `natureAnnuaire`. En cours : Juridictions. Prochaine action : commit+push, CI verte, moitié Tauri live sans `SKIP_TAURI`, contrôleur.
+
+2026-12-03 - Juridictions : juridictions-administrations.mjs API + Tauri exit 0 (filtre, sous-titre, fiche organisme, chambres, bloc Instances). Pousse c6129e5 ; CI 47159016845 en cours.
+
+2026-12-03 - Juridictions : CI c6129e5 verte (7 jobs). juridictions-administrations API+Tauri exit 0. modeles-fusion : declaration d appel d essai (juridiction d appel + decision 1re instance) exit 0.
