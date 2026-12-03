@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-11-27 (**Annuaire** validé ; jalon en cours : **J8, lot correctif Factur-X** ; **Tenue visuelle** validée, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-03 (**J8, lot correctif Factur-X** validé ; jalon en cours : **Juridictions et administrations** ; **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -312,7 +312,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
         - pas de lien avec une fiche de l'annuaire à ce stade : l'identité d'un membre reste dans `utilisateurs`.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **J8, lot correctif Factur-X** — jalon J8 rouvert par la consigne de l'architecte du 12/11/2026, soir — après la coche de l'Annuaire, avant Juridictions et administrations. Le modèle Factur-X (`crates/api/src/facturation.rs`, `routes/factures.rs`) contient des identités en dur (« Cabinet fictif LEGAL OS », FR32123456789, « Client fictif », FR32876543210 pour tout professionnel, IBAN FR7630006000011234567890189, « Débours fictifs ») et une date d'émission recalculée à chaque génération, en UTC.
+- [x] **J8, lot correctif Factur-X** — VALIDÉ `9f18596` (contrôleur [jalon](c15c2069-62a1-4dae-ba59-6c324f71ea84), CI [47116867447](https://github.com/navelremi-boop/legalos2/actions/runs/47116867447) ; écart bloquant pin-project poste soldé) — jalon J8 rouvert par la consigne de l'architecte du 12/11/2026, soir — après la coche de l'Annuaire, avant Juridictions et administrations. Le modèle Factur-X (`crates/api/src/facturation.rs`, `routes/factures.rs`) contenait des identités en dur (« Cabinet fictif LEGAL OS », FR32123456789, « Client fictif », FR32876543210 pour tout professionnel, IBAN FR7630006000011234567890189, « Débours fictifs ») et une date d'émission recalculée à chaque génération, en UTC.
   - **Critères d'acceptation** :
     - **Vendeur** tiré de l'identité du cabinet dans Réglages (dénomination, forme, SIREN, n° TVA, adresse, IBAN et BIC, conditions de paiement) ; validation d'une facture refusée, avec message, si l'un manque.
     - **Acheteur** tiré de la fiche du client (Annuaire) : nom ou dénomination, adresse de facturation (à défaut siège ou domicile), SIREN et n° TVA pour un professionnel ; validation refusée si une mention obligatoire manque.
