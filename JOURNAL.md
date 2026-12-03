@@ -700,3 +700,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - CI [47208737295](https://github.com/navelremi-boop/legalos2/actions/runs/47208737295) success sur 3d2c818 (soldes Structures + rustfmt). Nouveau controleur Structures lance.
 
 **Etat de session.** Fait : soldes refus + CI verte. En cours : controleur Structures (rejeu). Prochaine action : verdict, puis plan: coche si VALIDE.
+2026-12-03 - Contrôleur Structures VALIDÉ (b0879488) sur 3d2c818, CI 47208737295. Complément mouvements datés 56ccf65 (liste + atténuation, jetons part/gris-pale). Coche plan:.
+
+**État de session.** Fait : Structures VALIDÉ et coché. En cours : Diligences. Prochaine action : inventaire Diligences (migration, types, calculs, intercalaire), sans anticiper Conventions.
