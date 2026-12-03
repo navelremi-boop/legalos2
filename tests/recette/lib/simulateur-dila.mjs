@@ -55,6 +55,20 @@ export const FICHES_V1 = [
     tel: "0 806 804 209",
     departement: "69",
   }),
+  ficheSansPivot({
+    id: "11111111-1111-4111-8111-111111111190",
+    nom: "Cour de cassation",
+    codeSiege: "75101",
+    adresse: adresse("5 QUAI DE L HORLOGE", "75001", "Paris"),
+    tel: "01 44 32 50 50",
+  }),
+  ficheSansPivot({
+    id: "11111111-1111-4111-8111-111111111191",
+    nom: "Conseil d'État",
+    codeSiege: "75107",
+    adresse: adresse("1 PLACE DU PALAIS ROYAL", "75001", "Paris"),
+    tel: "01 40 20 80 00",
+  }),
 ];
 
 /** V2 : TJ renommé, SIE retiré, préfecture ajoutée. */
@@ -172,6 +186,23 @@ function ficheAdmin({
   };
 }
 
+/** Cour de cassation / Conseil d'État : pas de pivot type_service_local. */
+function ficheSansPivot({ id, nom, codeSiege, adresse: adr, tel, mail }) {
+  return {
+    id,
+    nom,
+    code_insee_commune: codeSiege,
+    pivot: "[]",
+    adresse: adr ?? null,
+    telephone: tel ? JSON.stringify([{ valeur: tel, description: "" }]) : null,
+    adresse_courriel: mail ?? null,
+    site_internet: null,
+    plage_ouverture: null,
+    copyright:
+      "Direction de l'information légale et administrative (Premier ministre)",
+  };
+}
+
 /**
  * @param {{ version?: 1 | 2, coupe?: boolean }} opts
  * @returns {Promise<{ url: string, fermer: () => Promise<void>, poserVersion: (v: 1|2) => void, couper: (v: boolean) => void }>}
@@ -211,11 +242,10 @@ export function demarrerSimulateurDila(opts = {}) {
           }
         });
       }
-      if (/nom\s*=\s*'Cour de cassation'/i.test(where) || /Cour de cassation/i.test(where)) {
-        filtrées = [];
-      }
-      if (/Conseil d['']État/i.test(where) || /Conseil d['']Etat/i.test(where)) {
-        filtrées = [];
+      const mNom = /nom\s*=\s*"([^"]+)"/i.exec(where);
+      if (mNom) {
+        const attendu = mNom[1].toLowerCase();
+        filtrées = fiches.filter((f) => f.nom.toLowerCase() === attendu);
       }
       if (q.trim()) {
         const needle = q.trim().toLowerCase();

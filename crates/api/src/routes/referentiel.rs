@@ -204,6 +204,11 @@ async fn collecter_fiches_sync(
             }
         }
     }
+    for fiche in dila::interroger_juridictions_par_nom().await? {
+        if vus.insert(fiche.referentiel_id.clone()) {
+            fiches.push(fiche);
+        }
+    }
     for pivot in types_admin {
         for fiche in dila::interroger_type(pivot).await? {
             if !fiche_dans_departements(&fiche, departements) {
@@ -427,13 +432,21 @@ pub async fn synchroniser(
     AuthAccess(claims): AuthAccess,
 ) -> Result<Json<SyncReferentielResponse>, ApiError> {
     exiger_administrateur(&state.pool, &claims).await?;
-    let (types_admin, departements, _) =
-        lire_ou_creer_prefs(&state.pool, claims.cabinet_id).await?;
+    Ok(Json(
+        synchroniser_cabinet(&state.pool, claims.cabinet_id).await?,
+    ))
+}
+
+/// Synchronise le référentiel d'un cabinet (appel route ou balayage mensuel).
+pub async fn synchroniser_cabinet(
+    pool: &sqlx::PgPool,
+    cabinet_id: Uuid,
+) -> Result<SyncReferentielResponse, ApiError> {
+    let (types_admin, departements, _) = lire_ou_creer_prefs(pool, cabinet_id).await?;
     let fiches = collecter_fiches_sync(&types_admin, &departements).await?;
     let ids_ref: HashSet<String> = fiches.iter().map(|f| f.referentiel_id.clone()).collect();
 
-    let mut tx = state
-        .pool
+    let mut tx = pool
         .begin()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
@@ -441,7 +454,7 @@ pub async fn synchroniser(
     let mut crees = 0u32;
     let mut mis_a_jour = 0u32;
     for fiche in &fiches {
-        match upsert_fiche(&mut tx, claims.cabinet_id, fiche, aujourd_hui).await? {
+        match upsert_fiche(&mut tx, cabinet_id, fiche, aujourd_hui).await? {
             "cree" => crees += 1,
             _ => mis_a_jour += 1,
         }
@@ -453,7 +466,7 @@ pub async fn synchroniser(
         WHERE cabinet_id = $1 AND referentiel_id IS NOT NULL AND statut_referentiel IS DISTINCT FROM 'retire'
         "#,
     )
-    .bind(claims.cabinet_id)
+    .bind(cabinet_id)
     .fetch_all(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("liste organismes"))?;
@@ -476,20 +489,20 @@ pub async fn synchroniser(
         }
     }
 
-    poser_cours_appel(&mut tx, claims.cabinet_id).await?;
+    poser_cours_appel(&mut tx, cabinet_id).await?;
     sqlx::query("UPDATE cabinet_referentiel_prefs SET maj_le = NOW() WHERE cabinet_id = $1")
-        .bind(claims.cabinet_id)
+        .bind(cabinet_id)
         .execute(&mut *tx)
         .await
         .ok();
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    Ok(Json(SyncReferentielResponse {
+    Ok(SyncReferentielResponse {
         crees,
         mis_a_jour,
         retires,
-    }))
+    })
 }
 
 #[utoipa::path(
@@ -599,6 +612,16 @@ pub async fn reprise_instances(
     AuthAccess(claims): AuthAccess,
 ) -> Result<Json<RepriseInstancesResponse>, ApiError> {
     exiger_administrateur(&state.pool, &claims).await?;
+    Ok(Json(
+        reprise_instances_cabinet(&state.pool, claims.cabinet_id).await?,
+    ))
+}
+
+/// Reprise idempotente des colonnes juridiction/RG vers `dossier_instances`.
+pub async fn reprise_instances_cabinet(
+    pool: &sqlx::PgPool,
+    cabinet_id: Uuid,
+) -> Result<RepriseInstancesResponse, ApiError> {
     let dossiers = sqlx::query(
         r#"
         SELECT d.id, d.juridiction, d.numero_rg, d.visibilite, d.restreint, d.groupe_acces
@@ -608,8 +631,8 @@ pub async fn reprise_instances(
           AND NOT EXISTS (SELECT 1 FROM dossier_instances i WHERE i.dossier_id = d.id)
         "#,
     )
-    .bind(claims.cabinet_id)
-    .fetch_all(&state.pool)
+    .bind(cabinet_id)
+    .fetch_all(pool)
     .await
     .map_err(|_| ApiError::internal("dossiers reprise"))?;
 
@@ -619,8 +642,8 @@ pub async fn reprise_instances(
         WHERE cabinet_id = $1 AND nature_annuaire = 'organisme' AND organisme_genre = 'juridiction'
         "#,
     )
-    .bind(claims.cabinet_id)
-    .fetch_all(&state.pool)
+    .bind(cabinet_id)
+    .fetch_all(pool)
     .await
     .map_err(|_| ApiError::internal("juridictions"))?;
 
@@ -638,8 +661,7 @@ pub async fn reprise_instances(
     let mut a_rapprocher = 0u32;
     let ignorees = 0u32;
 
-    let mut tx = state
-        .pool
+    let mut tx = pool
         .begin()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
@@ -691,7 +713,7 @@ pub async fn reprise_instances(
             "#,
         )
         .bind(Uuid::new_v4())
-        .bind(claims.cabinet_id)
+        .bind(cabinet_id)
         .bind(dossier_id)
         .bind(cible)
         .bind(numero_rg)
@@ -717,12 +739,12 @@ pub async fn reprise_instances(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    Ok(Json(RepriseInstancesResponse {
+    Ok(RepriseInstancesResponse {
         traitees,
         rapprochees,
         a_rapprocher,
         ignorees,
-    }))
+    })
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

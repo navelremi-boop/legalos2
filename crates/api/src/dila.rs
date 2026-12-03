@@ -30,6 +30,12 @@ pub const TYPES_JURIDICTION_PIVOT: &[&str] = &[
 /// Types administration synchronisés au départ (réglages du cabinet).
 pub const TYPES_ADMIN_DEFAUT: &[&str] = &["sie", "tresorerie", "urssaf", "cpam", "prefecture"];
 
+/// Juridictions sans pivot DILA, retenues par nom exact (docs/versions.md).
+pub const JURIDICTIONS_PAR_NOM: &[(&str, &str)] = &[
+    ("Cour de cassation", "cour_cassation"),
+    ("Conseil d'État", "conseil_etat"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GenreOrganisme {
     Juridiction,
@@ -59,6 +65,8 @@ pub fn type_local(pivot: &str) -> Option<(&'static str, GenreOrganisme)> {
         "prudhommes" => Some(("conseil_prudhommes", GenreOrganisme::Juridiction)),
         "ta" => Some(("tribunal_administratif", GenreOrganisme::Juridiction)),
         "caa" => Some(("cour_administrative_appel", GenreOrganisme::Juridiction)),
+        "cour_cassation" => Some(("cour_cassation", GenreOrganisme::Juridiction)),
+        "conseil_etat" => Some(("conseil_etat", GenreOrganisme::Juridiction)),
         "sie" => Some(("sie", GenreOrganisme::Administration)),
         "tresorerie" => Some(("service_gestion_comptable", GenreOrganisme::Administration)),
         "urssaf" => Some(("urssaf", GenreOrganisme::Administration)),
@@ -66,6 +74,22 @@ pub fn type_local(pivot: &str) -> Option<(&'static str, GenreOrganisme)> {
         "prefecture" => Some(("prefecture", GenreOrganisme::Administration)),
         _ => None,
     }
+}
+
+fn type_par_nom_exact(nom: &str) -> Option<&'static str> {
+    let n = nom.trim();
+    for (attendu, type_local) in JURIDICTIONS_PAR_NOM {
+        if n.eq_ignore_ascii_case(attendu) {
+            return Some(*type_local);
+        }
+        // Variante sans accent pour Conseil d'Etat.
+        if *type_local == "conseil_etat"
+            && (n.eq_ignore_ascii_case("Conseil d'Etat") || n.eq_ignore_ascii_case("Conseil d’État"))
+        {
+            return Some(*type_local);
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -420,18 +444,18 @@ struct SiteBrut {
     valeur: Option<String>,
 }
 
-/// Construit une fiche à partir d'un enregistrement brut de l'API explore.
-pub fn fiche_depuis_enregistrement(raw: &Value) -> Option<FicheReferentiel> {
-    let id = raw.get("id")?.as_str()?.to_string();
-    let nom = texte_utile(raw.get("nom")?.as_str().map(str::to_owned))?;
-    let pivot_str = raw.get("pivot").and_then(|v| v.as_str()).unwrap_or("[]");
-    let pivots: Vec<PivotBrut> = serde_json::from_str(pivot_str).unwrap_or_default();
-    let (type_pivot, codes_ressort) = {
-        let p = pivots.first()?;
-        let t = p.type_service_local.as_deref()?.to_string();
-        (t, p.code_insee_commune.clone())
-    };
-    let (organisme_type, genre) = type_local(&type_pivot)?;
+struct ChampsPublics {
+    adresse_brute: Option<String>,
+    adresse_normalisee: Option<String>,
+    horaires_bruts: Option<String>,
+    horaires_phrase: Option<String>,
+    telephone_public: Option<String>,
+    email_public: Option<String>,
+    site_public: Option<String>,
+    code_insee_siege: Option<String>,
+}
+
+fn champs_publics_depuis_raw(raw: &Value) -> ChampsPublics {
     let adresse_json = raw.get("adresse").and_then(|v| v.as_str());
     let (adresse_brute, adresse_normalisee) = match adresse_json {
         Some(j) => match adresse_depuis_json(j) {
@@ -466,11 +490,7 @@ pub fn fiche_depuis_enregistrement(raw: &Value) -> Option<FicheReferentiel> {
             .and_then(|v| v.as_str())
             .map(str::to_owned),
     );
-    Some(FicheReferentiel {
-        referentiel_id: id,
-        nom,
-        genre: genre.as_str().to_string(),
-        organisme_type: organisme_type.to_string(),
+    ChampsPublics {
         adresse_brute,
         adresse_normalisee,
         horaires_bruts,
@@ -479,6 +499,38 @@ pub fn fiche_depuis_enregistrement(raw: &Value) -> Option<FicheReferentiel> {
         email_public,
         site_public,
         code_insee_siege,
+    }
+}
+
+/// Construit une fiche à partir d'un enregistrement brut de l'API explore.
+pub fn fiche_depuis_enregistrement(raw: &Value) -> Option<FicheReferentiel> {
+    let id = raw.get("id")?.as_str()?.to_string();
+    let nom = texte_utile(raw.get("nom")?.as_str().map(str::to_owned))?;
+    let pivot_str = raw.get("pivot").and_then(|v| v.as_str()).unwrap_or("[]");
+    let pivots: Vec<PivotBrut> = serde_json::from_str(pivot_str).unwrap_or_default();
+    let (organisme_type, genre, codes_ressort) = if let Some(p) = pivots.first() {
+        let t = p.type_service_local.as_deref()?.to_string();
+        let (organisme_type, genre) = type_local(&t)?;
+        (organisme_type, genre, p.code_insee_commune.clone())
+    } else {
+        let t = type_par_nom_exact(&nom)?;
+        let (organisme_type, genre) = type_local(t)?;
+        (organisme_type, genre, Vec::new())
+    };
+    let publics = champs_publics_depuis_raw(raw);
+    Some(FicheReferentiel {
+        referentiel_id: id,
+        nom,
+        genre: genre.as_str().to_string(),
+        organisme_type: organisme_type.to_string(),
+        adresse_brute: publics.adresse_brute,
+        adresse_normalisee: publics.adresse_normalisee,
+        horaires_bruts: publics.horaires_bruts,
+        horaires_phrase: publics.horaires_phrase,
+        telephone_public: publics.telephone_public,
+        email_public: publics.email_public,
+        site_public: publics.site_public,
+        code_insee_siege: publics.code_insee_siege,
         codes_insee_ressort: codes_ressort,
     })
 }
@@ -661,6 +713,47 @@ pub async fn interroger_recherche(q: &str) -> Result<Vec<FicheReferentiel>, ApiE
         .iter()
         .filter_map(fiche_depuis_enregistrement)
         .collect())
+}
+
+/// Fiches sans pivot, retenues par nom exact (Cour de cassation, Conseil d'État).
+pub async fn interroger_juridictions_par_nom() -> Result<Vec<FicheReferentiel>, ApiError> {
+    let mut out = Vec::new();
+    let mut vus = std::collections::HashSet::new();
+    for (nom, _) in JURIDICTIONS_PAR_NOM {
+        let base = url_base();
+        let where_clause = format!("nom=\"{nom}\"");
+        let url = format!(
+            "{base}/records?where={}&limit=5",
+            urlencoding_simple(&where_clause)
+        );
+        let corps = match get_json(&url).await {
+            Ok(c) => c,
+            Err(_) => {
+                // Repli : recherche libre puis filtre exact.
+                let fiches = interroger_recherche(nom).await.unwrap_or_default();
+                for fiche in fiches {
+                    if type_par_nom_exact(&fiche.nom).is_some() && vus.insert(fiche.referentiel_id.clone())
+                    {
+                        out.push(fiche);
+                    }
+                }
+                continue;
+            }
+        };
+        let results = corps
+            .get("results")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for raw in &results {
+            if let Some(fiche) = fiche_depuis_enregistrement(raw) {
+                if type_par_nom_exact(&fiche.nom).is_some() && vus.insert(fiche.referentiel_id.clone()) {
+                    out.push(fiche);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn urlencoding_simple(s: &str) -> String {
