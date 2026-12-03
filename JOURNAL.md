@@ -623,4 +623,4 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Contrôleur J8 lot correctif : VALIDÉ sur 9f18596 (contrôleur c15c2069-62a1-4dae-ba59-6c324f71ea84). CI 47116867447 success (7 jobs). Recettes exit 0 : sans-bouchon, lint:ci, clippy, cargo deny poste, facture_mentions/depot_plateforme/controle_j8, s9-factures, s9-poste. Critères PLAN non affaiblis (a98f606→HEAD). Aucun écart bloquant ni majeur.
 
 **État de session.** Fait : J8 lot correctif coché. En cours : Juridictions et administrations. Prochaine action : lire les critères et docs/versions.md (référentiel DILA), puis démarrer API + migrations additives.
-
+2026-12-03 - Juridictions et administrations : démarré. Référentiel DILA vérifié (API explore/v2.1, licence ouverte v2.0) inscrit dans docs/versions.md ; types pivot retenus (tgi, ti, tae, tribunal_commerce, cour_appel, prudhommes, ta, caa ; sie/tresorerie/urssaf/cpam/prefecture). Lot serveur lancé (migration additive, client API, nature organisme sans DROP de contrainte).
