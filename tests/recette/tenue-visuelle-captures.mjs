@@ -655,7 +655,7 @@ try {
       }
     }
   }
-  if (n !== TAILLES.length * THEMES.length * ECRANS.length) fail(`captures ${n}`);
+  if (n !== TAILLES.length * THEMES.length * ecransACapturer.length) fail(`captures ${n}`);
   console.log("tenue-visuelle-captures: OK");
 } finally {
   try {
