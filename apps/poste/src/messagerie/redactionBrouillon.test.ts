@@ -168,7 +168,8 @@ describe("brouillon : état et colonnes", () => {
   });
 
   it("statut d'enregistrement : sur cet appareil, hors ligne, puis visible sur les autres appareils", () => {
-    const a = new Date(2026, 9, 13, 9, 31);
+    // Instant UTC qui affiche 9 h 31 à Paris (CEST) quel que soit le fuseau du runner (la CI est en UTC).
+    const a = new Date("2026-10-13T07:31:00.000Z");
     assert.match(libelleStatut({ genre: "local", a, enLigne: false }), /Brouillon enregistré à 9\s?h\s?31 sur cet appareil, disponible hors ligne/u);
     assert.match(libelleStatut({ genre: "local", a, enLigne: true }), /envoi au serveur en cours/u);
     assert.match(libelleStatut({ genre: "serveur", a }), /Brouillon enregistré à 9\s?h\s?31, visible sur vos autres appareils/u);
