@@ -2175,8 +2175,12 @@ export interface components {
             lignes: components["schemas"]["LigneFacture"][];
             /** @description Objet de la facture, affiché sur le PDF (300 caractères au plus). */
             objet?: string | null;
-            /** Format: int32 */
-            taux_tva_bp: number;
+            /**
+             * Format: int32
+             * @description Ignoré s'il est fourni : le taux vient toujours de l'identité du cabinet (`GET /cabinet/identite`).
+             *     Conservé au contrat pour ne pas casser les clients d'essai qui l'envoient encore.
+             */
+            taux_tva_bp?: number | null;
             /**
              * @description professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : celui de la fiche du client si
              *     `contact_id` est donné (un type différent est refusé), sinon professionnel. À la validation, il doit être
@@ -2543,7 +2547,7 @@ export interface components {
             /** @description Champs exigés encore absents, dans l'ordre de l'écran. */
             champs_manquants: components["schemas"]["ChampManquant"][];
             code_postal?: string | null;
-            /** @description Vrai quand tous les champs exigés d'un vendeur sont renseignés (hors mentions de paiement). */
+            /** @description Vrai quand tous les champs exigés pour valider une facture sont renseignés (hors mentions de paiement). */
             complete: boolean;
             /**
              * Format: int32
@@ -2561,6 +2565,11 @@ export interface components {
             /** Format: int64 */
             revision: number;
             siren?: string | null;
+            /**
+             * Format: int32
+             * @description Taux de TVA du cabinet en points de base (2 000 = 20,00 %), appliqué à chaque facture.
+             */
+            taux_tva_bp?: number | null;
             ville?: string | null;
         };
         ImportEnregistre: {
@@ -2765,6 +2774,8 @@ export interface components {
             numero_tva?: string | null;
             pays?: string | null;
             siren?: string | null;
+            /** Format: int32 */
+            taux_tva_bp?: number | null;
             ville?: string | null;
         };
         /**
@@ -5250,7 +5261,7 @@ export interface operations {
                     "application/json": components["schemas"]["FactureResponse"];
                 };
             };
-            /** @description Type de client inconnu, lignes ou taux de TVA invalides, nature de ligne inconnue */
+            /** @description Type de client inconnu, lignes invalides, nature de ligne inconnue, ou taux de TVA du cabinet non renseigné */
             400: {
                 headers: {
                     [name: string]: unknown;

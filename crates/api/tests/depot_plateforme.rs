@@ -372,6 +372,7 @@ async fn decor(banc: &Banc, prefixe: u32) -> Decor {
             "iban": iban_fr(&format!("{prefixe:023}")),
             "bic": "DEPOFRPP",
             "delai_paiement_jours": 30,
+            "taux_tva_bp": 2_000,
             "mentions_paiement": "Pénalités de retard : trois fois le taux d'intérêt légal.",
         }),
     )

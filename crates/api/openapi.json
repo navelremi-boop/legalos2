@@ -2787,7 +2787,7 @@
             }
           },
           "400": {
-            "description": "Type de client inconnu, lignes ou taux de TVA invalides, nature de ligne inconnue",
+            "description": "Type de client inconnu, lignes invalides, nature de ligne inconnue, ou taux de TVA du cabinet non renseigné",
             "content": {
               "application/json": {
                 "schema": {
@@ -8906,7 +8906,6 @@
         "required": [
           "id",
           "dossier_id",
-          "taux_tva_bp",
           "lignes"
         ],
         "properties": {
@@ -8940,8 +8939,12 @@
             "description": "Objet de la facture, affiché sur le PDF (300 caractères au plus)."
           },
           "taux_tva_bp": {
-            "type": "integer",
-            "format": "int32"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Ignoré s'il est fourni : le taux vient toujours de l'identité du cabinet (`GET /cabinet/identite`).\nConservé au contrat pour ne pas casser les clients d'essai qui l'envoient encore."
           },
           "type_client": {
             "type": [
@@ -10201,7 +10204,7 @@
           },
           "complete": {
             "type": "boolean",
-            "description": "Vrai quand tous les champs exigés d'un vendeur sont renseignés (hors mentions de paiement)."
+            "description": "Vrai quand tous les champs exigés pour valider une facture sont renseignés (hors mentions de paiement)."
           },
           "delai_paiement_jours": {
             "type": [
@@ -10258,6 +10261,14 @@
               "string",
               "null"
             ]
+          },
+          "taux_tva_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Taux de TVA du cabinet en points de base (2 000 = 20,00 %), appliqué à chaque facture."
           },
           "ville": {
             "type": [
@@ -10886,6 +10897,13 @@
               "string",
               "null"
             ]
+          },
+          "taux_tva_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "ville": {
             "type": [

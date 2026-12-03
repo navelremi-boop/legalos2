@@ -45,9 +45,11 @@ pub struct IdentiteCabinetResponse {
     pub bic: Option<String>,
     /// Délai de paiement en jours, entre 0 et 365 : l'échéance d'une facture est sa date d'émission plus ce délai.
     pub delai_paiement_jours: Option<i32>,
+    /// Taux de TVA du cabinet en points de base (2 000 = 20,00 %), appliqué à chaque facture.
+    pub taux_tva_bp: Option<i32>,
     /// Texte libre ajouté aux conditions de paiement (pénalités, escompte…).
     pub mentions_paiement: Option<String>,
-    /// Vrai quand tous les champs exigés d'un vendeur sont renseignés (hors mentions de paiement).
+    /// Vrai quand tous les champs exigés pour valider une facture sont renseignés (hors mentions de paiement).
     pub complete: bool,
     /// Champs exigés encore absents, dans l'ordre de l'écran.
     pub champs_manquants: Vec<ChampManquant>,
@@ -94,6 +96,9 @@ pub struct ModifierIdentiteCabinetRequest {
     #[schema(value_type = Option<i32>)]
     pub delai_paiement_jours: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i32>)]
+    pub taux_tva_bp: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
     pub mentions_paiement: Option<Option<String>>,
 }
@@ -111,6 +116,7 @@ impl ModifierIdentiteCabinetRequest {
             && self.iban.is_none()
             && self.bic.is_none()
             && self.delai_paiement_jours.is_none()
+            && self.taux_tva_bp.is_none()
             && self.mentions_paiement.is_none()
     }
 
@@ -140,6 +146,10 @@ impl ModifierIdentiteCabinetRequest {
                 Some(valeur) => valeur,
                 None => actuelle.delai_paiement_jours,
             },
+            taux_tva_bp: match self.taux_tva_bp {
+                Some(valeur) => valeur,
+                None => actuelle.taux_tva_bp,
+            },
             mentions_paiement: texte(&self.mentions_paiement, &actuelle.mentions_paiement),
         }
     }
@@ -167,6 +177,7 @@ fn reponse(identite: IdentiteCabinet, revision: i64) -> IdentiteCabinetResponse 
         iban: identite.iban,
         bic: identite.bic,
         delai_paiement_jours: identite.delai_paiement_jours,
+        taux_tva_bp: identite.taux_tva_bp,
         mentions_paiement: identite.mentions_paiement,
         revision,
     }
@@ -265,7 +276,7 @@ pub async fn modifier_identite_cabinet(
             UPDATE identite_cabinet
             SET denomination = $2, forme_juridique = $3, siren = $4, numero_tva = $5, adresse_ligne = $6,
                 code_postal = $7, ville = $8, pays = $9, iban = $10, bic = $11, delai_paiement_jours = $12,
-                mentions_paiement = $13, revision = revision + 1, modifie_le = NOW()
+                taux_tva_bp = $13, mentions_paiement = $14, revision = revision + 1, modifie_le = NOW()
             WHERE cabinet_id = $1
             "#,
         )
@@ -281,6 +292,7 @@ pub async fn modifier_identite_cabinet(
         .bind(finale.iban.as_deref())
         .bind(finale.bic.as_deref())
         .bind(finale.delai_paiement_jours)
+        .bind(finale.taux_tva_bp)
         .bind(finale.mentions_paiement.as_deref())
         .execute(&mut *tx)
         .await
@@ -311,6 +323,7 @@ mod tests {
             iban: None,
             bic: None,
             delai_paiement_jours: None,
+            taux_tva_bp: None,
             mentions_paiement: None,
         }
     }

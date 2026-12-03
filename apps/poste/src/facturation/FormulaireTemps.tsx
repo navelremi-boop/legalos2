@@ -198,10 +198,10 @@ export function FormulaireTemps({
     const cree = await fetch(apiUrl(instanceUrl, "/factures"), {
       method: "POST",
       headers: entetes,
+      // Le taux de TVA vient de l'identité du cabinet (Réglages) ; le serveur le lit, le poste ne l'invente pas.
       body: JSON.stringify({
         id: brouillon.factureId,
         dossier_id: brouillon.dossierId,
-        taux_tva_bp: 2000,
         lignes: [
           {
             libelle: brouillon.libelle,

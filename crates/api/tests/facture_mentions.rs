@@ -266,6 +266,7 @@ fn identite_complete(cabinet: &str, prefixe: u32, delai: i32) -> Value {
         "iban": iban_fr(&format!("{prefixe:023}")),
         "bic": format!("{}FRPP", cabinet.to_uppercase().chars().take(4).collect::<String>()),
         "delai_paiement_jours": delai,
+        "taux_tva_bp": 2_000,
         "mentions_paiement": format!("Pénalités de retard : trois fois le taux d'intérêt légal ({cabinet})."),
     })
 }
@@ -378,9 +379,21 @@ fn lignes_standard() -> Value {
     ])
 }
 
+/// Pose le taux de TVA du cabinet s'il manque (jeux d'essai) : le brouillon le lit dans l'identité, plus dans le corps.
+async fn assurer_taux_tva(banc: &Banc, cabinet_id: Uuid) {
+    sqlx::query(
+        "UPDATE identite_cabinet SET taux_tva_bp = 2000 WHERE cabinet_id = $1 AND taux_tva_bp IS NULL",
+    )
+    .bind(cabinet_id)
+    .execute(&banc.pool)
+    .await
+    .expect("taux de TVA d'essai");
+}
+
 async fn brouillon(banc: &Banc, c: &Cabinet, dossier: Uuid, extras: Value) -> Uuid {
+    assurer_taux_tva(banc, c.id).await;
     let id = Uuid::now_v7();
-    let mut corps = json!({ "id": id, "dossier_id": dossier, "taux_tva_bp": 2000, "lignes": lignes_standard() });
+    let mut corps = json!({ "id": id, "dossier_id": dossier, "lignes": lignes_standard() });
     for (cle, valeur) in extras.as_object().unwrap() {
         corps
             .as_object_mut()
@@ -659,6 +672,34 @@ async fn le_flux_d_identite_ne_porte_ni_iban_ni_bic() {
     }
 }
 
+// ---------- création : taux de TVA du cabinet ----------
+
+#[tokio::test]
+async fn la_creation_refuse_sans_taux_de_tva_du_cabinet() {
+    let banc = banc().await;
+    let c = creer_cabinet(&banc, "Cabinet sans taux", Uuid::now_v7()).await;
+    let dossier = creer_dossier(&banc, &c).await;
+    let (statut, refus) = appel(
+        &banc.app,
+        "POST",
+        "/factures",
+        &c.jeton,
+        json!({
+            "id": Uuid::now_v7(),
+            "dossier_id": dossier,
+            "lignes": lignes_standard(),
+            // Un taux dans le corps ne suffit plus : il doit être dans l'identité.
+            "taux_tva_bp": 2_000,
+        }),
+    )
+    .await;
+    assert_eq!(statut, StatusCode::BAD_REQUEST, "{refus:?}");
+    let texte = message(&refus);
+    assert!(texte.contains("taux de TVA"), "{texte}");
+    assert!(texte.contains("Réglages"), "{texte}");
+    assert!(texte.contains("Identité du cabinet"), "{texte}");
+}
+
 // ---------- validation : refus, puis acceptation ----------
 
 #[tokio::test]
@@ -683,6 +724,12 @@ async fn la_validation_est_refusee_tant_qu_une_mention_manque_et_ne_consomme_auc
     .await;
     designer_client(&banc, &c, dossier, client).await;
     let facture = brouillon(&banc, &c, dossier, json!({})).await;
+    // Le brouillon pose un taux d'essai pour pouvoir créer la facture : on l'efface pour l'essai « identité vide ».
+    sqlx::query("UPDATE identite_cabinet SET taux_tva_bp = NULL WHERE cabinet_id = $1")
+        .bind(c.id)
+        .execute(&banc.pool)
+        .await
+        .expect("effacer le taux");
 
     // Identité vide : tous les champs exigés sont nommés, aucun nom de client.
     let (statut, refus) = valider(&banc, &c, facture).await;
@@ -698,7 +745,7 @@ async fn la_validation_est_refusee_tant_qu_une_mention_manque_et_ne_consomme_auc
     // Identité partielle : seuls les champs encore absents sont nommés.
     let partielle = identite_complete("Refus", 40_000_002, 30);
     let mut moitie = partielle.clone();
-    for champ in ["iban", "bic", "delai_paiement_jours"] {
+    for champ in ["iban", "bic", "delai_paiement_jours", "taux_tva_bp"] {
         moitie.as_object_mut().unwrap().remove(champ);
     }
     let (statut, _) = ecrire_identite(&banc, &c, "moitie", moitie).await;
@@ -706,7 +753,7 @@ async fn la_validation_est_refusee_tant_qu_une_mention_manque_et_ne_consomme_auc
     let (statut, refus) = valider(&banc, &c, facture).await;
     assert_eq!(statut, StatusCode::BAD_REQUEST);
     let texte = message(&refus);
-    for present in ["IBAN", "BIC", "délai de paiement"] {
+    for present in ["IBAN", "BIC", "délai de paiement", "taux de TVA"] {
         assert!(texte.contains(present), "{present} : {texte}");
     }
     for absent in ["dénomination", "SIREN", "adresse"] {
@@ -802,12 +849,13 @@ async fn la_validation_est_refusee_tant_qu_une_mention_manque_et_ne_consomme_auc
         }
     }
     // Type de client discordant : refus à la création et à la validation.
+    assurer_taux_tva(&banc, c.id).await;
     let (statut, refus) = appel(
         &banc.app,
         "POST",
         "/factures",
         &c.jeton,
-        json!({ "id": Uuid::now_v7(), "dossier_id": dossier, "taux_tva_bp": 2000, "lignes": lignes_standard(),
+        json!({ "id": Uuid::now_v7(), "dossier_id": dossier, "lignes": lignes_standard(),
                 "contact_id": client, "type_client": "particulier" }),
     )
     .await;

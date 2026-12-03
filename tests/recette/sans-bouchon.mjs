@@ -8,6 +8,8 @@
  *   - (code TypeScript et JavaScript) un taux horaire numérique en dur : un identifiant qui contient « taux » (hors TVA)
  *     affecté d'un nombre, par `:`, `=`, `??`, `||` ou `useState(…)`. Le poste n'invente aucun taux : il lit celui du cabinet
  *     ou celui de la saisie (`apps/poste/src/facturation/tauxHoraire.ts`) ;
+ *   - un taux de TVA numérique en dur (20 % / 2 000 points de base) : `taux_tva_bp` / `TAUX_TVA…` affecté de `2000` ou `2_000`,
+ *     ou `tauxTva` affecté de `20`. Le taux vient de l'identité du cabinet (`identite_cabinet.taux_tva_bp`) ;
  *   - (code TypeScript et JavaScript) un calcul de « la date du jour » hors du module `apps/poste/src/lib/jourParis.ts` :
  *     `getFullYear`, `getMonth`, `getDate`, `getDay`, `getHours`, `getMinutes`, `toLocaleDateString`, `toLocaleTimeString`,
  *     ou `toISOString()` coupé par `slice`, `substring`, `substr` ou `split` (c'est le jour UTC, pas celui de Paris).
@@ -99,11 +101,19 @@ const REGLES_TS_JS = [
   [/\b(?!\w*tva)\w*taux\w*\s*[:=]\s*-?\d/i, "taux horaire numérique en dur"],
   [/\b(?!\w*tva)\w*taux\w*\s*(?:\?\?|\|\|)\s*-?\d/i, "taux horaire de repli numérique en dur"],
   [/\b(?!\w*tva)\w*taux\w*[^;\n]*=\s*useState(?:<[^>]*>)?\(\s*-?\d/i, "taux horaire numérique en dur dans un état"],
+  [/\btaux_tva(?:_bp)?\s*[:=]\s*2_?000\b/i, "taux de TVA numérique en dur (20 %)"],
+  [/\bTAUX_TVA\w*\s*[:=]\s*2_?000\b/, "taux de TVA numérique en dur (20 %)"],
+  [/\btauxTva\b\s*[:=]\s*20\b/, "taux de TVA numérique en dur (20 %)"],
   [
     /\.(?:getFullYear|getMonth|getDate|getDay|getHours|getMinutes|toLocaleDateString|toLocaleTimeString)\(/,
     "date du jour calculée hors de jourParis.ts",
   ],
   [/toISOString\(\)\s*\.\s*(?:slice|substring|substr|split)\(/, "jour UTC pris sur toISOString() : utiliser jourParis.ts"],
+];
+
+/** Règles sur tout fichier de production (Rust compris), commentaires blanchis ligne à ligne. */
+const REGLES_TOUTES = [
+  [/\btaux_tva_bp\s*[:=]\s*2_?000\b/, "taux de TVA numérique en dur (20 %)"],
 ];
 
 /** Règles TypeScript et JavaScript sur le texte entier (un appel peut s'écrire sur plusieurs lignes), commentaires blanchis. */
@@ -301,6 +311,18 @@ export function controler(
         }
       });
       if (EXTENSIONS_TS_JS.has(rel.slice(rel.lastIndexOf(".")))) defauts.push(...reglesTsJs(rel, texte));
+      const sansCommentaires = texte
+        .split("\n")
+        .map((l) => (/^\s*(\/\/|\/\*|\*|#|--)/.test(l) ? "" : l))
+        .join("\n");
+      for (const [motif, nom] of REGLES_TOUTES) {
+        const re = new RegExp(motif.source, `${motif.flags}g`);
+        let m;
+        while ((m = re.exec(sansCommentaires)) !== null) {
+          const ligne = sansCommentaires.slice(0, m.index).split("\n").length;
+          defauts.push(`${rel}:${ligne} ${nom} — ${m[0].replace(/\s+/g, " ").slice(0, 80)}`);
+        }
+      }
       for (const { contenu, ligne } of litteraux(texte)) {
         for (const [motif, nom] of LITTERAUX) {
           if (motif.test(contenu)) {
@@ -367,6 +389,10 @@ function essaiNegatif() {
       "apps/poste/src/facturation/taux_repli_ou.ts": "export const t = (tauxCabinet: number) => tauxCabinet || 6000;\n",
       "apps/poste/src/facturation/taux_local.ts": "export function f() {\n  const taux = 6_000;\n  return taux;\n}\n",
       "apps/poste/src/facturation/taux_champ.ts": "export const x = { tauxCentimesHeure: 9000 };\n",
+      // Taux de TVA 20 % / 2 000 en dur (poste et Rust).
+      "apps/poste/src/facturation/taux_tva.ts":
+        "export const x = { taux_tva_bp: 2000, tauxTva: 20 };\nexport const TAUX_TVA_NORMAL_BP = 2000;\n",
+      "crates/x/src/taux_tva.rs": "pub const X: i32 = { let taux_tva_bp = 2_000; taux_tva_bp };\n",
       // Date du jour calculée hors de jourParis.ts.
       "apps/poste/src/screens/jour_utc.tsx": "export const a = new Date().toISOString().slice(0, 10);\n",
       "apps/poste/src/screens/jour_utc_split.ts": "export const a = new Date().toISOString().split('T')[0];\n",
@@ -398,14 +424,15 @@ function essaiNegatif() {
       "apps/poste/src/coque/CoqueApp.tsx": "export const G = () => import(\"@/screens/GalerieDemo\").then((m) => m.GalerieDemo);\n",
       "apps/poste/src/sync/cabinetCourant.ts": "import { resoudre } from \"@/lib/session/cabinetCourant\";\nimport { autre } from \"./demoCabinetBis\";\nexport const x = [resoudre, autre];\n",
       "apps/poste/src/sync/commentaire.ts": "// import { DEMO_CABINET_ID } from \"@/sync/demoCabinet\" : interdit en production\nexport const x = 1;\n",
-      // TVA, types, commentaires, tests, calendrier civil en UTC et horodatages entiers : aucun taux ni jour du jour.
-      "apps/poste/src/facturation/taux_tva.ts":
-        "export const x = { taux_tva_bp: 2000, tauxTva: 20 };\nexport const TAUX_TVA_NORMAL_BP = 2000;\n",
+      // Types, commentaires, tests, calendrier civil en UTC et horodatages entiers : aucun taux ni jour du jour.
       "apps/poste/src/facturation/taux_type.ts":
         "export type T = { tauxCentimesHeure: number };\nexport const f = (taux: number | null) => taux ?? null;\nexport const g = async () => { const taux = await lire(); return taux; };\n",
       "apps/poste/src/facturation/taux_commentaire.ts":
-        "// taux: 6000 est interdit en dur\n/**\n * taux = 6_000\n */\nexport const x = 1;\n",
-      "apps/poste/src/facturation/taux_essai.test.ts": "export const taux = 6_000;\n",
+        "// taux: 6000 est interdit en dur\n/**\n * taux = 6_000\n * taux_tva_bp: 2000\n */\nexport const x = 1;\n",
+      "apps/poste/src/facturation/taux_essai.test.ts": "export const taux = 6_000;\nexport const taux_tva_bp = 2000;\n",
+      "crates/x/src/taux_commentaire.rs": "// taux_tva_bp: 2000\npub fn a() -> i32 { 1 }\n",
+      "crates/x/src/taux_test.rs":
+        "pub fn a() {}\n#[cfg(test)]\nmod tests {\n    const TAUX: i32 = { let taux_tva_bp = 2_000; taux_tva_bp };\n}\n",
       "apps/poste/src/screens/jour_calendrier_utc.ts":
         "export const j = (d: Date) => [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()];\nexport const m = (d: Date) => d.getTime();\n",
       "apps/poste/src/screens/jour_commentaire.ts":

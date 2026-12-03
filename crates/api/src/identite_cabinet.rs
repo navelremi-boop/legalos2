@@ -15,10 +15,13 @@ pub const LONGUEUR_CODE_POSTAL: usize = 12;
 pub const LONGUEUR_VILLE: usize = 100;
 pub const LONGUEUR_MENTIONS: usize = 1000;
 pub const DELAI_MAX_JOURS: i32 = 365;
+/// Points de base : 0 = 0 %, 10_000 = 100,00 %. Le taux normal d'essai (F1) est 2_000 = 20,00 %.
+pub const TAUX_TVA_BP_MAX: i32 = 10_000;
 
-/// Champs exigés d'un vendeur, dans l'ordre où l'écran les présente. Ce sont les noms de colonnes et de champs
-/// de l'API ; `libelle_champ` donne le libellé français des messages.
-pub const CHAMPS_EXIGES: [&str; 11] = [
+/// Champs exigés pour valider une facture, dans l'ordre où l'écran les présente. Ce sont les noms de colonnes et
+/// de champs de l'API ; `libelle_champ` donne le libellé français des messages. Le taux de TVA du cabinet en fait
+/// partie (réglage de facturation porté par l'identité ; la section « Taux et facturation » n'est pas ouverte).
+pub const CHAMPS_EXIGES: [&str; 12] = [
     "denomination",
     "forme_juridique",
     "siren",
@@ -30,6 +33,7 @@ pub const CHAMPS_EXIGES: [&str; 11] = [
     "iban",
     "bic",
     "delai_paiement_jours",
+    "taux_tva_bp",
 ];
 
 pub fn libelle_champ(champ: &str) -> &'static str {
@@ -45,9 +49,15 @@ pub fn libelle_champ(champ: &str) -> &'static str {
         "iban" => "IBAN",
         "bic" => "BIC",
         "delai_paiement_jours" => "délai de paiement",
+        "taux_tva_bp" => "taux de TVA",
         "mentions_paiement" => "mentions de paiement",
         _ => "champ inconnu",
     }
+}
+
+/// Message de refus quand le taux de TVA du cabinet manque à la création d'un brouillon.
+pub fn message_taux_tva_absent() -> &'static str {
+    "Le taux de TVA du cabinet n'est pas renseigné. Renseignez-le dans Réglages, Identité du cabinet."
 }
 
 /// Message de refus quand l'identité du cabinet est incomplète : nomme chaque champ manquant, en français.
@@ -73,6 +83,8 @@ pub struct IdentiteCabinet {
     pub iban: Option<String>,
     pub bic: Option<String>,
     pub delai_paiement_jours: Option<i32>,
+    /// Taux de TVA du cabinet en points de base (2_000 = 20,00 %). Absent tant qu'il n'est pas saisi.
+    pub taux_tva_bp: Option<i32>,
     pub mentions_paiement: Option<String>,
 }
 
@@ -102,7 +114,7 @@ impl IdentiteCabinet {
         let ligne = sqlx::query_as::<_, IdentiteCabinet>(
             r#"
             SELECT denomination, forme_juridique, siren, numero_tva, adresse_ligne, code_postal, ville, pays,
-                   iban, bic, delai_paiement_jours, mentions_paiement
+                   iban, bic, delai_paiement_jours, taux_tva_bp, mentions_paiement
             FROM identite_cabinet WHERE cabinet_id = $1
             "#,
         )
@@ -127,6 +139,7 @@ impl IdentiteCabinet {
             self.iban.is_some(),
             self.bic.is_some(),
             self.delai_paiement_jours.is_some(),
+            self.taux_tva_bp.is_some(),
         ];
         CHAMPS_EXIGES
             .iter()
@@ -135,7 +148,8 @@ impl IdentiteCabinet {
             .collect()
     }
 
-    /// Le vendeur, si rien n'y manque.
+    /// Le vendeur Factur-X, si les mentions du vendeur sont présentes. Le taux de TVA du cabinet n'entre pas dans
+    /// le vendeur (il s'applique à la facture) ; `champs_manquants` le contrôle à part.
     pub fn vendeur(&self) -> Option<Vendeur> {
         Some(Vendeur {
             denomination: self.denomination.clone()?,
@@ -230,6 +244,13 @@ impl IdentiteCabinet {
             if !(0..=DELAI_MAX_JOURS).contains(&delai) {
                 return Err(ApiError::bad_request(
                     "Délai de paiement invalide : un nombre de jours entre 0 et 365.",
+                ));
+            }
+        }
+        if let Some(taux) = self.taux_tva_bp {
+            if !(0..=TAUX_TVA_BP_MAX).contains(&taux) {
+                return Err(ApiError::bad_request(
+                    "Taux de TVA invalide : un pourcentage entre 0 et 100 (en points de base, 0 à 10 000).",
                 ));
             }
         }
@@ -332,6 +353,7 @@ mod tests {
             iban: Some("FR1420041010050500013M02606".into()),
             bic: Some("PSSTFRPPXXX".into()),
             delai_paiement_jours: Some(30),
+            taux_tva_bp: Some(2_000),
             mentions_paiement: None,
         }
     }
@@ -367,15 +389,36 @@ mod tests {
                 "iban" => identite.iban = None,
                 "bic" => identite.bic = None,
                 "delai_paiement_jours" => identite.delai_paiement_jours = None,
+                "taux_tva_bp" => identite.taux_tva_bp = None,
                 autre => panic!("champ exigé inconnu {autre}"),
             }
             assert_eq!(identite.champs_manquants(), vec![champ]);
-            assert!(identite.vendeur().is_none());
+            // Le taux de TVA n'entre pas dans le vendeur Factur-X : il manque à la facture, pas à la partie vendeur.
+            if champ == "taux_tva_bp" {
+                assert!(identite.vendeur().is_some());
+            } else {
+                assert!(identite.vendeur().is_none());
+            }
         }
         // Les mentions de paiement ne sont pas exigées (F14).
         let mut identite = complete();
         identite.mentions_paiement = None;
         assert!(identite.vendeur().is_some());
+    }
+
+    #[test]
+    fn un_taux_de_tva_hors_borne_est_refuse() {
+        let mut identite = complete();
+        identite.taux_tva_bp = Some(-1);
+        assert!(identite.verifier().is_err());
+        identite.taux_tva_bp = Some(TAUX_TVA_BP_MAX + 1);
+        assert!(identite.verifier().is_err());
+        identite.taux_tva_bp = Some(0);
+        assert!(identite.verifier().is_ok());
+        identite.taux_tva_bp = Some(TAUX_TVA_BP_MAX);
+        assert!(identite.verifier().is_ok());
+        assert!(message_taux_tva_absent().contains("Réglages"));
+        assert!(message_taux_tva_absent().contains("taux de TVA"));
     }
 
     #[test]

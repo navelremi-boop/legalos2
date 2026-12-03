@@ -297,6 +297,7 @@ const identiteEssai = {
   iban: ibanFr("98765432109876543210987"),
   bic: "RECEFRPP",
   delai_paiement_jours: 30,
+  taux_tva_bp: 2000,
   mentions_paiement: "Pénalités de retard : trois fois le taux d'intérêt légal.",
 };
 async function ecrireIdentite(champs) {

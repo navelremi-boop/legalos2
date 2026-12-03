@@ -1,9 +1,12 @@
 import type { CorpsRequete, Recu } from "@/api/contrat";
+import { pourcentDepuisTauxTvaBp, tauxTvaBpDepuisPourcent } from "@/facturation/tauxTva";
 
 /**
  * Identité du cabinet, vendeur de ses factures (`GET` et `PATCH /cabinet/identite`). Elle ne se synchronise pas
  * (l'IBAN ne descend jamais sur un poste) : elle se lit et s'écrit en ligne, avec le jeton d'un administrateur.
- * Les contrôles ci-dessous préviennent l'utilisateur ; l'API les refait (SIREN, n° de TVA, IBAN, BIC).
+ * Les contrôles ci-dessous préviennent l'utilisateur ; l'API les refait (SIREN, n° de TVA, IBAN, BIC, taux de TVA).
+ * Le taux de TVA du cabinet (points de base côté API) se saisit ici en pourcentage : la section « Taux et
+ * facturation » n'est pas ouverte.
  */
 
 export type IdentiteCabinet = {
@@ -19,6 +22,8 @@ export type IdentiteCabinet = {
   bic: string;
   /** Texte saisi ; vide quand rien n'est renseigné. */
   delai_paiement_jours: string;
+  /** Pourcentage saisi (ex. « 20 » ou « 5,5 ») ; vide quand rien n'est renseigné. */
+  taux_tva_pourcent: string;
   mentions_paiement: string;
 };
 
@@ -48,6 +53,7 @@ export const CHAMPS_IDENTITE: readonly ChampIdentite[] = [
   "iban",
   "bic",
   "delai_paiement_jours",
+  "taux_tva_pourcent",
   "mentions_paiement",
 ];
 
@@ -63,6 +69,7 @@ export const LIBELLES_IDENTITE: Record<ChampIdentite, string> = {
   iban: "IBAN",
   bic: "BIC",
   delai_paiement_jours: "Délai de paiement (jours)",
+  taux_tva_pourcent: "Taux de TVA (%)",
   mentions_paiement: "Mentions de paiement",
 };
 
@@ -79,6 +86,7 @@ export function identiteVide(): IdentiteCabinet {
     iban: "",
     bic: "",
     delai_paiement_jours: "",
+    taux_tva_pourcent: "",
     mentions_paiement: "",
   };
 }
@@ -101,6 +109,7 @@ export function identiteDepuisJson(json: unknown): IdentiteLue | null {
     }
   }
   const delai = typeof brut.delai_paiement_jours === "number" ? String(brut.delai_paiement_jours) : "";
+  const tauxBp = typeof brut.taux_tva_bp === "number" ? brut.taux_tva_bp : null;
   return {
     identite: {
       denomination: texte(brut.denomination),
@@ -114,6 +123,7 @@ export function identiteDepuisJson(json: unknown): IdentiteLue | null {
       iban: texte(brut.iban),
       bic: texte(brut.bic),
       delai_paiement_jours: delai,
+      taux_tva_pourcent: tauxBp === null ? "" : pourcentDepuisTauxTvaBp(tauxBp),
       mentions_paiement: texte(brut.mentions_paiement),
     },
     complete: brut.complete === true,
@@ -133,7 +143,7 @@ export function validerIdentite(saisie: IdentiteCabinet): Partial<Record<ChampId
   const nette = identiteNette(saisie);
   const erreurs: Partial<Record<ChampIdentite, string>> = {};
   for (const champ of CHAMPS_IDENTITE) {
-    if (champ === "delai_paiement_jours") continue;
+    if (champ === "delai_paiement_jours" || champ === "taux_tva_pourcent") continue;
     if (Array.from(nette[champ]).length > LONGUEUR_MAX_TEXTE_IDENTITE) {
       erreurs[champ] = `${LIBELLES_IDENTITE[champ]} : ${String(LONGUEUR_MAX_TEXTE_IDENTITE)} caractères au plus.`;
     }
@@ -144,6 +154,10 @@ export function validerIdentite(saisie: IdentiteCabinet): Partial<Record<ChampId
     if (!/^\d+$/.test(delai) || !Number.isInteger(nombre) || nombre > DELAI_PAIEMENT_MAX_JOURS) {
       erreurs.delai_paiement_jours = `Le délai de paiement est un nombre entier de jours, de 0 à ${String(DELAI_PAIEMENT_MAX_JOURS)}.`;
     }
+  }
+  const taux = nette.taux_tva_pourcent;
+  if (taux !== "" && tauxTvaBpDepuisPourcent(taux) === null) {
+    erreurs.taux_tva_pourcent = "Le taux de TVA est un pourcentage entre 0 et 100, avec deux décimales au plus (par exemple 20 ou 5,5).";
   }
   return erreurs;
 }
@@ -168,6 +182,8 @@ export function corpsModificationIdentite(
     change = true;
     if (champ === "delai_paiement_jours") {
       corps.delai_paiement_jours = nette[champ] === "" ? null : Number(nette[champ]);
+    } else if (champ === "taux_tva_pourcent") {
+      corps.taux_tva_bp = nette[champ] === "" ? null : tauxTvaBpDepuisPourcent(nette[champ]);
     } else {
       corps[champ] = nette[champ] === "" ? null : nette[champ];
     }

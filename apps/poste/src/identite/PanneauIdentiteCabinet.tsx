@@ -22,13 +22,14 @@ const RANGEES: readonly (readonly ChampIdentite[])[] = [
   ["adresse_ligne"],
   ["code_postal", "ville", "pays"],
   ["iban", "bic"],
-  ["delai_paiement_jours"],
+  ["delai_paiement_jours", "taux_tva_pourcent"],
   ["mentions_paiement"],
 ];
 
 /**
- * Identité du cabinet pour ses factures : vendeur des Factur-X, conditions de paiement. Une facture ne se valide
- * que si les mentions exigées sont renseignées ; le panneau dit lesquelles manquent. Lecture et écriture en ligne.
+ * Identité du cabinet pour ses factures : vendeur des Factur-X, conditions de paiement et taux de TVA du cabinet.
+ * Une facture ne se valide que si les mentions exigées sont renseignées ; le panneau dit lesquelles manquent.
+ * Lecture et écriture en ligne.
  */
 export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdentiteCabinetProps) {
   const [lue, setLue] = useState<IdentiteLue | null>(null);
@@ -90,7 +91,7 @@ export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdenti
       <h2 className="feuille-titre">{fr("Identité du cabinet")}</h2>
       <p className="max-w-[var(--lecture-max)] text-[length:var(--font-size-dense)] text-graphite">
         {fr(
-          "Ces mentions figurent sur les factures du cabinet comme vendeur. Une facture ne se valide que si elles sont toutes renseignées.",
+          "Ces mentions figurent sur les factures du cabinet comme vendeur, avec le taux de TVA du cabinet. Une facture ne se valide que si elles sont toutes renseignées.",
         )}
       </p>
       {horsLigne ? (
@@ -137,7 +138,14 @@ export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdenti
                   spellCheck={false}
                   disabled={desactive}
                   aria-invalid={erreurs[champ] !== undefined}
-                  inputMode={champ === "delai_paiement_jours" ? "numeric" : undefined}
+                  inputMode={
+                    champ === "delai_paiement_jours"
+                      ? "numeric"
+                      : champ === "taux_tva_pourcent"
+                        ? "decimal"
+                        : undefined
+                  }
+                  placeholder={champ === "taux_tva_pourcent" ? fr("20 ou 5,5") : undefined}
                   value={saisie[champ]}
                   onChange={(event) => {
                     modifier(champ, event.target.value);

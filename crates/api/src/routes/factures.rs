@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::auth::access::AuthAccess;
 use crate::error::ApiError;
 use crate::facturation::{cii_en16931, tva_centimes, FactureCii, LigneCii, PartieCii};
+use crate::identite_cabinet::{message_taux_tva_absent, IdentiteCabinet};
 use crate::mentions_facture::{
     acheteur_depuis_fiche, charger_fiche_client, client_du_dossier, date_paris, echeance,
     vendeur_du_cabinet, Acheteur, MentionsFigees,
@@ -45,7 +46,10 @@ pub struct LigneFacture {
 pub struct CreerFactureRequest {
     pub id: Uuid,
     pub dossier_id: Uuid,
-    pub taux_tva_bp: i32,
+    /// Ignoré s'il est fourni : le taux vient toujours de l'identité du cabinet (`GET /cabinet/identite`).
+    /// Conservé au contrat pour ne pas casser les clients d'essai qui l'envoient encore.
+    #[serde(default)]
+    pub taux_tva_bp: Option<i32>,
     pub lignes: Vec<LigneFacture>,
     /// professionnel (dépôt PA), particulier ou etranger (e-reporting). Défaut : celui de la fiche du client si
     /// `contact_id` est donné (un type différent est refusé), sinon professionnel. À la validation, il doit être
@@ -122,7 +126,7 @@ pub struct PdfFacturX(Vec<u8>);
     request_body = CreerFactureRequest,
     responses(
         (status = 200, description = "Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé", body = FactureResponse),
-        (status = 400, description = "Type de client inconnu, lignes ou taux de TVA invalides, nature de ligne inconnue", body = crate::error::ApiErrorBody),
+        (status = 400, description = "Type de client inconnu, lignes invalides, nature de ligne inconnue, ou taux de TVA du cabinet non renseigné", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable, d'un autre cabinet ou restreint hors accès (même réponse), ou identifiant déjà pris par une facture que l'utilisateur ne doit pas voir", body = crate::error::ApiErrorBody),
         (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
@@ -141,7 +145,12 @@ pub async fn creer_brouillon(
         }
     }
     let objet = objet_net(body.objet.as_deref())?;
-    let montants = montants(&body.lignes, body.taux_tva_bp)?;
+    // Taux lu dans l'identité du cabinet, jamais inventé ni repris du corps (le poste ne l'envoie plus).
+    let taux_tva_bp = IdentiteCabinet::lire(&state.pool, claims.cabinet_id)
+        .await?
+        .taux_tva_bp
+        .ok_or_else(|| ApiError::bad_request(message_taux_tva_absent()))?;
+    let montants = montants(&body.lignes, taux_tva_bp)?;
     let mut tx = state
         .pool
         .begin()
@@ -194,7 +203,7 @@ pub async fn creer_brouillon(
     .bind(montants.0)
     .bind(montants.1)
     .bind(montants.2)
-    .bind(body.taux_tva_bp)
+    .bind(taux_tva_bp)
     .bind(&type_client)
     .bind(contact_choisi)
     .bind(objet.as_deref())

@@ -193,7 +193,6 @@ fn corps_facture(id: Uuid, dossier: Uuid) -> Value {
     json!({
         "id": id,
         "dossier_id": dossier,
-        "taux_tva_bp": 2000,
         "type_client": "particulier",
         "lignes": [{"libelle": "Honoraires fictifs", "nature": "honoraires", "montant_ht_centimes": 12_300}]
     })
@@ -313,6 +312,15 @@ async fn scenario(url_base_jetable: String) {
     creer_utilisateur(&pool, cabinet1, EMAIL_A, DEMO_TOTP_SECRET_BASE32).await;
     creer_utilisateur(&pool, cabinet1, EMAIL_B, TOTP_B).await;
     creer_utilisateur(&pool, cabinet2, EMAIL_X, TOTP_X).await;
+    for cabinet in [cabinet1, cabinet2] {
+        sqlx::query(
+            "UPDATE identite_cabinet SET taux_tva_bp = 2000 WHERE cabinet_id = $1 AND taux_tva_bp IS NULL",
+        )
+        .bind(cabinet)
+        .execute(&pool)
+        .await
+        .expect("taux de TVA d'essai");
+    }
     let a = jeton(&app, EMAIL_A, DEMO_TOTP_SECRET_BASE32).await;
     let b = jeton(&app, EMAIL_B, TOTP_B).await;
     let x = jeton(&app, EMAIL_X, TOTP_X).await;

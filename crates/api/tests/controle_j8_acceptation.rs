@@ -220,6 +220,7 @@ fn identite(nom: &str, p: u32, delai: i32) -> Value {
         "denomination": format!("Cabinet {nom}"), "forme_juridique": "SELARL", "siren": s, "numero_tva": tva(&s),
         "adresse_ligne": format!("{p} rue du Palais de Justice"), "code_postal": "75001", "ville": "Paris", "pays": "FR",
         "iban": iban(&format!("{p:023}")), "bic": "AGRIFRPP", "delai_paiement_jours": delai,
+        "taux_tva_bp": 2_000,
         "mentions_paiement": "Pénalités de retard : 3 fois le taux légal."
     })
 }
@@ -262,8 +263,15 @@ async fn brouillon(
     lignes: Value,
     objet: Option<&str>,
 ) -> Uuid {
+    sqlx::query(
+        "UPDATE identite_cabinet SET taux_tva_bp = 2000 WHERE cabinet_id = $1 AND taux_tva_bp IS NULL",
+    )
+    .bind(c.id)
+    .execute(&b.pool)
+    .await
+    .unwrap();
     let id = Uuid::now_v7();
-    let (s, _, t) = appel(&b.app, "POST", "/factures", &c.admin, json!({"id": id, "dossier_id": dossier, "contact_id": contact, "type_client": type_client, "taux_tva_bp": 2000, "lignes": lignes, "objet": objet})).await;
+    let (s, _, t) = appel(&b.app, "POST", "/factures", &c.admin, json!({"id": id, "dossier_id": dossier, "contact_id": contact, "type_client": type_client, "lignes": lignes, "objet": objet})).await;
     assert_eq!(s, StatusCode::OK, "{t}");
     id
 }
