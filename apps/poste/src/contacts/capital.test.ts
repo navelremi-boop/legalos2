@@ -6,6 +6,7 @@ import {
   formaterPourcentage,
   liensAssociesDerives,
   messageExcedent,
+  mouvementsCapital,
   participationEnVigueur,
   repartir,
   valeurNominaleCentimes,
@@ -43,6 +44,7 @@ function etat(partiel: Partial<EtatCapital> & Pick<EtatCapital, "id" | "dateEffe
     natureTitres: "actions",
     regimeVote: "legal",
     regimeVoteTexte: null,
+    source: null,
     categories: [catA],
     ...partiel,
   };
@@ -454,6 +456,37 @@ describe("capital — répartition (valeurs calculées à la main)", () => {
     assert.match(messageExcedent(exc[0]!), /15\/06\/2026|2026-06-15/);
     assert.match(messageExcedent(exc[0]!), /Actions ordinaires/);
     assert.match(messageExcedent(exc[0]!), /100/);
+  });
+});
+
+describe("capital — mouvements datés", () => {
+  it("liste états et entrées/sorties ; le plus récent en tête", () => {
+    const e = etat({ id: "e1", dateEffet: "2024-01-01", source: "statuts" });
+    const participations: Participation[] = [
+      {
+        id: "p1",
+        societeId: "soc",
+        detenteurId: "alice",
+        categorieId: "cat-a",
+        nombreTitres: 600,
+        mode: "pleine_propriete",
+        groupeId: null,
+        dateEntree: "2024-01-01",
+        dateSortie: "2025-06-01",
+        origine: "souscription",
+        source: "ordre de mouvement",
+      },
+    ];
+    const mvts = mouvementsCapital({
+      societeId: "soc",
+      etats: [e],
+      participations,
+      noms: new Map([["alice", "Martin"]]),
+    });
+    assert.equal(mvts[0]?.date, "2025-06-01");
+    assert.match(mvts[0]?.libelle ?? "", /Sortie/);
+    assert.ok(mvts.some((m) => m.date === "2024-01-01" && /État du capital/.test(m.libelle)));
+    assert.ok(mvts.some((m) => /Entrée/.test(m.libelle) && m.source === "ordre de mouvement"));
   });
 });
 

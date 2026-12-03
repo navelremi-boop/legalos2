@@ -7,20 +7,22 @@ import {
   etatADate,
   formaterPourcentage,
   messageExcedent,
+  mouvementsCapital,
   repartir,
   valeurNominaleCentimes,
 } from "@/contacts/capital";
+import { formatDateActe } from "@/lib/format";
 import { ecrireEtatCapitalLocal, envoyerEtatCapital } from "@/contacts/ecrireCapital";
 import type { ContactListe } from "@/contacts/listeContacts";
 import { formatMontantRond } from "@/lib/format";
 
 const COULEURS = [
-  "var(--vert)",
-  "var(--encre)",
-  "var(--graphite)",
-  "var(--sauge)",
-  "var(--brun)",
-  "var(--ocre)",
+  "var(--part-1)",
+  "var(--part-2)",
+  "var(--part-3)",
+  "var(--part-4)",
+  "var(--part-5)",
+  "var(--part-6)",
 ];
 
 type Props = {
@@ -75,6 +77,17 @@ export function FicheStructure({
   const voixDiffèrent =
     repartition !== null &&
     repartition.parts.some((p) => p.voix !== p.titres);
+
+  const mouvements = useMemo(
+    () =>
+      mouvementsCapital({
+        societeId,
+        etats: etatsSociete,
+        participations,
+        noms,
+      }),
+    [societeId, etatsSociete, participations, noms],
+  );
 
   if (etatsSociete.length === 0) {
     return (
@@ -298,6 +311,32 @@ export function FicheStructure({
         Données indicatives à la date affichée, d&apos;après les sources citées ; elles ne
         remplacent pas le registre des mouvements de titres de la société.
       </p>
+      <div className="sec-t mt-4">Mouvements enregistrés</div>
+      <div className="mvts" data-testid="structure-mouvements">
+        {mouvements.length === 0 ? (
+          <p className="texte-secondaire">Aucun mouvement saisi.</p>
+        ) : (
+          mouvements.map((m) => {
+            const apres = m.date > dateChoisie;
+            return (
+              <div
+                key={m.id}
+                className={apres ? "mvt apres" : "mvt"}
+                data-testid="structure-mouvement"
+                data-apres={apres ? "1" : "0"}
+              >
+                <span className="d texte-secondaire">{formatDateActe(m.date)}</span>
+                <span>
+                  {m.libelle}
+                  {m.source ? (
+                    <small className="block texte-secondaire">Source : {m.source}</small>
+                  ) : null}
+                </span>
+              </div>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

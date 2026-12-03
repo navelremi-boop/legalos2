@@ -42,6 +42,8 @@ type PartSql = {
   groupe_id: string | null;
   date_entree: string;
   date_sortie: string | null;
+  origine: string | null;
+  source: string | null;
 };
 
 type RegimeSql = {
@@ -73,7 +75,7 @@ export async function lireCapitalLocal(): Promise<CapitalLocal> {
     ),
     database.getAll<PartSql>(
       `SELECT id, societe_id, detenteur_id, categorie_libelle, nombre_titres, mode, groupe_id,
-              date_entree, date_sortie FROM participations`,
+              date_entree, date_sortie, origine, source FROM participations`,
     ),
     database.getAll<RegimeSql>(
       `SELECT id, regime_vote, regime_vote_texte FROM contacts WHERE nature = 'morale'`,
@@ -108,6 +110,7 @@ export async function lireCapitalLocal(): Promise<CapitalLocal> {
         natureTitres: e.nature_titres,
         regimeVote,
         regimeVoteTexte: regime?.regime_vote_texte ?? null,
+        source: e.source,
         // Clé de rapprochement = libellé (participations portent categorie_libelle).
         categories: (catsParEtat.get(e.id) ?? []).map((c) => ({
           id: c.libelle,
@@ -145,6 +148,8 @@ export async function lireCapitalLocal(): Promise<CapitalLocal> {
         groupeId: p.groupe_id,
         dateEntree: p.date_entree,
         dateSortie: p.date_sortie,
+        origine: p.origine,
+        source: p.source,
       },
     ];
   });

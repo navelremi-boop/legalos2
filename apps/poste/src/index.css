@@ -3771,6 +3771,35 @@
     margin-top: 0;
   }
 
+  /* --- Contacts (Structure : mouvements datés) --- */
+  .mvts {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mvt {
+    display: grid;
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 14px;
+    padding: 7px 0;
+    border-top: 1px solid var(--filet);
+    font-size: var(--font-size-dense);
+  }
+
+  .mvt:first-child {
+    border-top: 0;
+  }
+
+  .mvt.apres {
+    opacity: 0.5;
+  }
+
+  .mvt small {
+    display: block;
+    margin-top: 1px;
+    font-size: var(--font-size-meta);
+  }
+
   /* --- Contacts (création d'un contact dans la fiche, d'après la maquette) --- */
   .contacts-nc {
     display: flex;

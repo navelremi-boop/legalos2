@@ -25,6 +25,8 @@ export type EtatCapital = {
   natureTitres: NatureTitres;
   regimeVote: RegimeVote;
   regimeVoteTexte: string | null;
+  /** Présent à la lecture locale ; absent des jeux de calcul unitaires. */
+  source?: string | null;
   categories: readonly CategorieTitres[];
 };
 
@@ -45,6 +47,16 @@ export type Participation = {
   groupeId: string | null;
   dateEntree: string;
   dateSortie: string | null;
+  /** Présent à la lecture locale ; absent des jeux de calcul unitaires. */
+  origine?: string | null;
+  source?: string | null;
+};
+
+export type MouvementCapital = {
+  id: string;
+  date: string;
+  libelle: string;
+  source: string | null;
 };
 
 export type PartDetenteur = {
@@ -282,6 +294,50 @@ export function formaterPourcentage(part: number, total: number): string {
  * Liens « associé » dérivés des participations en cours (pas de double saisie).
  * Source = détenteur, cible = société.
  */
+/**
+ * Mouvements datés (états du capital et entrées/sorties de participations), du plus récent au plus ancien.
+ * L'atténuation des mouvements postérieurs à la date affichée se fait à l'affichage.
+ */
+export function mouvementsCapital(entree: {
+  societeId: string;
+  etats: readonly EtatCapital[];
+  participations: readonly Participation[];
+  noms: ReadonlyMap<string, string>;
+}): MouvementCapital[] {
+  const out: MouvementCapital[] = [];
+  for (const e of entree.etats) {
+    if (e.societeId !== entree.societeId) continue;
+    const titres = e.categories.reduce((s, c) => s + c.nombreTitres, 0);
+    const nature = e.natureTitres === "actions" ? "actions" : "parts sociales";
+    out.push({
+      id: `etat:${e.id}`,
+      date: e.dateEffet,
+      libelle: `État du capital au ${e.dateEffet} : ${String(titres)} ${nature}`,
+      source: e.source ?? null,
+    });
+  }
+  for (const p of entree.participations) {
+    if (p.societeId !== entree.societeId) continue;
+    const nom = entree.noms.get(p.detenteurId) ?? p.detenteurId;
+    const origine = p.origine && p.origine !== "autre" ? ` (${p.origine})` : "";
+    out.push({
+      id: `entree:${p.id}`,
+      date: p.dateEntree,
+      libelle: `Entrée de ${String(p.nombreTitres)} titre(s) pour ${nom}${origine}`,
+      source: p.source ?? null,
+    });
+    if (p.dateSortie !== null) {
+      out.push({
+        id: `sortie:${p.id}`,
+        date: p.dateSortie,
+        libelle: `Sortie de ${String(p.nombreTitres)} titre(s) pour ${nom}`,
+        source: p.source ?? null,
+      });
+    }
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+}
+
 export function liensAssociesDerives(entree: {
   participations: readonly Participation[];
   aDate: string;

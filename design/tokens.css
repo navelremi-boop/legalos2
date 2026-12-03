@@ -131,7 +131,14 @@
   --ombre-dock:
     0 18px 40px -20px rgb(0 0 0 / 0.35), inset 0 0 0 1px rgb(20 26 28 / 0.1);
   --shadow-floating: 0 12px 40px rgb(31 38 41 / 0.12);
-  /* Graphique Structure : hachures des titres démembrés (légende + donut) */
+  /* Graphique Structure : parts (maquette Contacts --p1…--p6 / --p0) et hachures */
+  --part-1: #6fa2e0;
+  --part-2: #ce9a55;
+  --part-3: #6cbf84;
+  --part-4: #a493d6;
+  --part-5: #d98bb0;
+  --part-6: #5fb8b0;
+  --gris-pale: #dde3e1;
   --trait-hachure: rgb(0 0 0 / 0.35);
   --legende-hachure: repeating-linear-gradient(
     45deg,
@@ -296,6 +303,13 @@
   --ombre-dock:
     0 18px 40px -12px rgb(0 0 0 / 0.8), inset 0 0 0 1px rgb(255 255 255 / 0.14);
   --shadow-floating: 0 12px 40px rgb(0 0 0 / 0.45);
+  --part-1: #86b6f0;
+  --part-2: #d9a860;
+  --part-3: #86cf9c;
+  --part-4: #bdb0f0;
+  --part-5: #e9a6c6;
+  --part-6: #7fd0c8;
+  --gris-pale: #323b3e;
   --trait-hachure: rgb(255 255 255 / 0.35);
   --legende-hachure: repeating-linear-gradient(
     45deg,
@@ -405,6 +419,13 @@
     --ombre-dock:
       0 18px 40px -12px rgb(0 0 0 / 0.8), inset 0 0 0 1px rgb(255 255 255 / 0.14);
     --shadow-floating: 0 12px 40px rgb(0 0 0 / 0.45);
+    --part-1: #86b6f0;
+    --part-2: #d9a860;
+    --part-3: #86cf9c;
+    --part-4: #bdb0f0;
+    --part-5: #e9a6c6;
+    --part-6: #7fd0c8;
+    --gris-pale: #323b3e;
     --trait-hachure: rgb(255 255 255 / 0.35);
     --legende-hachure: repeating-linear-gradient(
       45deg,
