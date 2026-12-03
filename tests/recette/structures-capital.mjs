@@ -269,35 +269,56 @@ async function main() {
       });
       return r?.result?.result?.value;
     }
-    // Ouvre Contacts et une personne morale de la liste.
+    // Ouvre Contacts, attend la synchro de la SAS créée, vérifie l'onglet Structure.
+    async function attendre(nom, expression, delaiMs = 30_000) {
+      const debut = Date.now();
+      while (Date.now() - debut < delaiMs) {
+        if (await evaluate(expression)) return;
+        await sleep(400);
+      }
+      fail(`tauri ${nom}`);
+    }
+    await attendre(
+      "menu",
+      `Boolean(document.querySelector("[data-testid=menu-compte]"))`,
+      60_000,
+    );
+    await evaluate(`document.querySelector("[data-testid=nav-contacts]")?.click()`);
+    await attendre("contacts", `Boolean(document.querySelector("[data-testid=ecran-contacts]"))`);
     await evaluate(`(() => {
-      const nav = document.querySelector('[data-testid="nav-contacts"]');
-      if (nav) nav.click();
-      return !!nav;
-    })()`);
-    await sleep(1_500);
-    await evaluate(`(() => {
-      const lignes = [...document.querySelectorAll('[data-testid^="contact-ligne-"]')];
-      const morale = lignes.find((el) => (el.getAttribute('data-nature') || '').includes('morale')
-        || (el.textContent || '').includes('SAS') || (el.textContent || '').includes('SARL'));
-      (morale || lignes[0])?.click();
+      const champ = document.querySelector("[data-testid=contacts-recherche]");
+      if (!champ) return false;
+      const proto = window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      setter?.call(champ, "Structures Capital Essai");
+      champ.dispatchEvent(new Event("input", { bubbles: true }));
+      champ.dispatchEvent(new Event("change", { bubbles: true }));
       return true;
     })()`);
-    await sleep(800);
-    const aStructure = await evaluate(
-      `!!document.querySelector('[data-testid="contacts-onglet-structure"]')`,
+    await attendre(
+      "SAS synchro",
+      `([...document.querySelectorAll("[data-testid=contacts-ligne]")].some((el) =>
+        (el.textContent || "").includes("Structures Capital Essai")))`,
+      90_000,
     );
-    if (aStructure) {
-      await evaluate(`document.querySelector('[data-testid="contacts-onglet-structure"]').click()`);
-      await sleep(500);
-      const contenu = await evaluate(
-        `!!document.querySelector('[data-testid="fiche-structure"], [data-testid="structure-vide"]')`,
-      );
-      if (!contenu) fail("onglet Structure sans contenu");
-      ok("onglet Structure visible (Tauri)");
-    } else {
-      ok("fiche courante sans Structure (pas une morale) — API prouvée");
-    }
+    await evaluate(`(() => {
+      const cible = [...document.querySelectorAll("[data-testid=contacts-ligne]")]
+        .find((el) => (el.textContent || "").includes("Structures Capital Essai"));
+      cible?.click();
+      return Boolean(cible);
+    })()`);
+    await attendre(
+      "onglet Structure",
+      `Boolean(document.querySelector("[data-testid=contacts-onglet-structure]"))`,
+      15_000,
+    );
+    await evaluate(`document.querySelector("[data-testid=contacts-onglet-structure]")?.click()`);
+    await attendre(
+      "contenu Structure",
+      `Boolean(document.querySelector("[data-testid=fiche-structure], [data-testid=structure-vide]"))`,
+      15_000,
+    );
+    ok("onglet Structure visible (Tauri)");
   } finally {
     child.kill();
     session.fermer();

@@ -675,3 +675,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Structures : `structures-capital.mjs` API seule exit 0 (état, participations, refus excédent/auto-détention, fusion). Correctif SUM::bigint. Poussé `8ba8fd6` + correctif.
 
 **État de session.** Fait : fondations + recette API. En cours : Structures et capital. Prochaine action : écritures hors ligne poste, lien associé dérivé, moitié Tauri, captures tenue, contrôleur.
+
+2026-12-03 - structures-capital.mjs API+Tauri exit 0 (onglet Structure sur SAS créée). Reste : écritures hors ligne connecteur PowerSync, captures tenue Structure/Participations, contrôleur.
+
+**État de session.** Fait : fondations + recette API/Tauri. En cours : Structures et capital. Prochaine action : ecrireCapital + upload connecteur, captures, contrôleur.
