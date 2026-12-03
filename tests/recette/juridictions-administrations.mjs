@@ -200,13 +200,30 @@ async function main() {
   const tjContact = (tjRow.stdout ?? "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(tjContact)) fail("contact TJ absent après sync");
 
+  const ordreRow = spawnSync(
+    "docker",
+    [
+      "exec",
+      "-i",
+      "legalos-demo-postgres-1",
+      "psql",
+      "-U",
+      "legalos",
+      "-d",
+      "legalos",
+      "-tAc",
+      `SELECT COALESCE(MAX(ordre), 0) + 1 FROM dossier_instances WHERE dossier_id = '${dossierId}'`,
+    ],
+    { encoding: "utf8" },
+  );
+  const ordreInst = Number((ordreRow.stdout ?? "").trim()) || 1;
   const instanceId = randomUUID();
   const creerInst = await jsonFetch(jeton, `/dossiers/${dossierId}/instances`, {
     method: "POST",
     body: JSON.stringify({
       id: instanceId,
       idempotence_cle: `inst-${randomUUID()}`,
-      ordre: 1,
+      ordre: ordreInst,
       degre: "premiere_instance",
       juridiction_contact_id: tjContact,
       chambre: "4e chambre civile",
@@ -216,7 +233,7 @@ async function main() {
   if (creerInst.statut !== 200) {
     fail(`créer instance ${creerInst.statut} ${creerInst.texte.slice(0, 240)}`);
   }
-  ok("instance première créée");
+  ok(`instance créée (ordre ${String(ordreInst)})`);
 
   // Mise à jour V2 : renommage TJ, retrait SIE, nouvelle préfecture.
   simulateur.poserVersion(2);
