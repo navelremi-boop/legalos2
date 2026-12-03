@@ -717,3 +717,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Diligences PATCH + intercalaire : PATCH /diligences/{id} (libre seulement), ecrireDiligence locale, panneau IntercalaireDiligences (filtres, recap, saisie, dock), compteur onglet. lint:ci et tests diligences OK. Reste : reprise temps_saisis, preparer facture, recette diligences.mjs, captures, controleur.
 
 **État de session.** Fait : PATCH API + écriture locale + panneau intercalaire. En cours : Diligences. Prochaine action : reprise temps + recette diligences, sans anticiper Conventions.
+
+2026-12-03 - Diligences reprise temps : migration 074 (temps_id, reprendre_temps_diligences), test 3000 dossiers idempotent exit 0, flux PowerSync temps_id. Reste : preparer facture, recette diligences.mjs, captures, controleur.
+
+**Etat de session.** Fait : PATCH + intercalaire + reprise temps. En cours : Diligences. Prochaine action : preparer facture + recette, sans anticiper Conventions.
