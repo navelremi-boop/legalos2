@@ -252,9 +252,11 @@ export function DossierOuvert({
         ? "Pièces"
         : intercalaire === "mails"
           ? "Mails"
-          : intercalaire === "factures"
-            ? "Factures"
-            : "Chrono";
+          : intercalaire === "diligences"
+            ? "Diligences"
+            : intercalaire === "factures"
+              ? "Factures"
+              : "Chrono";
 
   return (
     <div

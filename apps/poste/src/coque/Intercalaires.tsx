@@ -6,6 +6,7 @@ export type IntercalaireStandardId =
   | "procedure"
   | "pieces"
   | "mails"
+  | "diligences"
   | "factures";
 
 /** Identifiant d’onglet : standard ou UUID d’intercalaire personnalisé. */
@@ -24,6 +25,7 @@ export const INTERCALAIRES_STANDARDS: IntercalaireItem[] = [
   { id: "procedure", label: "Procédure", compteur: 0 },
   { id: "pieces", label: "Pièces", compteur: 0 },
   { id: "mails", label: "Mails", compteur: 0 },
+  { id: "diligences", label: "Diligences", compteur: 0 },
   { id: "factures", label: "Factures", compteur: 0 },
 ];
 
