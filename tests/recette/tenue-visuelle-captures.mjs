@@ -468,6 +468,15 @@ async function etapeDiligences(mode) {
   if (mode === "selection") {
     await evaluate(
       send,
+      `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("À facturer") || (b.textContent || "").includes("Toutes")) || null)?.click(); true`,
+    );
+    await attendre(
+      "ligne diligence libre",
+      `Boolean(document.querySelector("[data-testid^=diligences-coche-]"))`,
+      90_000,
+    );
+    await evaluate(
+      send,
       `(() => {
         const coche = document.querySelector("[data-testid^=diligences-coche-]");
         coche?.click();
