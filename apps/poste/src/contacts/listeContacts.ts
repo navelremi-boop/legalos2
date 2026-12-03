@@ -7,6 +7,11 @@ import { formatMontantRond } from "@/lib/format";
 
 export type NatureContactListe = "physique" | "morale";
 
+/** Nature affichée dans l'annuaire, y compris les organismes du référentiel. */
+export type NatureAnnuaire = "physique" | "morale" | "organisme";
+
+export type GenreOrganisme = "juridiction" | "administration";
+
 export type TypeClientListe = "professionnel" | "particulier" | "etranger";
 
 export type AccordGrammatical = "masculin" | "feminin";
@@ -32,6 +37,22 @@ export type RepresentantFiche = {
 export type ContactListe = {
   id: string;
   nature: NatureContactListe;
+  /** `organisme` pour une juridiction ou une administration du référentiel. Absent = `nature`. */
+  natureAnnuaire?: NatureAnnuaire;
+  organismeGenre: GenreOrganisme | null;
+  organismeType: string | null;
+  referentielId: string | null;
+  adresseNormalisee: string | null;
+  horairesPhrase: string | null;
+  telephonePublic: string | null;
+  emailPublic: string | null;
+  sitePublic: string | null;
+  /** Codes INSEE du ressort, JSON ou liste déjà parsée côté lecteur. */
+  codesInseeRessort: string[];
+  courAppelRessortId: string | null;
+  statutReferentiel: "actif" | "retire" | null;
+  designationProposee: string | null;
+  designationEtat: "proposee" | "validee" | null;
   nom: string;
   siren: string | null;
   numeroTva: string | null;
@@ -80,6 +101,20 @@ export function champsFicheVides(): Omit<
   "id" | "nature" | "nom" | "siren" | "numeroTva" | "typeClient" | "professionReglementee"
 > {
   return {
+    natureAnnuaire: undefined,
+    organismeGenre: null,
+    organismeType: null,
+    referentielId: null,
+    adresseNormalisee: null,
+    horairesPhrase: null,
+    telephonePublic: null,
+    emailPublic: null,
+    sitePublic: null,
+    codesInseeRessort: [],
+    courAppelRessortId: null,
+    statutReferentiel: null,
+    designationProposee: null,
+    designationEtat: null,
     civilite: null,
     accordSaisi: null,
     prenoms: null,
@@ -106,19 +141,28 @@ export function champsFicheVides(): Omit<
   };
 }
 
-export type FiltreContacts = "tous" | "personnes" | "societes" | "professions";
+export type FiltreContacts = "tous" | "personnes" | "societes" | "professions" | "organismes";
 
 export const FILTRES_CONTACTS: { id: FiltreContacts; label: string }[] = [
   { id: "tous", label: "Tous" },
   { id: "personnes", label: "Personnes" },
   { id: "societes", label: "Sociétés" },
   { id: "professions", label: "Professions" },
+  { id: "organismes", label: "Juridictions et administrations" },
 ];
 
-export type OngletFicheContact = "general" | "liens" | "dossiers" | "factures" | "mails" | "notes";
+export type OngletFicheContact =
+  | "general"
+  | "chambres"
+  | "liens"
+  | "dossiers"
+  | "factures"
+  | "mails"
+  | "notes";
 
 export const ONGLETS_FICHE: { id: OngletFicheContact; label: string }[] = [
   { id: "general", label: "Général" },
+  { id: "chambres", label: "Chambres et services" },
   { id: "liens", label: "Liens" },
   { id: "dossiers", label: "Dossiers" },
   { id: "factures", label: "Factures" },
@@ -126,18 +170,56 @@ export const ONGLETS_FICHE: { id: OngletFicheContact; label: string }[] = [
   { id: "notes", label: "Notes" },
 ];
 
+export function natureAnnuaireDe(contact: Pick<ContactListe, "nature" | "natureAnnuaire">): NatureAnnuaire {
+  return contact.natureAnnuaire ?? contact.nature;
+}
+
+export function estOrganisme(contact: Pick<ContactListe, "nature" | "natureAnnuaire">): boolean {
+  return natureAnnuaireDe(contact) === "organisme";
+}
+
+/** Sous-titre de l'écran Contacts : contacts d'un côté, organismes utilisés de l'autre. */
+export function sousTitreAnnuaire(contacts: ContactListe[]): string {
+  const organismes = contacts.filter(estOrganisme).length;
+  const autres = contacts.length - organismes;
+  const contactTxt = `${String(autres)} contact${autres > 1 ? "s" : ""}`;
+  const orgTxt = `${String(organismes)} juridiction${organismes > 1 ? "s" : ""} et administration${organismes > 1 ? "s" : ""} utilisée${organismes > 1 ? "s" : ""}`;
+  return `${contactTxt}, ${orgTxt}`;
+}
+
+export function libelleRessort(codes: string[]): string | null {
+  if (codes.length === 0) return null;
+  if (codes.length === 1) return "1 commune";
+  return `${String(codes.length)} communes`;
+}
+
 /**
  * Onglets d'une fiche, comme la maquette : « Factures » n'apparaît que si le contact a des
  * factures. Les autres onglets sont toujours présents ; leur compteur ne s'affiche que s'il dépasse zéro.
  */
 export function ongletsFiche(
   compteurs: Partial<Record<OngletFicheContact, number>>,
+  options?: { organisme?: boolean; juridiction?: boolean },
 ): { id: OngletFicheContact; label: string }[] {
-  return ONGLETS_FICHE.filter((entree) => entree.id !== "factures" || (compteurs.factures ?? 0) > 0);
+  return ONGLETS_FICHE.filter((entree) => {
+    if (entree.id === "factures") {
+      if (options?.organisme) return false;
+      return (compteurs.factures ?? 0) > 0;
+    }
+    if (options?.organisme) {
+      if (entree.id === "liens" || entree.id === "mails") return false;
+      if (entree.id === "chambres") return options.juridiction === true;
+      return true;
+    }
+    if (entree.id === "chambres") return false;
+    return true;
+  });
 }
 
 export function correspondFiltre(contact: ContactListe, filtre: FiltreContacts): boolean {
   if (filtre === "tous") return true;
+  if (filtre === "organismes") return estOrganisme(contact);
+  if (estOrganisme(contact)) return false;
   if (filtre === "personnes") return contact.nature === "physique";
   if (filtre === "societes") return contact.nature === "morale";
   return contact.professionReglementee;
@@ -220,14 +302,25 @@ export function tronquerGroupes(groupes: readonly GroupeContacts[], maximum: num
 export function compteursFiltres(contacts: readonly ContactListe[]): Record<FiltreContacts, number> {
   return {
     tous: contacts.length,
-    personnes: contacts.filter((contact) => contact.nature === "physique").length,
-    societes: contacts.filter((contact) => contact.nature === "morale").length,
-    professions: contacts.filter((contact) => contact.professionReglementee).length,
+    personnes: contacts.filter((contact) => !estOrganisme(contact) && contact.nature === "physique")
+      .length,
+    societes: contacts.filter((contact) => !estOrganisme(contact) && contact.nature === "morale")
+      .length,
+    professions: contacts.filter(
+      (contact) => !estOrganisme(contact) && contact.professionReglementee,
+    ).length,
+    organismes: contacts.filter(estOrganisme).length,
   };
 }
 
 export function libelleNature(nature: NatureContactListe): string {
   return nature === "physique" ? "Personne physique" : "Personne morale";
+}
+
+export function libelleOrganisme(contact: ContactListe): string {
+  if (contact.organismeGenre === "juridiction") return "Juridiction";
+  if (contact.organismeGenre === "administration") return "Administration";
+  return "Juridiction ou administration";
 }
 
 /** « au capital de 50 000 € » ; sans centimes quand le montant est rond, avec centimes seulement s'ils existent. */
@@ -308,6 +401,7 @@ export function libelleTypeClient(typeClient: TypeClientListe): string {
 
 /** Nature pour l'étiquette de fiche, d'après la maquette : « Personne physique, avocate ». */
 export function natureEtiquetteFiche(contact: ContactListe): string {
+  if (estOrganisme(contact)) return libelleOrganisme(contact);
   const base = libelleNature(contact.nature);
   const profession = professionAccordee(contact);
   return profession === null ? base : `${base}, ${profession.toLocaleLowerCase("fr")}`;
@@ -318,6 +412,7 @@ export function natureEtiquetteFiche(contact: ContactListe): string {
  * précédés de « Me » pour la civilité Maître ; dénomination pour une société.
  */
 export function libelleListeContact(contact: ContactListe): string {
+  if (estOrganisme(contact)) return contact.nom.trim();
   if (contact.nature === "morale") {
     const nom = contact.nom.trim();
     const sigle = sigleForme(contact.forme);
@@ -372,6 +467,15 @@ const PROFESSION_A_COMPLETER = "Profession à compléter";
 export function metaListeContact(contact: ContactListe, ville = ""): string {
   const parties: string[] = [];
   const villeNette = ville.trim();
+  if (estOrganisme(contact)) {
+    if (contact.organismeType !== null && contact.organismeType !== "") {
+      parties.push(contact.organismeType.replaceAll("_", " "));
+    }
+    if (villeNette !== "") parties.push(villeNette);
+    const ressort = libelleRessort(contact.codesInseeRessort);
+    if (ressort !== null) parties.push(ressort);
+    return parties.join(", ");
+  }
   const profession = professionAccordee(contact);
   if (contact.nature === "morale") {
     if (profession !== null) parties.push(profession);

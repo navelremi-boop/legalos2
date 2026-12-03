@@ -21,7 +21,7 @@ import { fr } from "@/lib/fr";
 import { anneeCouranteParis } from "@/lib/jourParis";
 
 type HistoriqueFicheProps = {
-  onglet: Exclude<OngletFicheContact, "general" | "liens">;
+  onglet: Exclude<OngletFicheContact, "general" | "liens" | "chambres">;
   dossiers: readonly DossierFiche[];
   factures: readonly FactureFiche[];
   mails: readonly MailFiche[];

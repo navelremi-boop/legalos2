@@ -63,6 +63,7 @@ export function contactDepuisPersonne(fiche: FichePersonneACreer, id: string): C
   return {
     id,
     nature: "physique",
+    natureAnnuaire: "physique",
     nom: identite.nom,
     siren: null,
     numeroTva: null,

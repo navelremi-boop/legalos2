@@ -72,6 +72,7 @@ export function contactDepuisSociete(fiche: FicheACreer, id: string): ContactLis
   return {
     id,
     nature: "morale",
+    natureAnnuaire: "morale",
     nom: fiche.nom,
     siren: fiche.siren,
     numeroTva: fiche.numeroTva,

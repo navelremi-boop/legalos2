@@ -18,6 +18,7 @@ import {
   LOT_SUIVANT_LISTE,
   PREMIER_LOT_LISTE,
   tronquerGroupes,
+  estOrganisme,
   filtrerContacts,
   grouperAlphabetique,
   initialesListeContact,
@@ -30,6 +31,7 @@ import {
   formeEnLettres,
   nomCourtContact,
   professionAccordee,
+  sousTitreAnnuaire,
   sousTitreFiche,
   type ContactListe,
   type CoordonneeLue,
@@ -38,6 +40,7 @@ import {
 } from "@/contacts/listeContacts";
 import { empreinte } from "@/contacts/empreinte";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
+import { FicheOrganismeGenerale } from "@/contacts/FicheOrganismeGenerale";
 import { designationActe, accordDe } from "@/contacts/designation";
 import { ecrireCoordonnee, type GenreCoordonnee, type UsageCoordonnee } from "@/contacts/ecrireCoordonnee";
 import { avecCommune, communesDuCode, estAdresseFrance } from "@/contacts/codesPostaux";
@@ -469,7 +472,10 @@ export function Contacts({
           factures: historique.factures.length,
           mails: historique.mails.length,
         };
-  const onglets = ongletsFiche(compteursOnglets);
+  const onglets = ongletsFiche(compteursOnglets, {
+    organisme: choisi !== null && estOrganisme(choisi),
+    juridiction: choisi?.organismeGenre === "juridiction",
+  });
   // Un onglet qui disparaît (plus aucune facture) ramène à Général.
   const onglet = onglets.some((entree) => entree.id === ongletChoisi) ? ongletChoisi : "general";
   const declencherImport = () => {
@@ -483,7 +489,7 @@ export function Contacts({
         <div>
           <h1 className="ecran-tete__titre">{fr("Contacts")}</h1>
           <p className="ecran-tete__sous-titre" data-testid="contacts-sous-titre">
-            {fr(`${String(comptes.tous)} contact${comptes.tous > 1 ? "s" : ""}`)}
+            {fr(sousTitreAnnuaire(sources))}
           </p>
         </div>
         <span
@@ -575,10 +581,10 @@ export function Contacts({
                               }}
                             >
                               <span
-                                className={`contacts-tuile contacts-tuile--${contact.nature === "physique" ? "pp" : "pm"}`}
+                                className={`contacts-tuile contacts-tuile--${estOrganisme(contact) ? "pm" : contact.nature === "physique" ? "pp" : "pm"}`}
                                 aria-hidden="true"
                               >
-                                {contact.nature === "morale" ? (
+                                {estOrganisme(contact) || contact.nature === "morale" ? (
                                   <IconBuilding size={16} stroke={1.8} />
                                 ) : (
                                   fr(initialesListeContact(contact))
@@ -741,6 +747,18 @@ export function Contacts({
                     className={onglet === "general" ? undefined : "hidden"}
                     aria-hidden={onglet !== "general"}
                   >
+                    {estOrganisme(choisiVu ?? choisi) ? (
+                      <FicheOrganismeGenerale
+                        contact={choisiVu ?? choisi}
+                        courAppelNom={
+                          (choisiVu ?? choisi).courAppelRessortId
+                            ? (lignes ?? sources).find(
+                                (c) => c.id === (choisiVu ?? choisi).courAppelRessortId,
+                              )?.nom
+                            : null
+                        }
+                      />
+                    ) : (
                     <FicheGenerale
                       contact={choisiVu ?? choisi}
                       coordonnees={coordsSync.filter((ligne) => ligne.contactId === choisi.id)}
@@ -826,8 +844,9 @@ export function Contacts({
                         void poserSiren(choisi.id, siren);
                       }}
                     />
+                    )}
                   </div>
-                  {onglet === "liens" ? (
+                  {onglet === "liens" && !estOrganisme(choisi) ? (
                     <LiensFiche
                       contactId={choisi.id}
                       liens={liens}
@@ -853,7 +872,14 @@ export function Contacts({
                         setOnglet("general");
                       }}
                     />
-                  ) : onglet !== "general" ? (
+                  ) : onglet === "chambres" ? (
+                    <div data-testid="fiche-chambres-services" className="p-4 text-sm text-encre-muette">
+                      {fr("Chambres et services du cabinet — saisie à brancher.")}
+                    </div>
+                  ) : onglet === "dossiers" ||
+                    onglet === "factures" ||
+                    onglet === "mails" ||
+                    onglet === "notes" ? (
                     <HistoriqueFiche
                       onglet={onglet}
                       dossiers={historique.dossiers}

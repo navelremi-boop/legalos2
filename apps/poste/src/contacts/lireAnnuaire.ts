@@ -15,6 +15,20 @@ import { getPowerSyncDatabase } from "@/sync/database";
 type LigneSql = {
   id: string;
   nature: string;
+  nature_annuaire: string | null;
+  organisme_genre: string | null;
+  organisme_type: string | null;
+  referentiel_id: string | null;
+  adresse_normalisee: string | null;
+  horaires_phrase: string | null;
+  telephone_public: string | null;
+  email_public: string | null;
+  site_public: string | null;
+  codes_insee_ressort: string | null;
+  cour_appel_ressort_id: string | null;
+  statut_referentiel: string | null;
+  designation_proposee: string | null;
+  designation_etat: string | null;
   nom: string;
   siren: string | null;
   numero_tva: string | null;
@@ -42,6 +56,17 @@ type LigneSql = {
   source_import: string | null;
   importe_le: string | null;
 };
+
+function parserCodesRessort(brut: string | null): string[] {
+  if (brut === null || brut.trim() === "") return [];
+  try {
+    const v = JSON.parse(brut) as unknown;
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
 
 type LienSql = {
   id: string;
@@ -84,15 +109,47 @@ function versContact(ligne: LigneSql): ContactListe | null {
     ? ligne.profession_reglementee
     : null;
   const accord = ligne.accord === "masculin" || ligne.accord === "feminin" ? ligne.accord : null;
+  const natureAnnuaire =
+    ligne.nature_annuaire === "organisme" ||
+    ligne.nature_annuaire === "physique" ||
+    ligne.nature_annuaire === "morale"
+      ? ligne.nature_annuaire
+      : ligne.nature;
+  const organismeGenre =
+    ligne.organisme_genre === "juridiction" || ligne.organisme_genre === "administration"
+      ? ligne.organisme_genre
+      : null;
+  const statut =
+    ligne.statut_referentiel === "actif" || ligne.statut_referentiel === "retire"
+      ? ligne.statut_referentiel
+      : null;
+  const designationEtat =
+    ligne.designation_etat === "proposee" || ligne.designation_etat === "validee"
+      ? ligne.designation_etat
+      : null;
   return {
     id: ligne.id,
     nature: ligne.nature,
+    natureAnnuaire,
     nom: ligne.nom,
     siren: ligne.siren,
     numeroTva: ligne.numero_tva,
     typeClient: ligne.type_client,
     professionReglementee: code !== null,
     ...champsFicheVides(),
+    organismeGenre,
+    organismeType: ligne.organisme_type,
+    referentielId: ligne.referentiel_id,
+    adresseNormalisee: ligne.adresse_normalisee,
+    horairesPhrase: ligne.horaires_phrase,
+    telephonePublic: ligne.telephone_public,
+    emailPublic: ligne.email_public,
+    sitePublic: ligne.site_public,
+    codesInseeRessort: parserCodesRessort(ligne.codes_insee_ressort),
+    courAppelRessortId: ligne.cour_appel_ressort_id,
+    statutReferentiel: statut,
+    designationProposee: ligne.designation_proposee,
+    designationEtat,
     civilite: ligne.civilite,
     accordSaisi: accord,
     prenoms: ligne.prenoms,
@@ -130,7 +187,10 @@ export type AnnuaireLocal = {
 export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
   const database = await getPowerSyncDatabase();
   const rows = await database.getAll<LigneSql>(
-    `SELECT id, nature, nom, siren, numero_tva, type_client, civilite, accord, prenoms,
+    `SELECT id, nature, nature_annuaire, organisme_genre, organisme_type, referentiel_id,
+      adresse_normalisee, horaires_phrase, telephone_public, email_public, site_public,
+      codes_insee_ressort, cour_appel_ressort_id, statut_referentiel, designation_proposee, designation_etat,
+      nom, siren, numero_tva, type_client, civilite, accord, prenoms,
       nom_naissance, date_naissance, lieu_naissance, nationalite, profession, situation_familiale, forme,
       capital_centimes, monnaie, greffe_rcs, activite, profession_reglementee, barreau,
       toque, specialite, cour_appel, archivee, source_import, importe_le

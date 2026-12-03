@@ -75,6 +75,7 @@ export function DirigeantsProposes({ dirigeants, contacts, societe, onCreer, onR
                         {
                           id: crypto.randomUUID(),
                           nature: dirigeant.nature,
+                          natureAnnuaire: dirigeant.nature,
                           nom,
                           siren: dirigeant.siren,
                           numeroTva: null,
