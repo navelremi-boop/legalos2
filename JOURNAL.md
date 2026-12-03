@@ -653,3 +653,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-03 - Juridictions : juridictions-administrations.mjs API + Tauri exit 0 (filtre, sous-titre, fiche organisme, chambres, bloc Instances). Pousse c6129e5 ; CI 47159016845 en cours.
 
 2026-12-03 - Juridictions : CI c6129e5 verte (7 jobs). juridictions-administrations API+Tauri exit 0. modeles-fusion : declaration d appel d essai (juridiction d appel + decision 1re instance) exit 0.
+
+2026-12-03 - Juridictions : formulaire instances — date/acte de saisine, date/nature/sens de decision (62b4101). modeles-fusion declaration d appel OK (a428e2a).
+
+**Etat de session.** Fait : captures, Tauri live, declaration d appel, champs saisine/decision. En cours : CI 62b4101 puis controleur Juridictions.
