@@ -254,7 +254,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/diligences/{diligence_id}",
-            patch(diligences::patch_diligence),
+            patch(diligences::patch_diligence).delete(diligences::supprimer_diligence),
+        )
+        .route(
+            "/diligences/{diligence_id}/deplacer",
+            post(diligences::deplacer_diligence),
         )
         .route("/brouillons-facture", post(temps::creer_brouillon_temps))
         .route(

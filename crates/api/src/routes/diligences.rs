@@ -9,6 +9,7 @@ use crate::error::ApiError;
 use crate::facturation::{ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes};
 use crate::routes::temps::exiger_dossier_existant;
 use crate::state::AppState;
+use axum::http::StatusCode;
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use sqlx::Acquire;
@@ -827,4 +828,282 @@ pub async fn preparer_facture(
         montant_tva_centimes: montants.1,
         montant_ttc_centimes: montants.2,
     }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DeplacerDiligenceRequest {
+    pub dossier_cible_id: Uuid,
+    pub base_revision: i64,
+    pub idempotence_cle: String,
+}
+
+#[utoipa::path(
+    delete,
+    path = "/diligences/{diligence_id}",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    params(("diligence_id" = Uuid, Path, description = "Identifiant de la diligence")),
+    responses(
+        (status = 200, description = "Diligence libre supprimée"),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Diligence introuvable", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Diligence réservée ou facturée", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn supprimer_diligence(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(diligence_id): axum::extract::Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    use crate::conflits::noter_historique;
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let row = sqlx::query_as::<_, (Uuid, Uuid, String, i64)>(
+        "SELECT cabinet_id, dossier_id, etat, revision FROM diligences WHERE id = $1 FOR UPDATE",
+    )
+    .bind(diligence_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture diligence"))?
+    .ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
+    if row.0 != claims.cabinet_id {
+        return Err(ApiError::not_found("Diligence introuvable"));
+    }
+    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, row.1).await?;
+    if row.2 != "libre" {
+        return Err(ApiError::conflict(
+            "Cette diligence n'est plus libre et ne peut pas être supprimée.",
+        ));
+    }
+    let contexte = ContexteChamp {
+        cabinet_id: claims.cabinet_id,
+        poste_id: claims.poste_id,
+        auteur_id: claims.sub,
+        base_revision: row.3,
+        enregistrement_id: diligence_id,
+        table_cible: "diligences",
+        dossier_id: Some(row.1),
+    };
+    noter_historique(&mut tx, &contexte, "suppression", &diligence_id.to_string()).await?;
+    sqlx::query("DELETE FROM diligences WHERE id = $1 AND etat = 'libre'")
+        .bind(diligence_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("suppression diligence"))?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    Ok(StatusCode::OK)
+}
+
+#[utoipa::path(
+    post,
+    path = "/diligences/{diligence_id}/deplacer",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    params(("diligence_id" = Uuid, Path, description = "Identifiant de la diligence")),
+    request_body = DeplacerDiligenceRequest,
+    responses(
+        (status = 200, description = "Diligence déplacée ; F13 appliquée au temps passé", body = DiligenceResponse),
+        (status = 400, description = "Champs invalides", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Diligence ou dossier introuvable", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Diligence réservée ou facturée", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn deplacer_diligence(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(diligence_id): axum::extract::Path<Uuid>,
+    Json(body): Json<DeplacerDiligenceRequest>,
+) -> Result<Json<DiligenceResponse>, ApiError> {
+    use crate::conflits::noter_historique;
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return charger_diligence(&state, claims.cabinet_id, claims.sub, diligence_id)
+            .await
+            .map(Json);
+    }
+    let courant = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64, i64, String, i64)>(
+        r#"
+        SELECT cabinet_id, dossier_id, type_id, quantite_milli, prix_unitaire_centimes, etat, revision
+        FROM diligences WHERE id = $1 FOR UPDATE
+        "#,
+    )
+    .bind(diligence_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture diligence"))?
+    .ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
+    if courant.0 != claims.cabinet_id {
+        return Err(ApiError::not_found("Diligence introuvable"));
+    }
+    if courant.5 != "libre" {
+        return Err(ApiError::conflict(
+            "Cette diligence n'est plus libre et ne peut pas être déplacée.",
+        ));
+    }
+    valider_base_revision(body.base_revision, courant.6)?;
+    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, courant.1).await?;
+    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_cible_id).await?;
+    if body.dossier_cible_id == courant.1 {
+        return Err(ApiError::bad_request(
+            "Le dossier cible est déjà celui de la diligence.",
+        ));
+    }
+
+    let code = sqlx::query_as::<_, (String,)>(
+        "SELECT code FROM types_diligence WHERE id = $1 AND cabinet_id = $2",
+    )
+    .bind(courant.2)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture type"))?
+    .ok_or_else(|| ApiError::not_found("Type de diligence introuvable"))?
+    .0;
+
+    let mut prix = courant.4;
+    let mut montant = calculer_montant(&code, courant.3, prix)?;
+    // F13 : temps passé → taux applicable au dossier d'arrivée (dossier puis cabinet).
+    if code == "temps_passe" {
+        let taux_dossier = sqlx::query_as::<_, (i64,)>(
+            r#"
+            SELECT centimes_par_heure FROM taux_horaires
+            WHERE cabinet_id = $1 AND dossier_id = $2
+            ORDER BY cree_le DESC LIMIT 1
+            "#,
+        )
+        .bind(claims.cabinet_id)
+        .bind(body.dossier_cible_id)
+        .fetch_optional(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("taux dossier"))?;
+        let taux_cabinet = sqlx::query_as::<_, (i64,)>(
+            r#"
+            SELECT centimes_par_heure FROM taux_horaires
+            WHERE cabinet_id = $1 AND dossier_id IS NULL AND client_partie_id IS NULL AND intervenant_id IS NULL
+            ORDER BY cree_le DESC LIMIT 1
+            "#,
+        )
+        .bind(claims.cabinet_id)
+        .fetch_optional(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("taux cabinet"))?;
+        if let Some((t,)) = taux_dossier.or(taux_cabinet) {
+            prix = t;
+            montant = calculer_montant(&code, courant.3, prix)?;
+        }
+    }
+
+    let contexte_source = ContexteChamp {
+        cabinet_id: claims.cabinet_id,
+        poste_id: claims.poste_id,
+        auteur_id: claims.sub,
+        base_revision: body.base_revision,
+        enregistrement_id: diligence_id,
+        table_cible: "diligences",
+        dossier_id: Some(courant.1),
+    };
+    noter_historique(
+        &mut tx,
+        &contexte_source,
+        "dossier_id",
+        &body.dossier_cible_id.to_string(),
+    )
+    .await?;
+    let contexte_cible = ContexteChamp {
+        dossier_id: Some(body.dossier_cible_id),
+        ..contexte_source
+    };
+    noter_historique(
+        &mut tx,
+        &contexte_cible,
+        "dossier_id",
+        &courant.1.to_string(),
+    )
+    .await?;
+
+    let visibilite = sqlx::query_as::<_, (String,)>(
+        "SELECT visibilite FROM dossiers WHERE id = $1 AND cabinet_id = $2",
+    )
+    .bind(body.dossier_cible_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("visibilité"))?
+    .ok_or_else(|| ApiError::not_found("Dossier introuvable"))?
+    .0;
+
+    sqlx::query(
+        r#"
+        UPDATE diligences
+        SET dossier_id = $1, prix_unitaire_centimes = $2, montant_ht_centimes = $3,
+            visibilite = $4, revision = revision + 1, modifie_le = NOW()
+        WHERE id = $5 AND etat = 'libre'
+        "#,
+    )
+    .bind(body.dossier_cible_id)
+    .bind(prix)
+    .bind(montant)
+    .bind(visibilite)
+    .bind(diligence_id)
+    .execute(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("déplacement diligence"))?;
+
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    charger_diligence(&state, claims.cabinet_id, claims.sub, diligence_id)
+        .await
+        .map(Json)
 }

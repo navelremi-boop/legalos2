@@ -2687,6 +2687,74 @@
       }
     },
     "/diligences/{diligence_id}": {
+      "delete": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "supprimer_diligence",
+        "parameters": [
+          {
+            "name": "diligence_id",
+            "in": "path",
+            "description": "Identifiant de la diligence",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diligence libre supprimée"
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Diligence introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Diligence réservée ou facturée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "factures"
@@ -2747,6 +2815,103 @@
           },
           "404": {
             "description": "Diligence introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Diligence réservée ou facturée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/diligences/{diligence_id}/deplacer": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "deplacer_diligence",
+        "parameters": [
+          {
+            "name": "diligence_id",
+            "in": "path",
+            "description": "Identifiant de la diligence",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeplacerDiligenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Diligence déplacée ; F13 appliquée au temps passé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiligenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Champs invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Diligence ou dossier introuvable",
             "content": {
               "application/json": {
                 "schema": {
@@ -10716,6 +10881,27 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "DeplacerDiligenceRequest": {
+        "type": "object",
+        "required": [
+          "dossier_cible_id",
+          "base_revision",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dossier_cible_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
           }
         }
       },
