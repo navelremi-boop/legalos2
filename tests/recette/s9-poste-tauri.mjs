@@ -19,6 +19,7 @@ const poste = join(root, "apps/poste");
 const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
 const api = `${instanceUrl}/api`;
 const posteId = "s9";
+// LEGALOS_PSQL_CONTENEUR : voir sqlServeur (pile demo vs projet compose par défaut).
 
 function fail(message) {
   console.error(`s9-poste: FAIL — ${message}`);
@@ -254,25 +255,25 @@ async function appelApi(chemin, jeton, methode, corps) {
 
 function sqlServeur(requete) {
   return new Promise((resolve, reject) => {
+    // LEGALOS_PSQL_CONTENEUR : conteneur Postgres de la pile (ex. legalos-demo-postgres-1) quand le projet
+    // compose par défaut n'est pas celui de l'instance sous test.
+    const conteneurPsql = process.env.LEGALOS_PSQL_CONTENEUR;
+    const psql = ["psql", "-U", "legalos", "-d", "legalos", "-tAc", requete];
     const child = spawn(
       "docker",
-      [
-        "compose",
-        "-f",
-        "instance/docker-compose.yml",
-        "--env-file",
-        ".env",
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "legalos",
-        "-d",
-        "legalos",
-        "-tAc",
-        requete,
-      ],
+      conteneurPsql
+        ? ["exec", conteneurPsql, ...psql]
+        : [
+            "compose",
+            "-f",
+            "instance/docker-compose.yml",
+            "--env-file",
+            ".env",
+            "exec",
+            "-T",
+            "postgres",
+            ...psql,
+          ],
       { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
     );
     let out = "";
