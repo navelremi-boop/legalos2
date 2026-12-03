@@ -310,22 +310,29 @@ async function main() {
     await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-compte]"))`);
     await evaluate(`document.querySelector("[data-testid=nav-dossiers]")?.click()`);
     await attendre("dossiers", `Boolean(document.querySelector("[data-testid=ecran-dossiers]"))`);
+    const nomDossier = `Diligences A ${suffixe}`;
+    await attendre(
+      "dossier synchronisé",
+      `[...document.querySelectorAll("[data-testid=liste-dossier]")].some((el) => (el.textContent || "").includes(${JSON.stringify(nomDossier)}))`,
+      120_000,
+    );
     await evaluate(`(() => {
-      const ligne = [...document.querySelectorAll("[data-testid=dossiers-ligne], [data-testid=dossier-ligne]")]
-        .find((el) => (el.textContent || "").includes(${JSON.stringify(`Diligences A ${suffixe}`)}));
+      const ligne = [...document.querySelectorAll("[data-testid=liste-dossier]")]
+        .find((el) => (el.textContent || "").includes(${JSON.stringify(nomDossier)}));
       ligne?.click();
       return Boolean(ligne);
     })()`);
+    await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`, 60_000);
     await attendre(
       "onglet diligences",
       `Boolean(document.querySelector("button[data-testid=intercalaire-diligences]"))`,
-      90_000,
+      60_000,
     );
     await evaluate(`document.querySelector("button[data-testid=intercalaire-diligences]")?.click()`);
     await attendre(
       "panneau diligences",
       `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
-      90_000,
+      60_000,
     );
     const pieces = await evaluate(`({
       dock: Boolean(document.querySelector("[data-testid=diligences-dock]")),
