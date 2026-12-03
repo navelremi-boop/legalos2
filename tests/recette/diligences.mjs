@@ -317,11 +317,33 @@ async function main() {
       return Boolean(ligne);
     })()`);
     await attendre(
-      "intercalaire diligences",
-      `Boolean(document.querySelector("[data-testid=intercalaire-diligences], [data-testid=diligences-dock]"))`,
+      "onglet diligences",
+      `Boolean(document.querySelector("button[data-testid=intercalaire-diligences]"))`,
       90_000,
     );
-    ok("intercalaire Diligences visible (Tauri)");
+    await evaluate(`document.querySelector("button[data-testid=intercalaire-diligences]")?.click()`);
+    await attendre(
+      "panneau diligences",
+      `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
+      90_000,
+    );
+    const pieces = await evaluate(`({
+      dock: Boolean(document.querySelector("[data-testid=diligences-dock]")),
+      recap: Boolean(document.querySelector("[data-testid=diligences-recap]")),
+      filtre: Boolean(document.querySelector("[data-testid=diligences-filtre]")),
+      saisie: Boolean(document.querySelector("[data-testid=diligences-saisie]")),
+      preparer: Boolean(document.querySelector("[data-testid=diligences-preparer-facture]")),
+    })`);
+    if (!pieces?.dock || !pieces?.recap || !pieces?.filtre || !pieces?.saisie) {
+      fail(`panneau incomplet: ${JSON.stringify(pieces)}`);
+    }
+    if (!pieces.preparer) fail("bouton Préparer une facture absent");
+    ok("intercalaire Diligences (dock, récap, filtre, saisie)");
+
+    await evaluate(`document.querySelector("[data-testid=menu-compte]")?.click()`);
+    await evaluate(`document.querySelector("[data-testid=menu-compte-temps]")?.click()`);
+    await attendre("écran Temps", `Boolean(document.querySelector("[data-testid=ecran-temps]"))`, 60_000);
+    ok("écran Temps ouvert");
   } finally {
     child.kill();
     session.fermer();

@@ -9,13 +9,16 @@ import {
   type LigneRegroupement,
 } from "@/diligences/calculs";
 import {
+  deplacerDiligenceEnLigne,
   ecrireDiligenceLocale,
   modifierDiligenceLocale,
   preparerFactureEnLigne,
+  supprimerDiligenceEnLigne,
 } from "@/diligences/ecrireDiligence";
 import { parserDateDiligence, parserDureeMinutes, formaterDuree } from "@/diligences/saisie";
 import { formatDateCourte, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
+import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 
@@ -76,6 +79,10 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
   const [tauxTvaBp, setTauxTvaBp] = useState(2_000);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
+  const [dialogDeplacer, setDialogDeplacer] = useState(false);
+  const [dossiersCibles, setDossiersCibles] = useState<
+    { id: string; nom: string; reference: string | null }[]
+  >([]);
 
   const [dateTexte, setDateTexte] = useState("aujourd'hui");
   const [typeId, setTypeId] = useState("");
@@ -263,6 +270,50 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
       }
     }
     setSelection(new Set());
+  }
+
+  async function ouvrirDeplacer() {
+    setMessage(null);
+    setDialogDeplacer(true);
+    const db = await getPowerSyncDatabase();
+    const rows = await db.getAll<{ id: string; nom: string; reference: string | null }>(
+      `SELECT id, nom, reference FROM dossiers WHERE id <> ? ORDER BY nom`,
+      [dossierId],
+    );
+    setDossiersCibles(rows);
+  }
+
+  async function confirmerDeplacer(cibleId: string) {
+    setMessage(null);
+    for (const id of selection) {
+      const ligne = lignes.find((l) => l.id === id);
+      if (!ligne || ligne.etat !== "libre") continue;
+      const r = await deplacerDiligenceEnLigne({
+        diligenceId: id,
+        dossierCibleId: cibleId,
+        baseRevision: ligne.revision,
+      });
+      if (!r.ok) {
+        setMessage(r.message);
+        return;
+      }
+    }
+    setSelection(new Set());
+    setDialogDeplacer(false);
+    setMessage(fr("Diligence(s) déplacée(s) ; le taux du temps passé est recalculé pour le dossier d'arrivée."));
+  }
+
+  async function supprimerSelection() {
+    setMessage(null);
+    for (const id of selection) {
+      const r = await supprimerDiligenceEnLigne(id);
+      if (!r.ok) {
+        setMessage(r.message);
+        return;
+      }
+    }
+    setSelection(new Set());
+    setMessage(fr("Diligence(s) supprimée(s) ; la suppression est inscrite au journal du dossier."));
   }
 
   async function preparerFacture() {
@@ -557,6 +608,17 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
             <button
               type="button"
               className="bouton"
+              data-testid="diligences-deplacer"
+              onClick={() => {
+                void ouvrirDeplacer();
+              }}
+            >
+              {fr("Déplacer")}
+            </button>
+            <button
+              type="button"
+              className="bouton"
+              data-testid="diligences-non-facturable"
               onClick={() => {
                 void basculerFacturable(false);
               }}
@@ -566,11 +628,22 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
             <button
               type="button"
               className="bouton"
+              data-testid="diligences-rendre-facturable"
               onClick={() => {
                 void basculerFacturable(true);
               }}
             >
               {fr("Rendre facturable")}
+            </button>
+            <button
+              type="button"
+              className="bouton"
+              data-testid="diligences-supprimer"
+              onClick={() => {
+                void supprimerSelection();
+              }}
+            >
+              {fr("Supprimer")}
             </button>
             <span className="px-2 text-[length:var(--font-size-dense)] opacity-80">
               {fr(`${String(selection.size)} sélectionnée(s)`)}
@@ -594,6 +667,61 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
           </>
         )}
       </div>
+
+      {dialogDeplacer ? (
+        <div
+          className="absolute inset-x-4 bottom-24 z-[5] max-h-64 overflow-auto rounded-[12px] p-4"
+          style={{
+            background: "var(--feuille)",
+            boxShadow: "var(--ombre-carte), inset 0 0 0 1px var(--filet)",
+          }}
+          role="dialog"
+          aria-label={fr("Déplacer vers un autre dossier")}
+          data-testid="diligences-dialog-deplacer"
+        >
+          <h5 className="mb-2 text-[length:var(--font-size-dense)] font-medium">
+            {fr(
+              `Déplacer ${String(selection.size)} diligence(s) vers`,
+            )}
+          </h5>
+          <ul className="flex flex-col gap-1">
+            {dossiersCibles.map((d) => (
+              <li key={d.id}>
+                <button
+                  type="button"
+                  className="bouton w-full justify-start text-left"
+                  data-testid={`diligences-deplacer-vers-${d.id}`}
+                  onClick={() => {
+                    void confirmerDeplacer(d.id);
+                  }}
+                >
+                  {d.reference
+                    ? fr(`${libelleReferenceDossier(d.reference)} — ${d.nom}`)
+                    : fr(d.nom)}
+                </button>
+              </li>
+            ))}
+            {dossiersCibles.length === 0 ? (
+              <li className="etat-vide py-2">{fr("Aucun autre dossier accessible.")}</li>
+            ) : null}
+          </ul>
+          <p className="mt-2 text-[length:var(--font-size-dense)] text-encre-muette">
+            {fr(
+              "Le taux du temps passé est recalculé pour le dossier d'arrivée ; le déplacement est inscrit au journal des deux dossiers.",
+            )}
+          </p>
+          <button
+            type="button"
+            className="bouton mt-2"
+            data-testid="diligences-deplacer-annuler"
+            onClick={() => {
+              setDialogDeplacer(false);
+            }}
+          >
+            {fr("Annuler")}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
