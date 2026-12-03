@@ -435,6 +435,16 @@ async function etapeInstances() {
     "sélecteur instances",
     `Boolean(document.querySelector("[data-testid=instance-selecteur-juridiction]"))`,
   );
+  // Remonter le formulaire pour que saisine et décision entrent dans le cadrage des captures.
+  await evaluate(
+    send,
+    `(() => {
+      const form = document.querySelector("[data-testid=dossier-instances-form]");
+      form?.scrollIntoView({ block: "start", inline: "nearest" });
+      document.querySelector("[data-testid=instance-sens-decision]")?.scrollIntoView({ block: "nearest" });
+      return true;
+    })()`,
+  );
   await sleep(400);
 }
 
