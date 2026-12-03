@@ -54,6 +54,7 @@ import {
   type GroupeParticipation,
   type Participation,
 } from "@/contacts/capital";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { designationActe, accordDe } from "@/contacts/designation";
 import { ecrireCoordonnee, type GenreCoordonnee, type UsageCoordonnee } from "@/contacts/ecrireCoordonnee";
 import { avecCommune, communesDuCode, estAdresseFrance } from "@/contacts/codesPostaux";
@@ -292,7 +293,7 @@ export function Contacts({
         source: modifie.source === undefined ? lien.source : modifie.source,
       };
     });
-    const aujourdhui = new Date().toISOString().slice(0, 10);
+    const aujourdhui = aujourdhuiParis();
     const derives = liensAssociesDerives({
       participations: capitalSync.participations,
       aDate: aujourdhui,
@@ -521,7 +522,7 @@ export function Contacts({
     capitalSync.participations.some(
       (p) =>
         p.detenteurId === choisi.id &&
-        (p.dateSortie === null || p.dateSortie > new Date().toISOString().slice(0, 10)),
+        (p.dateSortie === null || p.dateSortie > aujourdhuiParis()),
     );
   const onglets = ongletsFiche(compteursOnglets, {
     organisme: choisi !== null && estOrganisme(choisi),
@@ -947,7 +948,7 @@ export function Contacts({
                         etats={capitalSync.etats}
                         groupes={capitalSync.groupes}
                         participations={capitalSync.participations}
-                        aujourdhui={new Date().toISOString().slice(0, 10)}
+                        aujourdhui={aujourdhuiParis()}
                         horsLigne={horsLigne}
                         instanceUrl={instanceUrl}
                         onChange={() => {
@@ -965,7 +966,7 @@ export function Contacts({
                           etats={capitalSync.etats}
                           groupes={capitalSync.groupes}
                           participations={capitalSync.participations}
-                          aujourdhui={new Date().toISOString().slice(0, 10)}
+                          aujourdhui={aujourdhuiParis()}
                           onOuvrir={(id) => {
                             setSelection(id);
                             setOnglet("structure");
@@ -980,7 +981,7 @@ export function Contacts({
                       etats={capitalSync.etats}
                       groupes={capitalSync.groupes}
                       participations={capitalSync.participations}
-                      aujourdhui={new Date().toISOString().slice(0, 10)}
+                      aujourdhui={aujourdhuiParis()}
                       onOuvrir={(id) => {
                         setSelection(id);
                         setOnglet("structure");

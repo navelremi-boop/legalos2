@@ -5,6 +5,7 @@ import { champsAnnuaireFusion } from "@/modeles/champsFusionAnnuaire";
 import { champsCapitalFusion } from "@/modeles/champsFusionCapital";
 import { champsInstancesFusion } from "@/modeles/champsFusionInstances";
 import { lireCapitalLocal } from "@/contacts/lireCapital";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { DepotDiffere, empreinteSha256, verserDocument } from "@/modeles/depotCabinet";
 import {
   balisesResiduelles,
@@ -106,7 +107,7 @@ async function donneesDossier(dossierId: string): Promise<{
         }
         return champsCapitalFusion({
           societeId: clientId,
-          aDate: new Date().toISOString().slice(0, 10),
+          aDate: aujourdhuiParis(),
           contacts: annuaire.contacts,
           etats: capital.etats,
           groupes: capital.groupes,

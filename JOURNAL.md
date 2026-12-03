@@ -680,6 +680,10 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : correctif calcul multi-sociétés. En cours : captures tenue, CI, moitié Tauri. Prochaine action : terminer captures, `structures-capital` Tauri, contrôleur.
 
+2026-12-03 - Structures : captures Structure/Participations 120 écrans (`dfc3909`) ; `structures-capital` API+Tauri exit 0 ; saisie hors ligne premier état (`50b6136`). CI HEAD en cours.
+
+**État de session.** Fait : fondations, API, UI, captures, Tauri, saisie hors ligne. En cours : CI `50b6136` puis contrôleur Structures. Prochaine action : `gh run watch` puis contrôleur.
+
 2026-12-03 - structures-capital.mjs API+Tauri exit 0 (onglet Structure sur SAS créée). Reste : écritures hors ligne connecteur PowerSync, captures tenue Structure/Participations, contrôleur.
 
 **État de session.** Fait : fondations + recette API/Tauri. En cours : Structures et capital. Prochaine action : ecrireCapital + upload connecteur, captures, contrôleur.
