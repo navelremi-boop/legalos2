@@ -84,7 +84,8 @@ fn type_par_nom_exact(nom: &str) -> Option<&'static str> {
         }
         // Variante sans accent pour Conseil d'Etat.
         if *type_local == "conseil_etat"
-            && (n.eq_ignore_ascii_case("Conseil d'Etat") || n.eq_ignore_ascii_case("Conseil d’État"))
+            && (n.eq_ignore_ascii_case("Conseil d'Etat")
+                || n.eq_ignore_ascii_case("Conseil d’État"))
         {
             return Some(*type_local);
         }
@@ -732,7 +733,8 @@ pub async fn interroger_juridictions_par_nom() -> Result<Vec<FicheReferentiel>, 
                 // Repli : recherche libre puis filtre exact.
                 let fiches = interroger_recherche(nom).await.unwrap_or_default();
                 for fiche in fiches {
-                    if type_par_nom_exact(&fiche.nom).is_some() && vus.insert(fiche.referentiel_id.clone())
+                    if type_par_nom_exact(&fiche.nom).is_some()
+                        && vus.insert(fiche.referentiel_id.clone())
                     {
                         out.push(fiche);
                     }
@@ -747,7 +749,9 @@ pub async fn interroger_juridictions_par_nom() -> Result<Vec<FicheReferentiel>, 
             .unwrap_or_default();
         for raw in &results {
             if let Some(fiche) = fiche_depuis_enregistrement(raw) {
-                if type_par_nom_exact(&fiche.nom).is_some() && vus.insert(fiche.referentiel_id.clone()) {
+                if type_par_nom_exact(&fiche.nom).is_some()
+                    && vus.insert(fiche.referentiel_id.clone())
+                {
                     out.push(fiche);
                 }
             }
