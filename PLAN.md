@@ -356,7 +356,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : onglet Structure (trois dates, vues capital et droits de vote) et onglet Participations, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Diligences** — § 4.2 n° 9 et n° 10 — critères validés par l'architecte le 30/10/2026 — après Structures et capital, avant Conventions d'honoraires
+- [x] **Diligences** — VALIDÉ `116fca2` (contrôleur, CI [47431107678](https://github.com/navelremi-boop/legalos2/actions/runs/47431107678)) — § 4.2 n° 9 et n° 10 — critères validés par l'architecte le 30/10/2026 — après Structures et capital, avant Conventions d'honoraires
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/diligences.mjs` → exit 0 (API, Postgres réel, puis app Tauri) :
       - **Registre.** Table `diligences` : cabinet, dossier, date de la diligence (jour, distincte de la date d'enregistrement), intervenant, description, type, quantité (minutes pour le temps passé, nombre à trois décimales au plus sinon), prix unitaire en centimes (taux horaire pour le temps passé), montant HT en centimes, facturable (oui ou non), état (libre, réservée par un brouillon, facturée), brouillon et facture de rattachement, origine (saisie, chronomètre, mail, reprise), visibilité propagée depuis le dossier comme pour les temps, auteur, dates de création et de modification. Montant calculé par l'API, jamais accepté tel quel du poste ; temps passé selon F0, autres selon F11 ; type « remise » toujours négatif.
