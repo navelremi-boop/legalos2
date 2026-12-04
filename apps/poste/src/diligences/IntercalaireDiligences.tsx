@@ -715,7 +715,8 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
 
       {panneauLignes && panneauIds ? (
         <div
-          className="absolute inset-0 z-[6] flex justify-end bg-black/20"
+          className="absolute inset-0 z-[6] flex justify-end"
+          style={{ background: "var(--voile-leger)" }}
           data-testid="diligences-panneau-voile"
         >
           <aside
