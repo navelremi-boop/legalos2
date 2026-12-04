@@ -148,7 +148,10 @@ const jeton = await demoAccessToken(demoApi, "tenue-demo");
 await assurerIdentite();
 await assurerMails();
 await assurerContacts();
-if (presents >= NOMS.length) process.exit(0);
+if (presents >= NOMS.length) {
+  await assurerDiligencesFacturees();
+  process.exit(0);
+}
 
 async function creer(chemin, corps) {
   const reponse = await fetch(`${demoApi}${chemin}`, {
@@ -224,6 +227,63 @@ const comptes = await sql(
 );
 ok(`jeu chargé sur l'instance de démonstration (${comptes})`);
 await assurerMails();
+await assurerDiligencesFacturees();
+
+/** Au moins une diligence facturée sur un dossier Tenue (captures filtre Facturées). */
+async function assurerDiligencesFacturees() {
+  const deja = Number(
+    await sql(
+      `SELECT COUNT(*) FROM diligences dil
+       JOIN dossiers d ON d.id = dil.dossier_id
+       WHERE d.nom LIKE 'Tenue — %' AND dil.etat = 'facturee'`,
+    ),
+  );
+  if (deja > 0) {
+    ok(`diligences facturées déjà présentes (${deja})`);
+    return;
+  }
+  const dossierId = await sql(
+    `SELECT id FROM dossiers WHERE nom LIKE 'Tenue — %' ORDER BY nom LIMIT 1`,
+  );
+  if (!/^[0-9a-f-]{36}$/i.test(dossierId)) fail(`dossier Tenue pour facturées : ${dossierId}`);
+  const typeId = await sql(
+    `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif LIMIT 1`,
+  );
+  if (!/^[0-9a-f-]{36}$/i.test(typeId)) fail(`type temps_passe : ${typeId}`);
+  const dilId = randomUUID();
+  const cree = await creer("/diligences", {
+    id: dilId,
+    dossier_id: dossierId,
+    date_diligence: "2026-09-15",
+    type_id: typeId,
+    quantite_milli: 60_000,
+    prix_unitaire_centimes: 25_000,
+    description: "Lecture facturée (tenue)",
+    idempotence_cle: `tenue-demo-dil-fact-${dilId}`,
+  });
+  if (!cree?.id) fail("création diligence facturable");
+  const brouillonId = randomUUID();
+  const prep = await creer("/diligences/preparer-facture", {
+    id: brouillonId,
+    dossier_id: dossierId,
+    diligence_ids: [dilId],
+    idempotence_cle: `tenue-demo-prep-fact-${brouillonId}`,
+  });
+  if (!prep?.facture_id) fail("préparation brouillon tenue");
+  const val = await fetch(`${demoApi}/factures/${brouillonId}/valider`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
+  });
+  const texteVal = await val.text();
+  if (!val.ok) fail(`validation tenue ${val.status} ${texteVal.slice(0, 180)}`);
+  const facturees = Number(
+    await sql(
+      `SELECT COUNT(*) FROM diligences WHERE id = '${dilId}' AND etat = 'facturee'`,
+    ),
+  );
+  if (facturees !== 1) fail(`diligence non facturée après validation (${facturees})`);
+  ok("diligence facturée posée pour les captures Facturées");
+}
 
 async function assurerMails() {
   const compte = "0195e100-0000-7000-8000-000000000001";

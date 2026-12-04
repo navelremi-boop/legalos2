@@ -20,6 +20,7 @@ import { parserDateDiligence, parserDureeMinutes, formaterDuree } from "@/dilige
 import { formatDateCourte, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
+import { propositionTemps } from "@/messagerie/tempsMail";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 
@@ -88,6 +89,10 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
   const [releveDetaille, setReleveDetaille] = useState(true);
   const [afficherReleve, setAfficherReleve] = useState(false);
   const [clientLibelle, setClientLibelle] = useState<string | null>(null);
+  const [propositionsMail, setPropositionsMail] = useState<
+    { id: string; objet: string; minutes: number; libelle: string }[]
+  >([]);
+  const [propositionsIgnorees, setPropositionsIgnorees] = useState<Set<string>>(() => new Set());
 
   const [dateTexte, setDateTexte] = useState("aujourd'hui");
   const [typeId, setTypeId] = useState("");
@@ -100,7 +105,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     const tick = () => {
       void getPowerSyncDatabase()
         .then(async (db) => {
-          const [t, d, u, clients] = await Promise.all([
+          const [t, d, u, clients, mails] = await Promise.all([
             db.getAll<TypeRow>(
               `SELECT id, code, categorie, libelle, unite, prix_defaut_centimes
                FROM types_diligence WHERE actif = 1 ORDER BY categorie, libelle`,
@@ -119,15 +124,32 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                ORDER BY cree_le LIMIT 1`,
               [dossierId],
             ),
+            db.getAll<{ id: string; objet: string }>(
+              `SELECT id, objet FROM messages
+               WHERE dossier_id = ? AND etat_classement = 'classe'
+               ORDER BY date_entete DESC LIMIT 8`,
+              [dossierId],
+            ),
           ]);
-          return { t, d, u, client: clients[0]?.nom ?? null };
+          return { t, d, u, client: clients[0]?.nom ?? null, mails };
         })
-        .then(({ t, d, u, client }) => {
+        .then(({ t, d, u, client, mails }) => {
           if (stop) return;
           setTypes(t);
           setLignes(d);
           setUtilisateurs(u);
           setClientLibelle(client);
+          setPropositionsMail(
+            mails.map((m) => {
+              const p = propositionTemps(["reponse"]);
+              return {
+                id: m.id,
+                objet: m.objet || fr("Sans objet"),
+                minutes: p.minutes,
+                libelle: p.libelle,
+              };
+            }),
+          );
           setTauxTvaBp(2_000);
           setTypeId((actuel) => {
             if (actuel) return actuel;
@@ -599,6 +621,64 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
             </tr>
           </thead>
           <tbody>
+            {filtre !== "facturees"
+              ? propositionsMail
+                  .filter((p) => !propositionsIgnorees.has(p.id))
+                  .map((p) => (
+                    <tr key={`prop-${p.id}`} data-testid="diligences-proposition-mail">
+                      <td colSpan={7}>
+                        {fr(
+                          `Proposée d'après le mail « ${p.objet} » : ${formaterDuree(p.minutes)} (${p.libelle}).`,
+                        )}
+                      </td>
+                      <td colSpan={2} className="text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="bouton"
+                          data-testid={`diligences-proposition-ajouter-${p.id}`}
+                          onClick={() => {
+                            void (async () => {
+                              const typeTemps = types.find((x) => x.code === "temps_passe");
+                              if (!typeTemps) {
+                                setMessage(fr("Type temps passé introuvable."));
+                                return;
+                              }
+                              const r = await ecrireDiligenceLocale({
+                                dossierId,
+                                dateDiligence: new Date()
+                                  .toISOString()
+                                  .slice(0, 10),
+                                typeId: typeTemps.id,
+                                quantiteMilli: p.minutes * 1_000,
+                                prixUnitaireCentimes: typeTemps.prix_defaut_centimes,
+                                description: p.libelle,
+                                origine: "mail",
+                              });
+                              if (!r.ok) {
+                                setMessage(r.message);
+                                return;
+                              }
+                              setPropositionsIgnorees((prev) => new Set(prev).add(p.id));
+                              setMessage(fr("Diligence ajoutée d'après le mail."));
+                            })();
+                          }}
+                        >
+                          {fr("Ajouter")}
+                        </button>{" "}
+                        <button
+                          type="button"
+                          className="bouton"
+                          data-testid={`diligences-proposition-ignorer-${p.id}`}
+                          onClick={() => {
+                            setPropositionsIgnorees((prev) => new Set(prev).add(p.id));
+                          }}
+                        >
+                          {fr("Ignorer")}
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+              : null}
             {groupes.libres.map(renderLigne)}
             {groupes.reservees.length > 0 ? (
               <tr key="titre-brouillon">
