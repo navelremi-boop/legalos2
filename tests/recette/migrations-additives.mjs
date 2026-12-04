@@ -25,6 +25,8 @@ const INTERDITS = [
 // déclencheur remplacé dans le même fichier, groupes d'accès orphelins retirés.
 const DROP_DEFAULT = /\bALTER\s+COLUMN\s+[\w"]+\s+DROP\s+DEFAULT\b/i;
 const DROP_TRIGGER = /\bDROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?([\w".]+)/i;
+/** Remplacement de contrainte dans le même fichier (ex. FK retargetée). */
+const DROP_CONSTRAINT = /\bDROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?([\w".]+)/i;
 const DELETE_GROUPE_ORPHELIN =
   /\bDELETE\s+FROM\s+groupes_acces\b[\s\S]*\bNOT\s+EXISTS\b/i;
 const SET_NOT_NULL = /\bALTER\s+COLUMN\s+([\w"]+)\s+SET\s+NOT\s+NULL\b/gi;
@@ -79,6 +81,13 @@ for (const fichier of fichiers) {
       }
       const trigger = DROP_TRIGGER.exec(sql);
       if (trigger && new RegExp(`\\bCREATE\\s+TRIGGER\\s+${nom(trigger[1])}\\b`, "i").test(texte)) {
+        continue;
+      }
+      const contrainte = DROP_CONSTRAINT.exec(sql);
+      if (
+        contrainte &&
+        new RegExp(`\\bADD\\s+CONSTRAINT\\s+${nom(contrainte[1])}\\b`, "i").test(texte)
+      ) {
         continue;
       }
       if (DELETE_GROUPE_ORPHELIN.test(sql)) continue;
