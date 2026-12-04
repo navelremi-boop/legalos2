@@ -262,6 +262,37 @@ async function assurerDiligencesFacturees() {
     idempotence_cle: `tenue-demo-dil-fact-${dilId}`,
   });
   if (!cree?.id) fail("création diligence facturable");
+  // Compléter la fiche client du dossier (SIREN + adresse) pour la validation.
+  const contactId = await sql(
+    `SELECT COALESCE(
+       (SELECT contact_id FROM dossier_intervenants di
+          JOIN qualites q ON q.id = di.qualite_id AND q.code = 'client'
+         WHERE di.dossier_id = '${dossierId}' AND di.contact_id IS NOT NULL LIMIT 1),
+       (SELECT contact_id FROM parties WHERE dossier_id = '${dossierId}' AND role = 'client' AND contact_id IS NOT NULL LIMIT 1)
+     )`,
+  );
+  if (/^[0-9a-f-]{36}$/i.test(contactId)) {
+    await sql(
+      `UPDATE contacts SET siren = COALESCE(NULLIF(siren, ''), '532418902'),
+        numero_tva = COALESCE(NULLIF(numero_tva, ''), 'FR10532418902'),
+        type_client = COALESCE(NULLIF(type_client, ''), 'professionnel')
+       WHERE id = '${contactId}'`,
+    );
+    const aAdresse = Number(
+      await sql(
+        `SELECT COUNT(*) FROM contact_coordonnees
+         WHERE contact_id = '${contactId}' AND genre = 'adresse'`,
+      ),
+    );
+    if (aAdresse === 0) {
+      await sql(
+        `INSERT INTO contact_coordonnees (id, cabinet_id, contact_id, genre, usage, valeur, principale, revision)
+         SELECT gen_random_uuid(), cabinet_id, '${contactId}', 'adresse', 'siege',
+                E'1 rue fictive\\n75001 Paris', true, 1
+         FROM contacts WHERE id = '${contactId}'`,
+      );
+    }
+  }
   const brouillonId = randomUUID();
   const prep = await creer("/diligences/preparer-facture", {
     id: brouillonId,
