@@ -737,4 +737,8 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 **Etat de session.** Fait : recettes locales Diligences (API+Tauri, captures, s9, clippy, lint). En cours : CI puis controleur Diligences. Prochaine action : gh run watch 47407322251, controleur si verte, plan: coche, reprendre Conventions.
 2026-12-04 - Diligences: capture Facturées cible Tenue — Bernard + sync 120 s (`116fca2`), CI [47431107678](https://github.com/navelremi-boop/legalos2/actions/runs/47431107678) success 7/7. Contrôleur Diligences VALIDÉ sur `116fca2` : `node tests/recette/diligences.mjs`, `node tests/recette/s9-factures.mjs`, `node tests/recette/s9-s5-temps.mjs`, `pnpm --filter @legal-os/poste lint:ci`, `cargo clippy --workspace --all-targets -- -D warnings` exit 0. Faux refus local soldé par rebuild du simulateur PA de l'instance.
 
-**État de session.** Fait : Diligences VALIDÉ et coché. En cours : Conventions d'honoraires. Prochaine action : relire les critères du jalon Conventions et le blocage B23, puis reprendre au premier écart prouvé.
+**État de session.** Fait : Diligences VALIDÉ. Arrêt sur `.mission/STOP` (relances vides). En cours : Conventions d'honoraires bloqué par B23. Prochaine action : retirer `.mission/STOP`, puis traiter B23 / jalon Conventions.
+
+## Incident — relances sans travail
+
+05/12/2026 00:02 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. `.mission/STOP` créé (ordre d'opération § 4.7).
