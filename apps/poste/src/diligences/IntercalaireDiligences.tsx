@@ -5,6 +5,7 @@ import {
   htTempsCentimes,
   milliVersQuantite,
   quantiteVersMilli,
+  regrouperLignesFacture,
   totauxSelection,
   type LigneRegroupement,
 } from "@/diligences/calculs";
@@ -83,6 +84,10 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
   const [dossiersCibles, setDossiersCibles] = useState<
     { id: string; nom: string; reference: string | null }[]
   >([]);
+  const [panneauIds, setPanneauIds] = useState<string[] | null>(null);
+  const [releveDetaille, setReleveDetaille] = useState(true);
+  const [afficherReleve, setAfficherReleve] = useState(false);
+  const [clientLibelle, setClientLibelle] = useState<string | null>(null);
 
   const [dateTexte, setDateTexte] = useState("aujourd'hui");
   const [typeId, setTypeId] = useState("");
@@ -95,7 +100,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     const tick = () => {
       void getPowerSyncDatabase()
         .then(async (db) => {
-          const [t, d, u] = await Promise.all([
+          const [t, d, u, clients] = await Promise.all([
             db.getAll<TypeRow>(
               `SELECT id, code, categorie, libelle, unite, prix_defaut_centimes
                FROM types_diligence WHERE actif = 1 ORDER BY categorie, libelle`,
@@ -109,14 +114,20 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               [dossierId],
             ),
             db.getAll<UtilisateurRow>(`SELECT id, prenom, nom FROM utilisateurs`),
+            db.getAll<{ nom: string }>(
+              `SELECT nom FROM parties WHERE dossier_id = ? AND role = 'client'
+               ORDER BY cree_le LIMIT 1`,
+              [dossierId],
+            ),
           ]);
-          return { t, d, u };
+          return { t, d, u, client: clients[0]?.nom ?? null };
         })
-        .then(({ t, d, u }) => {
+        .then(({ t, d, u, client }) => {
           if (stop) return;
           setTypes(t);
           setLignes(d);
           setUtilisateurs(u);
+          setClientLibelle(client);
           setTauxTvaBp(2_000);
           setTypeId((actuel) => {
             if (actuel) return actuel;
@@ -316,24 +327,30 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     setMessage(fr("Diligence(s) supprimée(s) ; la suppression est inscrite au journal du dossier."));
   }
 
-  async function preparerFacture() {
-    setMessage(null);
-    const ids =
-      selection.size > 0
-        ? [...selection]
-        : lignes.filter((l) => l.etat === "libre" && l.facturable === 1).map((l) => l.id);
+  function ouvrirPanneauBrouillon(ids: string[]) {
     if (ids.length === 0) {
       setMessage(fr("Aucune diligence libre et facturable à facturer."));
       return;
     }
+    setMessage(null);
+    setPanneauIds(ids);
+    setReleveDetaille(true);
+    setAfficherReleve(false);
+  }
+
+  async function creerBrouillonDepuisPanneau() {
+    if (!panneauIds || panneauIds.length === 0) return;
+    setMessage(null);
     const r = await preparerFactureEnLigne({
       dossierId,
-      diligenceIds: selection.size > 0 ? ids : undefined,
+      diligenceIds: panneauIds,
+      releveDetaille,
     });
     if (!r.ok) {
       setMessage(r.message);
       return;
     }
+    setPanneauIds(null);
     setSelection(new Set());
     const ecartes =
       r.nonFacturablesEcartees > 0
@@ -346,6 +363,32 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     );
     onPreparerFacture();
   }
+
+  const panneauLignes = useMemo(() => {
+    if (!panneauIds) return null;
+    const choisies = lignes.filter((l) => panneauIds.includes(l.id));
+    const pourRegroupement = choisies.map((l) => {
+      const t = typesParId.get(l.type_id);
+      const u = utilisateurs.find((x) => x.id === l.intervenant_id);
+      const nom =
+        u && (u.prenom || u.nom)
+          ? `Me ${(u.prenom || "").trim()} ${(u.nom || "").trim()}`.trim()
+          : initiales(u);
+      return {
+        facturable: l.facturable === 1,
+        categorie: natureCategorie(t?.categorie ?? "honoraires"),
+        typeCode: t?.code ?? "",
+        typeLibelle: t?.libelle ?? "",
+        intervenantNom: nom,
+        prixUnitaireCentimes: l.prix_unitaire_centimes,
+        quantiteMilli: l.quantite_milli,
+        montantHtCentimes: l.montant_ht_centimes,
+      };
+    });
+    const { lignes: regroupees, nonFacturables } = regrouperLignesFacture(pourRegroupement);
+    const totaux = totauxSelection(regroupees, tauxTvaBp);
+    return { choisies, regroupees, nonFacturables, totaux };
+  }, [panneauIds, lignes, typesParId, utilisateurs, tauxTvaBp]);
 
   function renderLigne(l: DiligenceRow) {
     const t = typesParId.get(l.type_id);
@@ -600,7 +643,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton"
               data-testid="diligences-facturer-selection"
               onClick={() => {
-                void preparerFacture();
+                ouvrirPanneauBrouillon([...selection]);
               }}
             >
               {fr("Facturer la sélection")}
@@ -659,7 +702,9 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton bouton--prim"
               data-testid="diligences-preparer-facture"
               onClick={() => {
-                void preparerFacture();
+                ouvrirPanneauBrouillon(
+                  lignes.filter((l) => l.etat === "libre" && l.facturable === 1).map((l) => l.id),
+                );
               }}
             >
               {fr("Préparer une facture")}
@@ -667,6 +712,169 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
           </>
         )}
       </div>
+
+      {panneauLignes && panneauIds ? (
+        <div
+          className="absolute inset-0 z-[6] flex justify-end bg-black/20"
+          data-testid="diligences-panneau-voile"
+        >
+          <aside
+            className="flex h-full w-full max-w-md flex-col overflow-auto p-4"
+            style={{
+              background: "var(--feuille)",
+              boxShadow: "var(--ombre-carte), inset 0 0 0 1px var(--filet)",
+            }}
+            role="dialog"
+            aria-label={fr("Brouillon de facture")}
+            data-testid="diligences-panneau-brouillon"
+          >
+            <h4 className="mb-1 text-[length:var(--font-size-titre)] font-medium">
+              {fr("Brouillon de facture")}
+            </h4>
+            <p className="mb-3 text-[length:var(--font-size-dense)] text-encre-muette">
+              {fr(
+                `${String(panneauLignes.choisies.length - panneauLignes.nonFacturables)} diligence(s)${
+                  panneauLignes.nonFacturables > 0
+                    ? `, ${String(panneauLignes.nonFacturables)} non facturable(s) écartée(s)`
+                    : ""
+                }`,
+              )}
+            </p>
+            {clientLibelle ? (
+              <p className="mb-3 text-[length:var(--font-size-dense)]" data-testid="diligences-panneau-client">
+                <strong>{fr(clientLibelle)}</strong>
+              </p>
+            ) : null}
+            <p className="mb-1 text-[length:var(--font-size-dense)] font-medium">
+              {fr("Lignes de la facture, regroupées par type")}
+            </p>
+            <ul className="mb-3 space-y-1" data-testid="diligences-panneau-lignes">
+              {panneauLignes.regroupees.map((l) => (
+                <li
+                  key={`${l.libelle}-${String(l.montantHtCentimes)}`}
+                  className="flex justify-between gap-2 text-[length:var(--font-size-dense)]"
+                >
+                  <span>
+                    {fr(l.libelle)}
+                    <small className="ml-1 text-encre-muette">
+                      {fr(
+                        l.nature === "debours"
+                          ? "Débours, hors TVA"
+                          : l.nature === "frais"
+                            ? "Frais"
+                            : "Honoraires",
+                      )}
+                    </small>
+                  </span>
+                  <b>{formatMontant(l.montantHtCentimes)}</b>
+                </li>
+              ))}
+            </ul>
+            <div
+              className="mb-3 grid grid-cols-2 gap-1 text-[length:var(--font-size-dense)]"
+              data-testid="diligences-panneau-totaux"
+            >
+              <span>{fr("Total HT")}</span>
+              <b className="text-right">{formatMontant(panneauLignes.totaux.totalHt)}</b>
+              <span>{fr("TVA")}</span>
+              <b className="text-right">{formatMontant(panneauLignes.totaux.tva)}</b>
+              <span>{fr("Débours")}</span>
+              <b className="text-right">{formatMontant(panneauLignes.totaux.debours)}</b>
+              <span>{fr("Total TTC")}</span>
+              <b className="text-right">{formatMontant(panneauLignes.totaux.totalTtc)}</b>
+            </div>
+            <label className="mb-2 flex items-start gap-2 text-[length:var(--font-size-dense)]">
+              <input
+                type="checkbox"
+                checked={releveDetaille}
+                data-testid="diligences-releve-detaille"
+                onChange={(e) => {
+                  setReleveDetaille(e.target.checked);
+                  if (!e.target.checked) setAfficherReleve(false);
+                }}
+              />
+              <span>
+                {fr("Joindre le relevé détaillé des diligences")}
+                <small className="block text-encre-muette">
+                  {fr(
+                    "Annexe du PDF : date, intervenant, description, quantité. Le Factur-X garde les lignes regroupées.",
+                  )}
+                </small>
+              </span>
+            </label>
+            {releveDetaille ? (
+              <button
+                type="button"
+                className="bouton mb-2 self-start"
+                data-testid="diligences-afficher-releve"
+                onClick={() => {
+                  setAfficherReleve((v) => !v);
+                }}
+              >
+                {fr(afficherReleve ? "Masquer le relevé" : "Afficher le relevé")}
+              </button>
+            ) : null}
+            {afficherReleve && releveDetaille ? (
+              <div
+                className="mb-3 max-h-40 overflow-auto rounded-[8px] p-2 text-[length:var(--font-size-dense)]"
+                style={{ boxShadow: "inset 0 0 0 1px var(--filet)" }}
+                data-testid="diligences-releve"
+              >
+                {panneauLignes.choisies
+                  .filter((l) => l.facturable === 1)
+                  .slice()
+                  .sort((a, b) => a.date_diligence.localeCompare(b.date_diligence))
+                  .map((l) => {
+                    const t = typesParId.get(l.type_id);
+                    const u = utilisateurs.find((x) => x.id === l.intervenant_id);
+                    const q =
+                      t?.code === "temps_passe"
+                        ? formaterDuree(Math.trunc(l.quantite_milli / 1_000))
+                        : String(milliVersQuantite(l.quantite_milli)).replace(".", ",");
+                    return (
+                      <div
+                        key={l.id}
+                        className="grid grid-cols-[72px_36px_minmax(0,1fr)_auto] gap-2 border-t border-[color:var(--filet)] py-1 first:border-t-0"
+                      >
+                        <span>{formatDateCourte(l.date_diligence)}</span>
+                        <span>{initiales(u)}</span>
+                        <span className="truncate">{fr(l.description)}</span>
+                        <span className="tabular-nums">{q}</span>
+                      </div>
+                    );
+                  })}
+              </div>
+            ) : null}
+            <p className="mb-3 text-[length:var(--font-size-dense)] text-encre-muette">
+              {fr(
+                "Le numéro est attribué par le serveur à la validation. Jusque-là, ces diligences sont réservées par le brouillon ; à la validation, elles sont verrouillées.",
+              )}
+            </p>
+            <div className="mt-auto flex gap-2">
+              <button
+                type="button"
+                className="bouton bouton--prim"
+                data-testid="diligences-creer-brouillon"
+                onClick={() => {
+                  void creerBrouillonDepuisPanneau();
+                }}
+              >
+                {fr("Créer le brouillon")}
+              </button>
+              <button
+                type="button"
+                className="bouton"
+                data-testid="diligences-panneau-annuler"
+                onClick={() => {
+                  setPanneauIds(null);
+                }}
+              >
+                {fr("Annuler")}
+              </button>
+            </div>
+          </aside>
+        </div>
+      ) : null}
 
       {dialogDeplacer ? (
         <div

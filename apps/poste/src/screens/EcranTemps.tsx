@@ -113,7 +113,7 @@ export function EcranTemps({
                 ? Math.trunc(ligne.quantite_milli / 1_000)
                 : 0;
             const prefixe =
-              ligne.type_code === "temps_passe" ? "" : `${ligne.type_libelle} · `;
+              ligne.type_code === "temps_passe" ? "" : `${ligne.type_libelle}, `;
             return {
               id: ligne.id,
               jour: ligne.date_diligence,

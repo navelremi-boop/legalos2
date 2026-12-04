@@ -91,6 +91,12 @@ const ECRANS = [
     diligences: "selection",
   },
   {
+    id: "dossier-diligences-brouillon",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    diligences: "brouillon",
+  },
+  {
     id: "dossier-diligences-facturees",
     nav: "nav-dossiers",
     testid: "ecran-dossiers",
@@ -484,6 +490,40 @@ async function etapeDiligences(mode) {
       })()`,
     );
     await attendre("dock sélection", `Boolean(document.querySelector("[data-testid=diligences-deplacer]"))`);
+  }
+  if (mode === "brouillon") {
+    await evaluate(
+      send,
+      `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("À facturer") || (b.textContent || "").includes("Toutes")) || null)?.click(); true`,
+    );
+    await attendre(
+      "préparer facture",
+      `Boolean(document.querySelector("[data-testid=diligences-preparer-facture]"))`,
+      60_000,
+    );
+    await evaluate(
+      send,
+      `document.querySelector("[data-testid=diligences-preparer-facture]")?.click(); true`,
+    );
+    await attendre(
+      "panneau brouillon",
+      `Boolean(document.querySelector("[data-testid=diligences-panneau-brouillon]"))`,
+      60_000,
+    );
+    await evaluate(
+      send,
+      `(() => {
+        const rel = document.querySelector("[data-testid=diligences-releve-detaille]");
+        if (rel && !rel.checked) rel.click();
+        document.querySelector("[data-testid=diligences-afficher-releve]")?.click();
+        return true;
+      })()`,
+    );
+    await attendre(
+      "relevé affiché",
+      `Boolean(document.querySelector("[data-testid=diligences-releve]"))`,
+      30_000,
+    );
   }
 }
 
