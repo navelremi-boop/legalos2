@@ -449,27 +449,56 @@ async function etapeOrganismes(etape) {
 /** Intercalaire Diligences du dossier Tenue (plein écran). */
 async function etapeDiligences(mode) {
   await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
-  await evaluate(
-    send,
-    `(() => {
-      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
-      const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
-      (tenue ?? lignes[0])?.click();
-      return true;
-    })()`,
-  );
-  await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
-  await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click(); true`);
-  await attendre(
-    "panneau diligences",
-    `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
-  );
   if (mode === "facturees") {
+    // tenue-demo pose la facturée sur le premier « Tenue — … » (ORDER BY nom → Bernard).
+    // La liste UI n'est pas triée comme SQL : on ouvre ce dossier par son nom, puis on attend la sync.
+    await evaluate(send, `document.querySelector("[data-testid=nav-dossiers]")?.click(); true`);
+    await attendre(
+      "dossier Tenue Bernard",
+      `[...document.querySelectorAll("[data-testid=liste-dossier]")].some((l) => (l.textContent || "").includes("Tenue — Bernard"))`,
+      120_000,
+    );
+    const ouvert = await evaluate(
+      send,
+      `(() => {
+        const ligne = [...document.querySelectorAll("[data-testid=liste-dossier]")]
+          .find((l) => (l.textContent || "").includes("Tenue — Bernard"));
+        ligne?.click();
+        return Boolean(ligne);
+      })()`,
+    );
+    if (!ouvert) fail("dossier Tenue — Bernard absent (node tests/recette/tenue-demo.mjs)");
+    await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
+    await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click(); true`);
+    await attendre(
+      "panneau diligences",
+      `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
+    );
     await evaluate(
       send,
       `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("Facturées")) || null)?.click(); true`,
     );
-    await sleep(200);
+    await attendre(
+      "ligne diligence facturée",
+      `Boolean(document.querySelector("[data-testid=diligences-ligne][data-etat=facturee]"))`,
+      120_000,
+    );
+  } else {
+    await evaluate(
+      send,
+      `(() => {
+        const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
+        const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
+        (tenue ?? lignes[0])?.click();
+        return true;
+      })()`,
+    );
+    await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
+    await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click(); true`);
+    await attendre(
+      "panneau diligences",
+      `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
+    );
   }
   if (mode === "selection") {
     await evaluate(
