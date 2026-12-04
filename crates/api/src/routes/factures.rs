@@ -763,13 +763,12 @@ pub async fn avoir(
     // Cet endpoint crée un avoir aux montants de la facture (avoir total) :
     // les diligences facturées redeviennent libres, avec mention de l'avoir.
     // Un avoir partiel (montants différents) laisserait les diligences inchangées.
-    let ht_avoir: i64 = sqlx::query_scalar(
-        "SELECT montant_ht_centimes FROM factures WHERE id = $1",
-    )
-    .bind(body.id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|_| ApiError::internal("lecture montant avoir"))?;
+    let ht_avoir: i64 =
+        sqlx::query_scalar("SELECT montant_ht_centimes FROM factures WHERE id = $1")
+            .bind(body.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| ApiError::internal("lecture montant avoir"))?;
     if ht_avoir == source.montant_ht_centimes {
         let mention = format!("Avoir n°{numero} ({})", body.id);
         sqlx::query(
