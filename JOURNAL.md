@@ -735,3 +735,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-04 - Diligences: panneau brouillon+releve, migration 076 reprise, captures brouillon, recette Tauri OK, s9 OK, clippy OK, lint OK; CI 47407322251 en cours sur 4f99d83.
 
 **Etat de session.** Fait : recettes locales Diligences (API+Tauri, captures, s9, clippy, lint). En cours : CI puis controleur Diligences. Prochaine action : gh run watch 47407322251, controleur si verte, plan: coche, reprendre Conventions.
+2026-12-04 - Diligences: capture Facturées cible Tenue — Bernard + sync 120 s (`116fca2`), CI [47431107678](https://github.com/navelremi-boop/legalos2/actions/runs/47431107678) success 7/7. Contrôleur Diligences VALIDÉ sur `116fca2` : `node tests/recette/diligences.mjs`, `node tests/recette/s9-factures.mjs`, `node tests/recette/s9-s5-temps.mjs`, `pnpm --filter @legal-os/poste lint:ci`, `cargo clippy --workspace --all-targets -- -D warnings` exit 0. Faux refus local soldé par rebuild du simulateur PA de l'instance.
+
+**État de session.** Fait : Diligences VALIDÉ et coché. En cours : Conventions d'honoraires. Prochaine action : relire les critères du jalon Conventions et le blocage B23, puis reprendre au premier écart prouvé.
