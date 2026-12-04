@@ -19,6 +19,7 @@ import {
 import { parserDateDiligence, parserDureeMinutes, formaterDuree } from "@/diligences/saisie";
 import { formatDateCourte, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
+import { aujourdhuiParis } from "@/lib/jourParis";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { propositionTemps } from "@/messagerie/tempsMail";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -645,9 +646,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                               }
                               const r = await ecrireDiligenceLocale({
                                 dossierId,
-                                dateDiligence: new Date()
-                                  .toISOString()
-                                  .slice(0, 10),
+                                dateDiligence: aujourdhuiParis(),
                                 typeId: typeTemps.id,
                                 quantiteMilli: p.minutes * 1_000,
                                 prixUnitaireCentimes: typeTemps.prix_defaut_centimes,
