@@ -238,6 +238,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(documents::lire_version),
         )
         .route("/factures", post(factures::creer_brouillon))
+        .route(
+            "/factures/{id}",
+            axum::routing::delete(diligences::supprimer_brouillon_facture),
+        )
         .route("/factures/{id}/valider", post(factures::valider))
         .route("/factures/{id}/emettre", post(factures::emettre))
         .route("/factures/{id}/encaissements", post(factures::encaisser))
@@ -259,6 +263,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/diligences/{diligence_id}/deplacer",
             post(diligences::deplacer_diligence),
+        )
+        .route(
+            "/diligences/{diligence_id}/retirer-brouillon",
+            post(diligences::retirer_du_brouillon),
         )
         .route("/brouillons-facture", post(temps::creer_brouillon_temps))
         .route(

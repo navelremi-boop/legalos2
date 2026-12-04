@@ -2948,6 +2948,73 @@
         ]
       }
     },
+    "/diligences/{diligence_id}/retirer-brouillon": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "retirer_du_brouillon",
+        "parameters": [
+          {
+            "name": "diligence_id",
+            "in": "path",
+            "description": "Diligence réservée à libérer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diligence libre à nouveau",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiligenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Diligence non réservée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Diligence introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/documents": {
       "post": {
         "tags": [
@@ -3860,6 +3927,66 @@
           },
           "500": {
             "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/factures/{id}": {
+      "delete": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "supprimer_brouillon_facture",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Brouillon de facture à supprimer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Brouillon supprimé ; diligences libres"
+          },
+          "400": {
+            "description": "Facture déjà validée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Facture introuvable",
             "content": {
               "application/json": {
                 "schema": {

@@ -1107,3 +1107,137 @@ pub async fn deplacer_diligence(
         .await
         .map(Json)
 }
+
+#[utoipa::path(
+    post,
+    path = "/diligences/{diligence_id}/retirer-brouillon",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    params(("diligence_id" = Uuid, Path, description = "Diligence réservée à libérer")),
+    responses(
+        (status = 200, description = "Diligence libre à nouveau", body = DiligenceResponse),
+        (status = 400, description = "Diligence non réservée", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Diligence introuvable", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn retirer_du_brouillon(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(diligence_id): axum::extract::Path<Uuid>,
+) -> Result<Json<DiligenceResponse>, ApiError> {
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let etat: Option<String> = sqlx::query_scalar(
+        "SELECT etat FROM diligences WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
+    )
+    .bind(diligence_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture diligence"))?;
+    let etat = etat.ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
+    if etat != "reservee" {
+        return Err(ApiError::bad_request(
+            "Seule une diligence réservée par un brouillon peut en être retirée",
+        ));
+    }
+    sqlx::query(
+        r#"
+        UPDATE diligences
+        SET etat = 'libre', brouillon_id = NULL, revision = revision + 1, modifie_le = NOW()
+        WHERE id = $1 AND cabinet_id = $2 AND etat = 'reservee'
+        "#,
+    )
+    .bind(diligence_id)
+    .bind(claims.cabinet_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("retrait brouillon"))?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    charger_diligence(&state, claims.cabinet_id, claims.sub, diligence_id)
+        .await
+        .map(Json)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/factures/{id}",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    params(("id" = Uuid, Path, description = "Brouillon de facture à supprimer")),
+    responses(
+        (status = 204, description = "Brouillon supprimé ; diligences libres"),
+        (status = 400, description = "Facture déjà validée", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Facture introuvable", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn supprimer_brouillon_facture(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let row: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT statut, dossier_id FROM factures WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture facture"))?;
+    let (statut, dossier_id) = row.ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
+    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+    if statut != "brouillon" {
+        return Err(ApiError::bad_request(
+            "Seule une facture en brouillon peut être supprimée",
+        ));
+    }
+    sqlx::query(
+        r#"
+        UPDATE diligences
+        SET etat = 'libre', brouillon_id = NULL, revision = revision + 1, modifie_le = NOW()
+        WHERE cabinet_id = $1 AND brouillon_id = $2 AND etat = 'reservee'
+        "#,
+    )
+    .bind(claims.cabinet_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("libération diligences"))?;
+    sqlx::query("DELETE FROM facture_lignes WHERE facture_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal("lignes brouillon"))?;
+    sqlx::query("DELETE FROM facture_mentions WHERE facture_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal("mentions brouillon"))?;
+    sqlx::query("DELETE FROM facture_artefacts WHERE facture_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal("artefacts brouillon"))?;
+    sqlx::query("DELETE FROM factures WHERE id = $1 AND cabinet_id = $2 AND statut = 'brouillon'")
+        .bind(id)
+        .bind(claims.cabinet_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal("suppression brouillon"))?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    Ok(StatusCode::NO_CONTENT)
+}

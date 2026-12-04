@@ -185,6 +185,8 @@ use crate::routes::redaction::{
         crate::routes::diligences::supprimer_diligence,
         crate::routes::diligences::deplacer_diligence,
         crate::routes::diligences::preparer_facture,
+        crate::routes::diligences::retirer_du_brouillon,
+        crate::routes::diligences::supprimer_brouillon_facture,
         crate::routes::temps::patch_temps,
         crate::routes::temps::creer_brouillon_temps,
         crate::routes::temps::patch_brouillon,

@@ -387,6 +387,25 @@ pub async fn valider_a(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal("numéro brouillon"))?;
+    // Diligences réservées par ce brouillon → facturées et immuables.
+    sqlx::query(
+        r#"
+        UPDATE diligences
+        SET etat = 'facturee',
+            facture_id = $1,
+            brouillon_id = NULL,
+            revision = revision + 1,
+            modifie_le = NOW()
+        WHERE cabinet_id = $2
+          AND brouillon_id = $1
+          AND etat = 'reservee'
+        "#,
+    )
+    .bind(id)
+    .bind(cabinet_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("diligences facturées"))?;
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("commit validation"))?;
@@ -741,6 +760,42 @@ pub async fn avoir(
         },
     )
     .await?;
+    // Cet endpoint crée un avoir aux montants de la facture (avoir total) :
+    // les diligences facturées redeviennent libres, avec mention de l'avoir.
+    // Un avoir partiel (montants différents) laisserait les diligences inchangées.
+    let ht_avoir: i64 = sqlx::query_scalar(
+        "SELECT montant_ht_centimes FROM factures WHERE id = $1",
+    )
+    .bind(body.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture montant avoir"))?;
+    if ht_avoir == source.montant_ht_centimes {
+        let mention = format!("Avoir n°{numero} ({})", body.id);
+        sqlx::query(
+            r#"
+            UPDATE diligences
+            SET etat = 'libre',
+                facture_id = NULL,
+                brouillon_id = NULL,
+                historique = CASE
+                    WHEN historique IS NULL OR historique = '' THEN $3
+                    ELSE historique || E'\n' || $3
+                END,
+                revision = revision + 1,
+                modifie_le = NOW()
+            WHERE cabinet_id = $1
+              AND facture_id = $2
+              AND etat = 'facturee'
+            "#,
+        )
+        .bind(claims.cabinet_id)
+        .bind(origine)
+        .bind(&mention)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal("libération diligences avoir"))?;
+    }
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("commit avoir"))?;

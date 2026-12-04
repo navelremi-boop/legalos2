@@ -124,6 +124,54 @@ async function main() {
 
   const dossierA = await creerDossier(jeton, `Diligences A ${suffixe}`);
   const dossierB = await creerDossier(jeton, `Diligences B ${suffixe}`);
+  const contactId = randomUUID();
+  const contact = await jsonFetch(jeton, "/contacts", {
+    method: "POST",
+    body: JSON.stringify({
+      id: contactId,
+      idempotence_cle: `dil-c-${contactId}`,
+      nature: "morale",
+      nom: `Client Dil ${suffixe}`,
+      siren: "532418902",
+      numero_tva: "FR10532418902",
+      type_client: "professionnel",
+    }),
+  });
+  if (contact.statut !== 200 && contact.statut !== 201) {
+    fail(`création contact ${contact.statut} ${contact.texte.slice(0, 200)}`);
+  }
+  const coordId = randomUUID();
+  const coord = await jsonFetch(jeton, `/contacts/${contactId}/coordonnees`, {
+    method: "POST",
+    body: JSON.stringify({
+      id: coordId,
+      idempotence_cle: `${coordId}:coordonnee`,
+      genre: "adresse",
+      usage: "siege",
+      valeur: "1 rue fictive\n75001 Paris",
+      principale: true,
+    }),
+  });
+  if (coord.statut !== 200 && coord.statut !== 201) {
+    fail(`adresse client ${coord.statut} ${coord.texte.slice(0, 200)}`);
+  }
+  const qualiteClient = sqlDemo(
+    `SELECT id FROM qualites WHERE code = 'client' AND cabinet_id = (SELECT cabinet_id FROM dossiers WHERE id = '${dossierA}')`,
+  );
+  if (!/^[0-9a-f-]{36}$/i.test(qualiteClient)) fail(`qualité client : ${qualiteClient}`);
+  const intervenantId = randomUUID();
+  const intervenant = await jsonFetch(jeton, `/dossiers/${dossierA}/intervenants`, {
+    method: "POST",
+    body: JSON.stringify({
+      id: intervenantId,
+      idempotence_cle: `${intervenantId}:intervenant`,
+      contact_id: contactId,
+      qualite_id: qualiteClient,
+    }),
+  });
+  if (intervenant.statut !== 200 && intervenant.statut !== 201) {
+    fail(`intervenant client ${intervenant.statut} ${intervenant.texte.slice(0, 200)}`);
+  }
   ok("dossiers créés");
 
   const idTemps = randomUUID();
@@ -270,6 +318,65 @@ async function main() {
     fail(`PATCH réservée attendu 409, reçu ${patchReserve.statut}`);
   }
   ok("PATCH réservée refusée");
+
+  const brouillonId = prep.corps.facture_id;
+  const retirer = await jsonFetch(jeton, `/diligences/${idCopies}/retirer-brouillon`, {
+    method: "POST",
+  });
+  if (retirer.statut !== 200 || retirer.corps?.etat !== "libre") {
+    fail(`retirer-brouillon ${retirer.statut} ${retirer.texte.slice(0, 200)}`);
+  }
+  ok("retrait du brouillon → libre");
+
+  const delBrouillon = await jsonFetch(jeton, `/factures/${brouillonId}`, { method: "DELETE" });
+  if (delBrouillon.statut !== 204) {
+    fail(`DELETE brouillon ${delBrouillon.statut} ${delBrouillon.texte.slice(0, 200)}`);
+  }
+  const etatTemps = sqlDemo(
+    `SELECT etat FROM diligences WHERE id = '${idTemps}'`,
+  );
+  if (etatTemps !== "libre") fail(`après DELETE brouillon, temps attendu libre, reçu ${etatTemps}`);
+  ok("suppression brouillon → diligences libres");
+
+  const brouillon2 = randomUUID();
+  const prep2 = await jsonFetch(jeton, "/diligences/preparer-facture", {
+    method: "POST",
+    body: JSON.stringify({
+      id: brouillon2,
+      dossier_id: dossierA,
+      diligence_ids: [idTemps, idCopies],
+      idempotence_cle: `dil-prep2-${suffixe}`,
+      releve_detaille: true,
+    }),
+  });
+  if (prep2.statut !== 200) fail(`preparer-facture 2 ${prep2.statut} ${prep2.texte.slice(0, 200)}`);
+  const valider = await jsonFetch(jeton, `/factures/${brouillon2}/valider`, { method: "POST" });
+  if (valider.statut !== 200) {
+    fail(`valider ${valider.statut} ${valider.texte.slice(0, 300)}`);
+  }
+  const etatsValides = sqlDemo(
+    `SELECT etat FROM diligences WHERE id IN ('${idTemps}', '${idCopies}') ORDER BY id`,
+  );
+  if (!etatsValides.split("\n").every((e) => e.trim() === "facturee")) {
+    fail(`après validation attendu facturee, reçu ${etatsValides}`);
+  }
+  ok("validation → diligences facturées");
+
+  const avoirId = randomUUID();
+  const avoir = await jsonFetch(jeton, `/factures/${brouillon2}/avoir`, {
+    method: "POST",
+    body: JSON.stringify({ id: avoirId }),
+  });
+  if (avoir.statut !== 200) fail(`avoir ${avoir.statut} ${avoir.texte.slice(0, 300)}`);
+  const etatsAvoir = sqlDemo(
+    `SELECT etat FROM diligences WHERE id IN ('${idTemps}', '${idCopies}') ORDER BY id`,
+  );
+  if (!etatsAvoir.split("\n").every((e) => e.trim() === "libre")) {
+    fail(`après avoir attendu libre, reçu ${etatsAvoir}`);
+  }
+  const hist = sqlDemo(`SELECT historique FROM diligences WHERE id = '${idTemps}'`);
+  if (!hist.includes("Avoir")) fail(`historique avoir absent : ${hist.slice(0, 80)}`);
+  ok("avoir total → diligences libres + historique");
 
   if (process.env.LEGALOS_SKIP_TAURI === "1") {
     ok("API seule (SKIP_TAURI)");
