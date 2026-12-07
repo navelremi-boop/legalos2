@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Classeur Documents</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--page:#D9DEDC;--texte:#1F2629;--doux:#5A6569;--filet:#C3CAC7;--btn:#FFFFFF}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--page:#0E1213;--texte:#E4EAE8;--doux:#9CA8AC;--filet:#323B3E;--btn:#1E2427}}
+:root[data-theme="dark"]{--page:#0E1213;--texte:#E4EAE8;--doux:#9CA8AC;--filet:#323B3E;--btn:#1E2427}
+*,*::before,*::after{box-sizing:inherit}
+[hidden]{display:none!important}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--page);color:var(--texte);font-family:"Atkinson Hyperlegible Next",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.45;font-variant-numeric:lining-nums proportional-nums;font-feature-settings:"zero" 0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.tete{max-width:1300px;margin:0 auto;padding:22px 24px 6px;display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px}
+.tete h1{font-size:20px;margin:0;font-weight:800}
+.choix{display:flex;border:1px solid var(--filet);border-radius:8px;overflow:hidden;background:var(--btn)}
+.choix button{padding:6px 14px;border-left:1px solid var(--filet);color:var(--doux)}
+.choix button:first-child{border-left:0}
+.choix button[aria-pressed="true"]{background:var(--texte);color:var(--page);font-weight:700}
+.intro{max-width:1300px;margin:0 auto;padding:4px 24px 14px;color:var(--doux)}
+.intro p{margin:0;max-width:105ch}
+.scene{overflow-x:auto;padding:0 24px 36px}
+.note{max-width:1240px;margin:14px auto 0;color:var(--doux);font-size:13px}
+
+/* ====================== Fenêtre (reprise des maquettes validées) ====================== */
+.win{
+ --encre:#141A1C;--graphite:#5A6569;--feuille:#FFFFFF;--feuille-2:#F6F8F7;--filet-m:#E8ECEB;--survol:#F3F6F5;
+ --verre:rgba(255,255,255,.3);--verre-bord:rgba(255,255,255,.42);--verre-fort:rgba(255,255,255,.6);
+ --definitif:#43388A;--definitif-fond:rgba(67,56,138,.07);--definitif-bord:rgba(67,56,138,.2);
+ --ombre-carte:0 1px 0 rgba(255,255,255,.9) inset,0 28px 56px -28px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.06);
+ --sur-chemise:#141A1C;--ok:#2F7D4B;--attente:#9A6A12;--attente-fond:rgba(154,106,18,.08);--attente-bord:rgba(154,106,18,.25);
+ --barre-fond:rgba(255,255,255,.74);--barre-ligne:rgba(20,26,28,.1);--barre-texte:#141A1C;--barre-doux:#4A565B;--barre-actif:rgba(20,26,28,.08);--barre-pastille:rgba(20,26,28,.06);--barre-kbd:rgba(20,26,28,.08);--sync:#2F9E5B;
+ --dock-fond:rgba(255,255,255,.82);--dock-texte:#141A1C;--dock-survol:rgba(20,26,28,.07);--dock-prim-f:#141A1C;--dock-prim-t:#F2F5F4;--dock-bord:rgba(20,26,28,.1);--dock-ombre:0 18px 40px -20px rgba(0,0,0,.35);
+ /* Parts du graphique : couleurs des chemises */
+ --p1:#6FA2E0;--p2:#CE9A55;--p3:#6CBF84;--p4:#A493D6;--p5:#D98BB0;--p6:#5FB8B0;--p0:#DDE3E1;
+ width:1240px;height:800px;margin:0 auto;border-radius:14px;overflow:hidden;color:var(--encre);position:relative;isolation:isolate;
+ background-color:var(--c);background-image:var(--lumiere),var(--grain);transition:background-color .3s ease}
+.win{--lumiere:radial-gradient(120% 90% at 8% -12%,rgba(255,255,255,.22),rgba(255,255,255,0) 55%),radial-gradient(90% 80% at 110% 120%,rgba(0,0,0,.22),rgba(0,0,0,0) 60%)}
+.m-neutre{--c:#C5D0D4;--c-t:#E4EBEE;--c-e:#26353C;--c-s:#4F7383;--verre:rgba(255,255,255,.5);--verre-bord:rgba(255,255,255,.7)}
+.win[data-fond="lin"]:not(.nuit){--c:#D6CFC2;--c-t:#EFEAE1;--c-e:#3A3022;--c-s:#7C6C50}
+.win.nuit{--encre:#E8EEEC;--graphite:#9CA8AC;--feuille:#1A2023;--feuille-2:#20272A;--filet-m:#2B3438;--survol:#222A2D;
+ --verre:rgba(0,0,0,.18);--verre-bord:rgba(255,255,255,.1);--verre-fort:rgba(255,255,255,.1);
+ --definitif:#BDB4F5;--definitif-fond:rgba(189,180,245,.08);--definitif-bord:rgba(189,180,245,.25);
+ --ombre-carte:0 1px 0 rgba(255,255,255,.05) inset,0 28px 56px -24px rgba(0,0,0,.7),0 2px 8px rgba(0,0,0,.3);
+ --sur-chemise:#F2F5F4;--ok:#7BD89A;--attente:#E8B85C;--attente-fond:rgba(232,184,92,.08);--attente-bord:rgba(232,184,92,.25);
+ --barre-fond:rgba(16,21,23,.86);--barre-ligne:rgba(255,255,255,.06);--barre-texte:#F2F5F4;--barre-doux:#AEB8BC;--barre-actif:rgba(255,255,255,.1);--barre-pastille:rgba(255,255,255,.08);--barre-kbd:rgba(255,255,255,.1);--sync:#7BD89A;
+ --dock-fond:rgba(16,21,23,.86);--dock-texte:#E6ECEA;--dock-survol:rgba(255,255,255,.1);--dock-prim-f:#F2F5F4;--dock-prim-t:#141A1C;--dock-bord:rgba(255,255,255,.14);--dock-ombre:0 18px 40px -12px rgba(0,0,0,.8);
+ --p1:#86B6F0;--p2:#D9A860;--p3:#86CF9C;--p4:#BDB0F0;--p5:#E9A6C6;--p6:#7FD0C8;--p0:#323B3E}
+.win.nuit{--lumiere:radial-gradient(120% 90% at 8% -12%,rgba(255,255,255,.08),rgba(255,255,255,0) 55%),radial-gradient(90% 80% at 110% 120%,rgba(0,0,0,.35),rgba(0,0,0,0) 60%)}
+.nuit.m-neutre{--c:#1E2629;--c-t:#25323A;--c-e:#D5E1E5;--c-s:#8FB6C6}
+.d-kraft{--dc:#CE9A55;--dt:#F6E7CE;--de:#5A3F14}
+.d-bleu{--dc:#6FA2E0;--dt:#E1ECFA;--de:#1C4273}
+.d-amande{--dc:#6CBF84;--dt:#E1F3E7;--de:#1F5431}
+.nuit .d-kraft{--dc:#D9A860;--dt:#3A2E1C;--de:#F2D6AB}
+.nuit .d-bleu{--dc:#86B6F0;--dt:#1E2F48;--de:#D2E3F8}
+.nuit .d-amande{--dc:#86CF9C;--dt:#1C3827;--de:#CFEDD8}
+
+.barre{position:absolute;inset:0 0 auto 0;height:58px;display:flex;align-items:center;gap:20px;padding:0 18px;z-index:5;
+ background:var(--barre-fond);color:var(--barre-texte);-webkit-backdrop-filter:blur(20px) saturate(1.1);backdrop-filter:blur(20px) saturate(1.1);box-shadow:inset 0 -1px 0 var(--barre-ligne)}
+.lights{display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;display:block}
+.nav{display:flex;gap:4px;font-size:13px;flex:1}
+.nav span{padding:5px 10px;border-radius:8px;color:var(--barre-doux)}
+.nav span.on{color:var(--barre-texte);font-weight:700;background:var(--barre-actif)}
+.nav span b{margin-left:6px;font-size:11px;padding:1px 6px;border-radius:999px;background:var(--barre-kbd);color:var(--barre-texte)}
+.outils{display:flex;gap:8px;font-size:13px;color:var(--barre-doux);align-items:center}
+.pilule{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;background:var(--barre-pastille);box-shadow:inset 0 0 0 1px var(--barre-ligne)}
+.kbd{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--barre-kbd);color:var(--barre-doux)}
+.sync{display:flex;align-items:center;gap:6px;font-size:12px;margin-right:4px}
+.sync i{width:7px;height:7px;border-radius:50%;background:var(--sync)}
+.avatar{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;background:var(--barre-actif);color:var(--barre-texte);box-shadow:inset 0 0 0 1px var(--barre-ligne);flex:none}
+
+.ecran{position:absolute;inset:58px 0 0 0;padding:22px 30px 0;display:grid;grid-template-rows:auto minmax(0,1fr);color:var(--sur-chemise)}
+.ecran-tete{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;padding:0 4px}
+.ecran-tete h2{font-size:26px;line-height:1.15;margin:0;font-weight:800;letter-spacing:-.015em}
+.ecran-tete p{margin:4px 0 0;font-size:13px;opacity:.78}
+.releve{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:999px;font-size:12.5px;background:var(--verre);box-shadow:inset 0 0 0 1px var(--verre-bord);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.releve svg{width:14px;height:14px}
+.pile{position:relative;margin-top:22px;min-height:0}
+.c2{position:absolute;inset:0;border-radius:18px 18px 0 0;transform:translateY(-7px) scaleX(.97);background:var(--verre-fort)}
+.feuille{position:relative;height:100%;border-radius:18px 18px 0 0;background:var(--feuille);box-shadow:var(--ombre-carte);display:grid;grid-template-columns:368px minmax(0,1fr);grid-template-rows:minmax(0,1fr);color:var(--encre);overflow:hidden}
+.feuille>*{min-height:0}
+
+.seg{display:flex;gap:4px;flex-wrap:wrap;margin:12px 0 0}
+.seg button{font-size:12.5px;padding:4px 10px;border-radius:999px;color:var(--graphite);background:var(--feuille-2)}
+.seg button[aria-pressed="true"]{background:var(--encre);color:var(--feuille);font-weight:700}
+.seg button b{margin-left:5px;font-size:11.5px;opacity:.75;font-weight:400}
+/* ====================== Vue du dossier ====================== */
+.win.chemise{--c:#CE9A55;--c-t:#F6E7CE;--c-e:#5A3F14;--c-s:#A9783A;--verre:rgba(255,255,255,.3);--verre-bord:rgba(255,255,255,.45);--verre-fort:rgba(255,255,255,.55)}
+.win.chemise.nuit{--c:#6E5128;--c-t:#3A2E1C;--c-e:#F2D6AB;--c-s:#D9A860;--verre:rgba(0,0,0,.18);--verre-bord:rgba(255,255,255,.1);--verre-fort:rgba(255,255,255,.12)}
+.ongd{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border-radius:8px;background:var(--barre-actif);color:var(--barre-texte);font-weight:700}
+.ongd i{width:8px;height:8px;border-radius:50%;background:#CE9A55}
+.chrono-p{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;background:var(--barre-pastille);box-shadow:inset 0 0 0 1px var(--barre-ligne);font-size:13px;color:var(--barre-texte);white-space:nowrap}
+.chrono-p i{width:9px;height:9px;border-radius:50%;background:#CE9A55;flex:none}
+.chrono-p b{font-weight:800;font-variant-numeric:tabular-nums}
+.ecran.dossier{grid-template-rows:auto minmax(0,1fr);padding-top:24px}
+.dtete{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px;align-items:start}
+.etiq{display:inline-block;padding:9px 16px 11px;border-radius:12px;background:var(--feuille);color:var(--encre);box-shadow:0 8px 20px -14px rgba(0,0,0,.5),0 1px 2px rgba(0,0,0,.08)}
+.etiq .r{font-size:12px;font-weight:700;color:var(--graphite);font-variant-numeric:tabular-nums slashed-zero;font-feature-settings:"zero" 1}
+.etiq h2{margin:1px 0 0;font-size:22px;font-weight:800;letter-spacing:-.01em;line-height:1.2}
+.infos{display:flex;flex-wrap:wrap;gap:12px 28px;margin:14px 0 0 16px}
+.infos dt{font-size:12px;opacity:.72}
+.infos dd{margin:2px 0 0;font-weight:700;font-size:13px}
+.jauge{display:grid;grid-template-columns:auto auto;gap:14px;align-items:center;padding:11px 16px 11px 12px;border-radius:16px;background:var(--verre);box-shadow:inset 0 0 0 1px var(--verre-bord);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.jauge svg{width:44px;height:44px}
+.jauge b{display:block;font-size:13px}
+.jauge span{font-size:12px;opacity:.8}
+.cadre{position:relative;margin:20px 130px 0 0;min-height:0}
+.feuille.d{display:flex;flex-direction:column;border-radius:18px 18px 0 0}
+.inters{position:absolute;right:-130px;top:16px;width:130px;display:flex;flex-direction:column;gap:6px}
+.inter{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:9px 10px 9px 14px;border-radius:0 12px 12px 0;font-size:13px;color:var(--sur-chemise);background:var(--verre);box-shadow:inset 0 0 0 1px var(--verre-bord)}
+.inter em{font-style:normal;font-size:11.5px;padding:0 7px;border-radius:999px;background:var(--verre-fort)}
+.inter.on{margin-left:-2px;font-weight:700;color:var(--encre);background:var(--feuille);box-shadow:12px 10px 24px -18px rgba(0,0,0,.45)}
+.inter.on em{background:var(--feuille-2)}
+.inter.nv{box-shadow:inset 0 0 0 1.5px var(--encre)}
+
+
+.dock{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:2px;padding:6px;border-radius:16px;z-index:4;background:var(--dock-fond);-webkit-backdrop-filter:blur(16px) saturate(1.4);backdrop-filter:blur(16px) saturate(1.4);box-shadow:var(--dock-ombre),inset 0 0 0 1px var(--dock-bord);align-items:center}
+.dock button{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:11px;color:var(--dock-texte);font-size:13px;white-space:nowrap}
+.dock button:hover{background:var(--dock-survol)}
+.dock button.prim{background:var(--dock-prim-f);color:var(--dock-prim-t);font-weight:700}
+.dock button[disabled]{opacity:.4;cursor:not-allowed}
+.dock svg{width:15px;height:15px}
+.dock .nb{padding:0 10px 0 8px;font-size:12.5px;color:var(--dock-texte);opacity:.8;white-space:nowrap}
+.dock button:focus-visible{outline:2px solid var(--dock-texte);outline-offset:1px}
+.kbd2{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--dock-survol);opacity:.85}
+
+.titre2{max-width:1240px;margin:28px auto 8px;font-size:16px;font-weight:800}
+.intro2{max-width:1240px;margin:0 auto 12px;color:var(--doux);font-size:13px}
+.win.extrait{height:auto;padding:26px 30px 30px}
+
+/* ====================== Classeur Documents ====================== */
+.win{--papier:#FFFFFF;--puits:#EEF1F0;--puits-bord:#E1E6E4;--select:#E8EEF0;--drop:rgba(169,120,58,.14);--drop-bord:#A9783A}
+.win.nuit{--papier:#F7F5F0;--puits:#14191B;--puits-bord:#262E31;--select:#253033;--drop:rgba(217,168,96,.16);--drop-bord:#D9A860}
+.cl{flex:1;min-height:0;display:grid;grid-template-columns:236px minmax(0,1fr) 372px;grid-template-rows:auto minmax(0,1fr)}
+.cl-tete{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:14px 18px 12px 20px;border-bottom:1px solid var(--filet-m)}
+.cl-tete h3{margin:0;font-size:17px;font-weight:800}
+.fil{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--graphite);min-width:0;flex:1;overflow:hidden;white-space:nowrap}
+.fil button{padding:3px 6px;border-radius:7px;color:var(--graphite)}
+.fil button:hover{background:var(--survol);color:var(--encre)}
+.fil button[aria-current="location"]{color:var(--encre);font-weight:700}
+.fil svg{width:12px;height:12px;flex:none;opacity:.6}
+.rech-doc{display:flex;align-items:center;gap:7px;height:32px;width:220px;padding:0 10px;border-radius:10px;background:var(--feuille-2);box-shadow:inset 0 0 0 1px var(--filet-m);color:var(--graphite)}
+.rech-doc svg{width:14px;height:14px;flex:none}
+.rech-doc input{flex:1;min-width:0;border:0;background:transparent;outline:0;font-size:13px;color:var(--encre)}
+.rech-doc:focus-within{box-shadow:inset 0 0 0 2px var(--c-s)}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:10px;font-size:12.5px;font-weight:700;background:var(--feuille-2);box-shadow:inset 0 0 0 1px var(--filet-m);white-space:nowrap;color:var(--encre)}
+.btn:hover{background:var(--survol)}
+.btn svg{width:14px;height:14px}
+.btn:focus-visible,.arb button:focus-visible,.lig:focus-visible,.fil button:focus-visible,.ver:focus-visible,.pg button:focus-visible{outline:2px solid var(--c-s);outline-offset:1px}
+
+/* Arborescence : des sous-chemises, comme dans un vrai dossier */
+.arb{border-right:1px solid var(--filet-m);overflow:auto;padding:10px 8px 96px;min-height:0}
+.arb ul{list-style:none;margin:0;padding:0}
+.arb ul ul{padding-left:14px}
+.arb li>div{display:grid;grid-template-columns:16px 18px minmax(0,1fr) auto;align-items:center;gap:4px;border-radius:9px;padding:0 6px 0 2px}
+.arb li>div:hover{background:var(--survol)}
+.arb li>div.sel{background:var(--c-t)}
+.nuit .arb li>div.sel{background:var(--select)}
+.arb li>div.cible{background:var(--drop);box-shadow:inset 0 0 0 1.5px var(--drop-bord)}
+.arb .chev{width:16px;height:28px;display:grid;place-items:center;color:var(--graphite)}
+.arb .chev svg{width:10px;height:10px;transition:transform .12s}
+.arb [aria-expanded="true"]>div .chev svg{transform:rotate(90deg)}
+.arb .sc{width:16px;height:13px;color:var(--dc)}
+.arb .nm{display:block;width:100%;text-align:left;font-size:13px;padding:5px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arb .sel .nm{font-weight:700}
+.arb .nb{font-size:11.5px;color:var(--graphite)}
+.arb .sep{height:1px;background:var(--filet-m);margin:10px 6px}
+.arb .corb .sc{color:var(--graphite)}
+.ren{width:100%;height:26px;border:0;border-radius:6px;padding:0 6px;font:inherit;font-size:13px;background:var(--feuille);box-shadow:inset 0 0 0 2px var(--c-s);outline:0;color:var(--encre)}
+.ren.err{box-shadow:inset 0 0 0 2px var(--attente)}
+.ren-msg{display:block;font-size:11.5px;color:var(--attente);padding:2px 6px 4px 40px}
+
+/* Contenu du dossier choisi */
+.cont{display:flex;flex-direction:column;min-height:0;min-width:0;position:relative}
+.cont-tab{flex:1;overflow:auto;padding:4px 14px 96px;min-height:0}
+.cont.cible{background:var(--drop);box-shadow:inset 0 0 0 2px var(--drop-bord)}
+table.docs{width:100%;border-collapse:collapse;font-size:13px}
+table.docs th{position:sticky;top:0;z-index:1;background:var(--feuille);font-weight:400;font-size:12px;color:var(--graphite);text-align:left;padding:10px 8px 6px;border-bottom:1px solid var(--filet-m);white-space:nowrap}
+table.docs th button{color:var(--graphite);font-size:12px}
+table.docs th button[aria-sort]{color:var(--encre);font-weight:700}
+table.docs th.n,table.docs td.n{text-align:right}
+table.docs td{padding:0 8px;border-bottom:1px solid var(--filet-m);height:38px;white-space:nowrap}
+.cont.cible table.docs th{background:transparent}
+.lig{cursor:default}
+.lig:hover td{background:var(--survol)}
+.lig.sel td{background:var(--c-t)}
+.nuit .lig.sel td{background:var(--select)}
+.lig.glisse td{opacity:.45}
+.nomc{display:flex;align-items:center;gap:10px;min-width:0}
+.nomc .t{overflow:hidden;text-overflow:ellipsis;max-width:330px}
+.fmt{display:inline-grid;place-items:center;min-width:42px;height:20px;padding:0 6px;border-radius:6px;font-size:11px;font-weight:700;background:var(--feuille-2);box-shadow:inset 0 0 0 1px var(--filet-m);color:var(--graphite)}
+.fmt.pdf{color:#9C3B2E}.fmt.word{color:#2B5797}.fmt.excel{color:#1F7246}.fmt.image{color:#6B5BA6}.fmt.mail{color:#A9783A}
+.nuit .fmt.pdf{color:#E59A8E}.nuit .fmt.word{color:#9DBBEA}.nuit .fmt.excel{color:#8ED1A9}.nuit .fmt.image{color:#C4B8F0}.nuit .fmt.mail{color:#D9A860}
+.dossierc .sc{width:18px;height:15px;color:var(--dc);flex:none}
+.etat-env{font-size:11.5px;font-weight:700;color:var(--attente);margin-left:6px}
+.vide-c{padding:40px 24px;color:var(--graphite);max-width:52ch}
+.vide-c b{display:block;color:var(--encre);font-size:14.5px;margin-bottom:4px}
+.dep{margin:12px 14px 0;padding:10px 12px;border-radius:10px;border:1px dashed var(--filet-m);font-size:12.5px;color:var(--graphite);display:flex;gap:8px;align-items:center}
+.dep svg{width:15px;height:15px;flex:none}
+.corb-note{margin:12px 14px 0;padding:10px 12px;border-radius:10px;background:var(--feuille-2);font-size:12.5px;color:var(--graphite)}
+
+/* Aperçu : la page du document, seul élément appuyé de l'écran */
+.ap{border-left:1px solid var(--filet-m);display:flex;flex-direction:column;min-height:0;background:var(--puits)}
+.ap-scene{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:22px 18px 14px}
+.page{width:272px;aspect-ratio:1/1.4142;background:var(--papier);color:#1C1C1C;border-radius:2px;box-shadow:0 1px 1px rgba(0,0,0,.08),0 10px 28px -12px rgba(0,0,0,.45);padding:26px 26px 22px;overflow:hidden;position:relative;font-family:"Source Serif 4",Georgia,serif;font-size:6.6px;line-height:1.5;flex:none;cursor:zoom-in}
+.page:focus-visible{outline:2px solid var(--c-s);outline-offset:3px}
+.page h4{font-size:8px;text-align:center;margin:0 0 2px;font-weight:700;letter-spacing:.02em}
+.page .s{text-align:center;font-size:6.6px;margin:0 0 9px}
+.page p{margin:0 0 5px;text-align:justify;hyphens:auto}
+.page .b{font-weight:700}
+.page .c{text-align:center}
+.page .r{text-align:right}
+.page .i{font-style:italic}
+.page .disp p{padding-left:12px}
+.page .pied{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:5.6px;color:#7A7A7A}
+.page.grand{width:620px;font-size:13.6px;padding:54px 56px 46px;cursor:default}
+.page.grand h4{font-size:16.5px}
+.page.grand .s{font-size:13.6px;margin-bottom:18px}
+.page.grand p{margin-bottom:10px}
+.page.grand .disp p{padding-left:24px}
+.page.grand .pied{font-size:11px;bottom:20px}
+.feuil{width:100%;border-collapse:collapse;font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif;font-size:6.4px;color:#1C1C1C}
+.feuil th,.feuil td{border:1px solid #D7DCDA;padding:2px 3px;text-align:left}
+.feuil th{background:#F1F3F2;font-weight:700;color:#5A6569;text-align:center}
+.feuil td.k{background:#F1F3F2;color:#5A6569;text-align:center;width:12px}
+.page.grand .feuil{font-size:12.5px}
+.page.grand .feuil th,.page.grand .feuil td{padding:5px 7px}
+.page.tableur{padding:0;cursor:zoom-in}
+.page.tableur .onglets-x{position:absolute;bottom:0;left:0;right:0;height:16px;background:#F1F3F2;border-top:1px solid #D7DCDA;display:flex;gap:2px;padding:0 6px;font-family:"Atkinson Hyperlegible Next",sans-serif;font-size:6px;color:#5A6569;align-items:center}
+.page.tableur .onglets-x span{padding:2px 6px;background:#fff;border:1px solid #D7DCDA;border-top:0}
+.page.grand.tableur .onglets-x{height:30px;font-size:11.5px}
+.photo{width:300px;max-width:100%;flex:none;border-radius:4px;overflow:hidden;box-shadow:0 10px 28px -12px rgba(0,0,0,.45);cursor:zoom-in;background:#ccc}
+.photo svg{display:block;width:100%;height:auto}
+.photo.grand{width:720px;cursor:default}
+.mailv{width:330px;flex:none;background:var(--feuille);color:var(--encre);border-radius:10px;box-shadow:0 10px 28px -14px rgba(0,0,0,.4),inset 0 0 0 1px var(--filet-m);padding:14px 16px;font-size:12.5px;line-height:1.5}
+.mailv .o{font-weight:800;font-size:14px;margin:0 0 8px}
+.mailv dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0 0 10px;font-size:12px}
+.mailv dt{color:var(--graphite)}
+.mailv dd{margin:0}
+.mailv p{margin:0 0 8px}
+.mailv .pj{display:flex;gap:8px;align-items:center;padding:7px 9px;border-radius:9px;background:var(--feuille-2);font-size:12px;margin-top:4px}
+.textev{width:300px;flex:none;background:var(--feuille);color:var(--encre);border-radius:6px;box-shadow:inset 0 0 0 1px var(--filet-m);padding:16px 18px;font-size:12.5px;line-height:1.55;white-space:pre-wrap}
+.sansap{margin:auto 0;text-align:center;color:var(--graphite);max-width:300px;padding:20px 0}
+.sansap .grosfmt{display:inline-grid;place-items:center;width:84px;height:104px;border-radius:8px;background:var(--feuille);box-shadow:inset 0 0 0 1px var(--puits-bord);font-weight:800;font-size:15px;color:var(--graphite);margin-bottom:14px}
+.sansap b{display:block;color:var(--encre);font-size:14px;margin-bottom:4px}
+.sansap p{margin:0 0 14px;font-size:12.5px}
+.rendu{display:flex;gap:7px;align-items:flex-start;max-width:300px;margin:12px 0 0;font-size:11.5px;color:var(--graphite);line-height:1.45}
+.rendu svg{width:13px;height:13px;flex:none;margin-top:1px}
+.pg{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12px;color:var(--graphite)}
+.pg button{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--feuille);box-shadow:inset 0 0 0 1px var(--puits-bord);color:var(--encre)}
+.pg button[disabled]{opacity:.35}
+.pg svg{width:11px;height:11px}
+.ap-info{background:var(--feuille);border-top:1px solid var(--filet-m);padding:12px 16px 14px;max-height:52%;overflow:auto;flex:none}
+.ap-info h4{margin:0;font-size:14px;font-weight:800;line-height:1.3;word-break:break-word}
+.ap-info .m{font-size:12px;color:var(--graphite);margin:2px 0 10px}
+.ap-act{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.vcur{display:flex;align-items:center;gap:8px;font-size:12.5px;flex-wrap:wrap}
+.vcur .sc2{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--definitif);font-weight:700}
+.vcur .sc2 svg{width:11px;height:11px}
+.vcur .lien{margin-left:auto;font-size:12px;font-weight:700;color:var(--encre);text-decoration:underline;text-decoration-color:var(--filet-m);text-underline-offset:3px}
+.vcur .lien:focus-visible{outline:2px solid var(--c-s);outline-offset:2px}
+.vers{margin-top:8px}
+.vers{display:flex;flex-direction:column;gap:2px}
+.vers-t{font-size:12px;color:var(--graphite);font-weight:700;margin:0 0 4px}
+.ver{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border-radius:9px;font-size:12.5px;text-align:left;width:100%}
+.ver:hover{background:var(--survol)}
+.ver.on{background:var(--feuille-2);box-shadow:inset 0 0 0 1px var(--filet-m)}
+.ver b{font-variant-numeric:tabular-nums}
+.ver small{font-size:11.5px;color:var(--graphite)}
+.ver .sc2{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--definitif);font-weight:700}
+.ver .sc2 svg{width:11px;height:11px}
+.ap-vide{margin:auto;text-align:center;color:var(--graphite);max-width:260px;font-size:12.5px}
+.ap-vide b{display:block;color:var(--encre);font-size:14px;margin-bottom:4px}
+
+/* Agrandissement */
+.loupe{position:absolute;inset:0;z-index:8;background:rgba(14,18,19,.55);display:flex;flex-direction:column;align-items:center;padding:20px 0 0;animation:apparait .16s ease-out}
+.loupe-barre{display:flex;align-items:center;gap:12px;width:720px;color:#F2F5F4;font-size:13px;margin-bottom:12px}
+.loupe-barre b{flex:1;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.loupe-barre button{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:10px;background:rgba(255,255,255,.14);color:#F2F5F4;font-weight:700;font-size:12.5px}
+.loupe-barre svg{width:14px;height:14px}
+.loupe-barre button:focus-visible{outline:2px solid #F2F5F4;outline-offset:1px}
+.loupe-scene{flex:1;overflow:auto;width:100%;display:flex;flex-direction:column;align-items:center;gap:18px;padding:0 0 30px}
+.loupe .page.grand{animation:agrandit .22s cubic-bezier(.2,.8,.2,1)}
+@keyframes apparait{from{opacity:0}to{opacity:1}}
+@keyframes agrandit{from{transform:scale(.6);opacity:.4}to{transform:none;opacity:1}}
+
+/* Avis et état hors ligne */
+.avis{position:absolute;left:50%;bottom:78px;transform:translateX(-50%);z-index:9;padding:8px 14px;border-radius:10px;background:var(--encre);color:var(--feuille);font-size:12.5px;font-weight:700;box-shadow:0 12px 30px -12px rgba(0,0,0,.5);max-width:80%;text-align:center}
+.hl{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--attente);font-weight:700}
+.hl i{width:7px;height:7px;border-radius:50%;background:var(--attente)}
+
+/* Réglages : modèles d'arborescence */
+.win.reg{height:auto;padding:0}
+.reg .barre{position:relative}
+.reg-corps{display:grid;grid-template-columns:220px minmax(0,1fr);gap:0;margin:22px 30px 30px;border-radius:18px;background:var(--feuille);color:var(--encre);box-shadow:var(--ombre-carte);overflow:hidden;min-height:470px}
+.reg-nav{background:var(--feuille-2);border-right:1px solid var(--filet-m);padding:16px 10px}
+.reg-nav p{font-size:12px;color:var(--graphite);margin:4px 8px 6px;font-weight:700}
+.reg-nav button{display:block;width:100%;text-align:left;padding:7px 10px;border-radius:9px;font-size:13px;color:var(--graphite)}
+.reg-nav button.on{background:var(--feuille);color:var(--encre);font-weight:700;box-shadow:inset 0 0 0 1px var(--filet-m)}
+.reg-p{padding:20px 26px 26px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-content:start}
+.reg-p>header{grid-column:1/-1}
+.reg-p h3{margin:0;font-size:18px;font-weight:800}
+.reg-p header p{margin:4px 0 0;font-size:13px;color:var(--graphite);max-width:70ch}
+.mods{display:flex;flex-direction:column;gap:4px}
+.mod{display:block;width:100%;text-align:left;padding:9px 11px;border-radius:11px;font-size:13px;box-shadow:inset 0 0 0 1px var(--filet-m)}
+.mod small{display:block;font-size:12px;color:var(--graphite);margin-top:1px}
+.mod.on{background:var(--c-t);box-shadow:inset 0 0 0 1.5px var(--c-s);font-weight:700}
+.nuit .mod.on{background:var(--select)}
+.mod:focus-visible,.ed-l button:focus-visible{outline:2px solid var(--c-s);outline-offset:1px}
+.edit h4{margin:0 0 8px;font-size:14px}
+.ed-l{list-style:none;margin:0;padding:0;border-radius:12px;box-shadow:inset 0 0 0 1px var(--filet-m);padding:6px}
+.ed-l li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:34px;padding:0 6px;border-radius:9px}
+.ed-l li:hover{background:var(--survol)}
+.ed-l li .sc{width:16px;height:13px;color:var(--dc)}
+.ed-l li .t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-l li .t em{font-style:normal;font-size:11.5px;color:var(--definitif);font-weight:700;margin-left:8px}
+.ed-l .ops{display:flex;gap:2px;opacity:0}
+.ed-l li:hover .ops,.ed-l li:focus-within .ops{opacity:1}
+.ed-l .ops button{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--graphite)}
+.ed-l .ops button:hover{background:var(--feuille);color:var(--encre);box-shadow:inset 0 0 0 1px var(--filet-m)}
+.ed-l .ops svg{width:13px;height:13px}
+.ed-pied{display:flex;gap:8px;margin-top:10px}
+.regles{margin-top:16px;display:grid;gap:10px}
+.regle{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;align-items:center;font-size:13px}
+.regle small{display:block;font-size:12px;color:var(--graphite)}
+.regle select{height:34px;border:0;border-radius:10px;padding:0 10px;background:var(--feuille);box-shadow:inset 0 0 0 1px var(--filet-m);font:inherit;font-size:13px;color:var(--encre)}
+.note-reg{display:flex;gap:8px;align-items:flex-start;margin-top:16px;padding:10px 12px;border-radius:10px;background:var(--definitif-fond);box-shadow:inset 0 0 0 1px var(--definitif-bord);font-size:12.5px;max-width:72ch}
+.note-reg svg{width:15px;height:15px;color:var(--definitif);flex:none;margin-top:1px}
+@media (prefers-reduced-motion:reduce){.loupe,.loupe .page.grand{animation:none}.arb .chev svg{transition:none}}
+
+/* La barre d'actions et les avis se centrent sur la colonne du contenu */
+#feuille .dock,#feuille .avis{left:calc(236px + (100% - 236px - 372px) / 2)}
+
+</style>
+</head>
+<body>
+<div class="tete">
+  <h1>Classeur Documents, proposition</h1>
+  <div class="choix" role="group" aria-label="Apparence de la maquette">
+    <button data-t="jour" aria-pressed="true">Jour</button>
+    <button data-t="nuit" aria-pressed="false">Nuit</button>
+  </div>
+  <div class="choix" role="group" aria-label="Connexion simulée">
+    <button data-co="en" aria-pressed="true">En ligne</button>
+    <button data-co="hors" aria-pressed="false">Hors ligne</button>
+  </div>
+  <span style="color:var(--doux);font-size:13px">Ouvrez les sous-chemises, cliquez un document, glissez-le vers un autre dossier, renommez avec F2 ou un double-clic dans l’arborescence, déposez des fichiers de votre ordinateur sur la liste.</span>
+</div>
+<div class="intro"><p>Nouvel intercalaire « Documents » dans la vue du dossier. À gauche, les sous-chemises du dossier, que l'on crée, renomme et déplace à son gré ; au centre, le contenu de la sous-chemise ouverte ; à droite, l'aperçu du document choisi, quel que soit son format, avec ses versions. Le classeur part du modèle d'arborescence du type de dossier, réglé une fois pour tout le cabinet. Rien n'est jamais effacé : une suppression passe par la corbeille du dossier, qui fait partie de l'export.</p></div>
+<div class="scene">
+<section class="win chemise d-kraft" id="win" aria-label="Maquette de l'intercalaire Documents">
+  <div class="barre">
+    <div class="lights" aria-hidden="true"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+    <nav class="nav"><span>La journée</span><span>Dossiers</span><span>Contacts</span><span>Mails<b>2</b></span><span>Agenda</span><span>Facturation</span><span class="ongd"><i></i>2026-042 Les Tilleuls</span></nav>
+    <div class="outils">
+      <span id="etat-co" class="sync"><i></i>Synchronisé</span>
+      <span class="pilule">Rechercher <span class="kbd">Ctrl K</span></span>
+      <span class="avatar">JM</span>
+    </div>
+  </div>
+  <div class="ecran dossier">
+    <div class="dtete">
+      <div>
+        <div class="etiq"><div class="r">2026-042</div><h2>SCI Les Tilleuls c/ Banque Rhodanienne</h2></div>
+        <dl class="infos">
+          <div><dt>Juridiction</dt><dd>Cour d'appel de Lyon, 1re chambre civile</dd></div>
+          <div><dt>RG</dt><dd>26/04417</dd></div>
+          <div><dt>Client</dt><dd>SCI Les Tilleuls</dd></div>
+          <div><dt>Adversaire</dt><dd>Banque Rhodanienne</dd></div>
+          <div><dt>Type</dt><dd>Contentieux</dd></div>
+        </dl>
+      </div>
+      <div class="jauge"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="5"/><circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-dasharray="102 113" transform="rotate(-90 22 22)"/></svg><div><b>9 jours</b><span>Conclusions d'appelant, 14 octobre</span></div></div>
+    </div>
+    <div class="cadre">
+      <div class="feuille d" id="feuille">
+        <div class="cl" id="cl">
+          <div class="cl-tete">
+            <h3>Documents</h3>
+            <nav class="fil" id="fil" aria-label="Emplacement"></nav>
+            <label class="rech-doc"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><input id="q" type="search" placeholder="Chercher dans ce dossier" aria-label="Chercher un document dans ce dossier"></label>
+          </div>
+          <div class="arb" id="arb" role="tree" aria-label="Sous-chemises du dossier"></div>
+          <div class="cont" id="cont"></div>
+          <aside class="ap" id="ap" aria-label="Aperçu"></aside>
+        </div>
+        <div class="dock" id="dock">
+          <button class="prim" id="b-nv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v4M6 9h4"/></svg>Nouvelle sous-chemise</button>
+          <button id="b-imp"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 10v2A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>Importer</button>
+          <button id="b-mod"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8.5h4M6 11h4"/></svg>Depuis un modèle</button>
+          <input type="file" id="fichiers" multiple hidden>
+        </div>
+      </div>
+      <div class="inters" role="tablist" aria-label="Intercalaires">
+        <span class="inter">Chrono<em id="nb-chrono">24</em></span><span class="inter">Procédure<em>6</em></span><span class="inter on" role="tab" aria-selected="true">Documents<em id="nb-docs">0</em></span><span class="inter">Mails<em>11</em></span><span class="inter">Diligences<em>6</em></span><span class="inter">Factures<em>1</em></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<h2 class="titre2">Réglages : modèles d'arborescence</h2>
+<p class="intro2">Le cabinet règle une fois l'arborescence de départ de chaque type de dossier. Un nouveau dossier la reçoit à sa création ; un dossier existant ne change jamais quand on modifie un modèle.</p>
+<section class="win m-neutre reg d-kraft" id="win2" data-fond="lin" aria-label="Maquette des réglages des modèles d'arborescence">
+  <div class="barre">
+    <div class="lights" aria-hidden="true"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+    <nav class="nav"><span>La journée</span><span>Dossiers</span><span>Contacts</span><span>Mails</span><span>Agenda</span><span>Facturation</span></nav>
+    <div class="outils"><span class="pilule">Réglages</span><span class="avatar">JM</span></div>
+  </div>
+  <div class="reg-corps">
+    <nav class="reg-nav" aria-label="Sections des réglages">
+      <p>Cabinet</p>
+      <button>Identité du cabinet</button><button>Utilisateurs</button><button>Qualités des intervenants</button><button>Référence de dossier</button>
+      <p>Dossiers</p>
+      <button>Types de dossier</button><button class="on" aria-current="page">Modèles d'arborescence</button><button>Intercalaires</button>
+      <p>Facturation</p>
+      <button>Taux et TVA</button><button>Types de diligence</button>
+    </nav>
+    <div class="reg-p" id="regp"></div>
+  </div>
+</section>
+
+<p class="note">Maquette statique, données fictives, cohérentes avec les maquettes Dossiers et Diligences (dossier 2026-042). Attendu dans l'app : une sous-chemise vide ou non se renomme et se déplace, jamais dans sa propre descendance ; deux éléments de même nom ne coexistent pas dans une sous-chemise ; un document glissé garde ses versions ; une suppression envoie à la corbeille du dossier, d'où l'on restaure, et la corbeille est exportée ; l'aperçu des documents Word, Excel et PowerPoint est le PDF produit par l'instance au scellement de chaque version, conservé avec elle ; PDF, images, texte et mails s'affichent nativement ; tout autre format s'ouvre avec l'application de l'ordinateur ; hors ligne, ce qui est déjà sur le poste reste visible et les fichiers importés attendent la reconnexion. Les documents montrés dans l'aperçu sont des textes de démonstration composés pour la maquette.</p>
+</div>
+
+<script>
+function svgUrl(s){return 'url("data:image/svg+xml,'+encodeURIComponent(s)+'")'}
+document.documentElement.style.setProperty('--grain',svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.95' numOctaves='3' seed='4' stitchTiles='stitch'/><feColorMatrix type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .3 0 0 0 -.1'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>`));
+const S=(p,w)=>`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="${w||1.7}" aria-hidden="true">${p}</svg>`;
+const ic={
+ chev:S('<path d="m6 3.5 4.5 4.5L6 12.5"/>',2),
+ sc:'<svg viewBox="0 0 18 15" aria-hidden="true"><path d="M1 3a1.5 1.5 0 0 1 1.5-1.5h4.2l1.6 1.8h7.2A1.5 1.5 0 0 1 17 4.8v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 1 12.8z" fill="currentColor"/><path d="M1 5.6h16" stroke="rgba(0,0,0,.18)" stroke-width="1"/></svg>',
+ corb:S('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>'),
+ info:S('<circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5.2v.2"/>'),
+ depot:S('<path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 10v2A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5v-2"/>'),
+ loupe:S('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3M5 7h4M7 5v4"/>'),
+ ouvrir:S('<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3A1.5 1.5 0 0 1 10.5 14h-7A1.5 1.5 0 0 1 2 12.5v-7A1.5 1.5 0 0 1 3.5 4h3"/>'),
+ sceau:S('<path d="M8 1.8 13 4v4c0 3-2.2 5.2-5 6.2C5.2 13.2 3 11 3 8V4z"/><path d="m5.8 8 1.6 1.6L10.4 6.6"/>'),
+ restaure:S('<path d="M3 8a5 5 0 1 0 1.5-3.6M3 2.5v2.8h2.8"/>'),
+ g:S('<path d="m10 3.5-4.5 4.5L10 12.5"/>',2),d:S('<path d="m6 3.5 4.5 4.5L6 12.5"/>',2),
+ plus:S('<path d="M8 3v10M3 8h10"/>',1.9),haut:S('<path d="m4 10 4-4 4 4"/>',1.9),bas:S('<path d="m4 6 4 4 4-4"/>',1.9),
+ crayon:S('<path d="M10.5 2.5 13.5 5.5 6 13H3v-3z"/>'),croix:S('<path d="m4 4 8 8M12 4l-8 8"/>',1.9)
+};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MC=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'],MN=['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+const dj=(y,m,d)=>new Date(y,m,d);const AUJ=dj(2026,9,5);
+const court=d=>{const n=Math.round((AUJ-new Date(d.getFullYear(),d.getMonth(),d.getDate()))/864e5);if(n===0)return "Aujourd'hui";if(n===1)return 'Hier';return `${d.getDate()}${d.getDate()===1?'er':''} ${MC[d.getMonth()]}${d.getFullYear()!==2026?' '+d.getFullYear():''}`};
+const long=d=>`${d.getDate()}${d.getDate()===1?'er':''} ${MN[d.getMonth()]} ${d.getFullYear()}`;
+const taille=o=>o<1024?o+' o':o<1048576?Math.round(o/1024)+' Ko':(o/1048576).toFixed(1).replace('.',',')+' Mo';
+const FMT={pdf:'PDF',word:'Word',excel:'Excel',image:'Image',mail:'Mail',texte:'Texte',autre:''};
+const QUI={JM:'Me Julien Marchal',CR:'Me Camille Roux',AS:'Anaïs Simon'};
+function fmtDe(nom){const e=(nom.split('.').pop()||'').toLowerCase();
+ if(e==='pdf')return 'pdf';if(['doc','docx','odt','rtf'].includes(e))return 'word';if(['xls','xlsx','ods','csv'].includes(e))return 'excel';
+ if(['jpg','jpeg','png','gif','webp','heic'].includes(e))return 'image';if(['eml','msg'].includes(e))return 'mail';if(['txt','md'].includes(e))return 'texte';return 'autre'}
+
+/* ---------- Données du dossier 2026-042 ---------- */
+let nid=100;const N={};
+let ordre=0;const dir=(id,nom,parent)=>N[id]={id,type:'dir',nom,parent,cree:dj(2026,6,14),ordre:ordre++};
+const fic=(id,nom,parent,o)=>N[id]=Object.assign({id,type:'file',nom,parent,fmt:fmtDe(nom),cache:true,etat:''},o);
+const V=(n,d,by,s)=>({n,d,by,scel:s!==false});
+dir('r','Documents',null);
+dir('p','Procédure','r');dir('p1','Première instance','p');dir('p2','Appel','p');
+dir('pi','Pièces','r');dir('co','Correspondance','r');dir('co1','Courriers envoyés','co');dir('co2','Pièces jointes reçues','co');
+dir('fa','Facturation','r');dir('no','Notes internes','r');
+fic('f1','Assignation du 9 novembre 2023.pdf','p1',{o:221184,doc:'assignation',vers:[V(1,dj(2023,10,9),'JM')]});
+fic('f2','Jugement du 12 juin 2026.pdf','p1',{o:401408,doc:'jugement',vers:[V(1,dj(2026,5,13),'AS')]});
+fic('f3','Déclaration d’appel du 14 juillet 2026.pdf','p2',{o:188416,doc:'declaration',pages:2,vers:[V(1,dj(2026,6,14),'JM')]});
+fic('f4','Conclusions d’appelant n° 1 (projet).docx','p2',{o:96256,doc:'conclusions',cache:false,vers:[V(3,dj(2026,9,2),'JM'),V(2,dj(2026,8,30),'JM'),V(1,dj(2026,8,24),'CR')]});
+fic('f5','Bordereau de communication de pièces.xlsx','p2',{o:18432,doc:'bordereau',cache:false,vers:[V(2,dj(2026,9,2),'JM'),V(1,dj(2026,8,24),'JM')]});
+fic('f6','Pièce n° 1, offre de prêt du 3 mars 2019.pdf','pi',{o:1153434,doc:'offre',vers:[V(1,dj(2023,9,20),'AS')]});
+fic('f7','Pièce n° 2, tableau d’amortissement.xlsx','pi',{o:41984,doc:'amortissement',vers:[V(1,dj(2023,9,20),'AS')]});
+fic('f8','Pièce n° 3, photographie du local.jpg','pi',{o:2516582,doc:'photo',vers:[V(1,dj(2023,9,20),'AS')]});
+fic('f9','Pièce n° 4, mise en demeure du 2 février 2023.pdf','pi',{o:135168,doc:'misedemeure',vers:[V(1,dj(2023,9,20),'AS')]});
+fic('f10','Plans du local (architecte).dwg','pi',{o:5872025,doc:'plans',vers:[V(1,dj(2023,9,21),'AS')]});
+fic('f11','Lettre à la cliente du 30 septembre 2026.docx','co1',{o:38912,doc:'lettre',vers:[V(1,dj(2026,8,30),'JM')]});
+fic('f12','Constitution de Me Vasseur pour l’intimée.pdf','co2',{o:90112,doc:'constitution',origine:'Classée depuis un mail du 2 septembre',vers:[V(1,dj(2026,8,2),'JM')]});
+fic('f13','Mail de la cliente du 28 septembre 2026.eml','co',{o:24576,doc:'mail',vers:[V(1,dj(2026,8,28),'JM')]});
+fic('f14','Convention d’honoraires signée.pdf','fa',{o:247808,doc:'convention',vers:[V(1,dj(2026,6,10),'JM')]});
+fic('f15','Points pour l’audience.md','no',{o:1290,doc:'notes',vers:[V(4,dj(2026,9,3),'JM',false),V(3,dj(2026,8,28),'JM',false)]});
+fic('f16','Conclusions d’appelant (projet v1), copie.docx','p2',{o:91136,doc:'conclusions',corb:true,supprime:dj(2026,8,25),parSupp:'CR',vers:[V(1,dj(2026,8,24),'CR')]});
+Object.values(N).forEach(n=>{if(n.type==='file')n.date=n.vers[0].d;});
+
+let st={dir:'p2',sel:'f4',ouverts:new Set(['r','p','p2']),tri:'nom',q:'',corb:false,ren:null,renErr:'',ver:{},page:1,loupe:false,hors:false,avis:''};
+const enfants=id=>Object.values(N).filter(n=>n.parent===id&&!n.corb);
+const dossiers=id=>enfants(id).filter(n=>n.type==='dir').sort((a,b)=>a.ordre-b.ordre);
+const corbeille=()=>Object.values(N).filter(n=>n.corb&&!n.corbSuit);
+const fichiersSous=id=>{let t=0;for(const n of enfants(id)){t+=n.type==='file'?1:fichiersSous(n.id)}return t};
+const chemin=id=>{const c=[];let n=N[id];while(n){c.unshift(n);n=N[n.parent]}return c};
+const descendDe=(id,anc)=>{let n=N[id];while(n){if(n.id===anc)return true;n=N[n.parent]}return false};
+function avis(t){st.avis=t;rendreAvis();clearTimeout(window._av);window._av=setTimeout(()=>{st.avis='';rendreAvis()},3200)}
+function rendreAvis(){let a=document.getElementById('avis');if(!st.avis){a&&a.remove();return}if(!a){a=document.createElement('div');a.id='avis';a.className='avis';a.setAttribute('role','status');document.getElementById('feuille').appendChild(a)}a.textContent=st.avis}
+
+/* ---------- Arborescence ---------- */
+function ligneArb(n,niv){
+ const subs=dossiers(n.id),ouvert=st.ouverts.has(n.id),sel=!st.corb&&st.dir===n.id&&!st.q;
+ const nb=fichiersSous(n.id);
+ let tete;
+ if(st.ren===n.id&&st.renLieu==='arb'){tete=`<input class="ren${st.renErr?' err':''}" id="ren" value="${esc(n.nom)}" aria-label="Nom de la sous-chemise" aria-invalid="${!!st.renErr}">`}
+ else tete=`<button class="nm" data-dir="${n.id}" tabindex="${sel?0:-1}">${esc(n.nom)}</button>`;
+ let h=`<li role="treeitem" aria-level="${niv}" aria-selected="${sel}" ${subs.length?`aria-expanded="${ouvert}"`:''} data-arbre="${n.id}">
+  <div class="${sel?'sel':''}" data-cible="${n.id}"><span class="chev" data-bascule="${n.id}">${subs.length?ic.chev:''}</span><span class="sc">${ic.sc}</span>${tete}<span class="nb">${nb||''}</span></div>
+  ${st.ren===n.id&&st.renLieu==='arb'&&st.renErr?`<span class="ren-msg" role="alert">${esc(st.renErr)}</span>`:''}`;
+ if(subs.length&&ouvert)h+=`<ul role="group">${subs.map(s=>ligneArb(s,niv+1)).join('')}</ul>`;
+ return h+'</li>';
+}
+function rendreArb(){
+ const racine=N.r;const nbC=corbeille().length;
+ document.getElementById('arb').innerHTML=`<ul>${ligneArb(racine,1)}</ul><div class="sep"></div>
+ <ul><li role="treeitem" aria-level="1" aria-selected="${st.corb}" class="corb"><div class="${st.corb?'sel':''}"><span class="chev"></span><span class="sc">${ic.corb}</span><button class="nm" data-corb="1" tabindex="-1">Corbeille</button><span class="nb">${nbC||''}</span></div></li></ul>`;
+ if(st.ren&&st.renLieu==='arb'){const i=document.getElementById('ren');if(i){i.focus();i.select()}}
+}
+
+/* ---------- Fil d'Ariane ---------- */
+function rendreFil(){
+ const f=document.getElementById('fil');
+ if(st.q){f.innerHTML=`<span>Résultats dans tout le dossier pour « ${esc(st.q)} »</span>`;return}
+ if(st.corb){f.innerHTML=`<button data-dir="r">Documents</button>${ic.d}<button aria-current="location">Corbeille</button>`;return}
+ const c=chemin(st.dir);f.innerHTML=c.map((n,i)=>`${i?ic.d:''}<button data-dir="${n.id}" ${i===c.length-1?'aria-current="location"':''}>${esc(n.nom)}</button>`).join('');
+}
+
+/* ---------- Contenu ---------- */
+function ligneCont(n,avecChemin){
+ const sel=st.sel===n.id;
+ if(n.type==='dir'){
+  const nb=fichiersSous(n.id);
+  return `<tr class="lig${sel?' sel':''}" tabindex="0" draggable="true" data-ligne="${n.id}" data-cible="${n.id}" aria-selected="${sel}">
+   <td><span class="nomc dossierc"><span class="sc">${ic.sc}</span>${st.ren===n.id&&st.renLieu==='cont'?renInput(n):`<span class="t">${esc(n.nom)}</span>`}</span></td><td></td><td class="n">${nb?nb+' document'+(nb>1?'s':''):'Vide'}</td></tr>`;
+ }
+ const ch=avecChemin?`<small style="display:block;color:var(--graphite);font-size:11.5px">${esc(chemin(n.parent).slice(1).map(x=>x.nom).join(' / ')||'Documents')}</small>`:'';
+ return `<tr class="lig${sel?' sel':''}" tabindex="0" draggable="${!n.corb}" data-ligne="${n.id}" aria-selected="${sel}">
+  <td><span class="nomc"><span class="fmt ${n.fmt}">${FMT[n.fmt]||(n.nom.split('.').pop()||'').toUpperCase()}</span>${st.ren===n.id&&st.renLieu==='cont'?renInput(n):`<span class="t">${esc(n.nom.replace(/\.[^.]+$/,''))}${ch}</span>`}${n.etat==='attente'?'<span class="etat-env">En attente d’envoi</span>':''}</span></td>
+  <td>${n.corb?court(n.supprime)+', '+QUI[n.parSupp]:court(n.date)}</td><td class="n">${n.corb?`<button class="btn" data-restaure="${n.id}">${ic.restaure}Restaurer</button>`:taille(n.o)}</td></tr>`;
+}
+function renInput(n){const base=n.type==='file'?n.nom.replace(/\.[^.]+$/,''):n.nom;return `<span style="flex:1;min-width:0"><input class="ren${st.renErr?' err':''}" id="ren" value="${esc(base)}" aria-label="Nouveau nom" aria-invalid="${!!st.renErr}">${st.renErr?`<span class="ren-msg" style="padding-left:6px" role="alert">${esc(st.renErr)}</span>`:''}</span>`}
+function trier(l){const d=l.filter(n=>n.type==='dir').sort((a,b)=>a.ordre-b.ordre);
+ const f=l.filter(n=>n.type==='file').sort((a,b)=>st.tri==='date'?b.date-a.date:a.nom.localeCompare(b.nom,'fr',{numeric:true}));return d.concat(f)}
+function rendreCont(){
+ const c=document.getElementById('cont');let liste,tete2='Ajouté par',vide='';
+ if(st.q){const q=st.q.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  liste=Object.values(N).filter(n=>n.type==='file'&&!n.corb&&n.nom.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().includes(q));
+  liste=trier(liste);vide=`<div class="vide-c"><b>Aucun document ne correspond</b>Vérifiez l’orthographe, ou cherchez dans tout le cabinet avec Ctrl K.</div>`}
+ else if(st.corb){liste=corbeille();tete2='Supprimé';vide=`<div class="vide-c"><b>La corbeille est vide</b>Ce que vous supprimez dans ce dossier arrive ici. Rien n’en sort sans votre geste, et elle est exportée avec le dossier.</div>`}
+ else{liste=trier(enfants(st.dir));vide=`<div class="vide-c"><b>Cette sous-chemise est vide</b>Glissez-y des fichiers depuis votre ordinateur, ou importez-les avec la barre du bas.</div>`}
+ let h='';
+ if(st.corb)h+=`<div class="corb-note">Les éléments supprimés restent dans la corbeille du dossier et partent avec son export. Restaurer un document le remet dans sa sous-chemise d’origine.</div>`;
+ h+=`<div class="cont-tab">`;
+ if(!liste.length)h+=vide;
+ else h+=`<table class="docs" aria-label="Contenu"><thead><tr><th><button data-tri="nom" ${st.tri==='nom'?'aria-sort="ascending"':''}>Nom</button></th><th><button data-tri="date" ${st.tri==='date'?'aria-sort="descending"':''}>${st.corb?'Supprimé':'Modifié'}</button></th><th class="n">${st.corb?'':'Taille'}</th></tr></thead><tbody>${liste.map(n=>ligneCont(n,!!st.q)).join('')}</tbody></table>`;
+ if(!st.corb&&!st.q)h+=`<div class="dep">${ic.depot}Déposez ici des fichiers de votre ordinateur : ils rejoignent « ${esc(N[st.dir].nom)} », version 1 scellée.</div>`;
+ h+='</div>';
+ c.innerHTML=h;
+ if(st.ren&&st.renLieu==='cont'){const i=document.querySelector('#cont #ren');if(i){i.focus();i.select()}}
+}
+
+/* ---------- Aperçu ---------- */
+const pagesDoc={
+ declaration:[`<h4>COUR D’APPEL DE LYON</h4><p class="s">Déclaration d’appel</p>
+  <p><span class="b">Appelante :</span> la société SCI Les Tilleuls, société civile immobilière au capital de 1 000 €, immatriculée au registre du commerce et des sociétés de Lyon sous le numéro 532 418 902, dont le siège social est situé 12 rue des Tilleuls, 69006 Lyon, prise en la personne de sa gérante en exercice, domiciliée en cette qualité audit siège,</p>
+  <p>ayant pour avocat Me Julien Marchal, avocat au barreau de Lyon.</p>
+  <p><span class="b">Intimée :</span> la société Banque Rhodanienne, société anonyme au capital de 84 000 000 €, immatriculée au registre du commerce et des sociétés de Lyon sous le numéro 552 100 554, dont le siège social est situé 2 place de la Bourse, 69002 Lyon.</p>
+  <p><span class="b">Décision attaquée :</span> jugement rendu le 12 juin 2026 par le tribunal judiciaire de Lyon, 4e chambre civile, RG 23/06118, signifié le 2 juillet 2026.</p>
+  <p><span class="b">Objet de l’appel :</span> l’appel tend à la réformation ou à l’annulation du jugement en ce qu’il a :</p>
+  <div class="disp"><p>débouté la SCI Les Tilleuls de sa demande de dommages et intérêts fondée sur le manquement de la banque à son devoir de mise en garde ;</p><p>condamné la SCI Les Tilleuls à payer à la Banque Rhodanienne la somme de 186 420,37 € au titre du solde du prêt, avec intérêts au taux contractuel ;</p><p>condamné la SCI Les Tilleuls aux dépens et au paiement d’une somme de 3 000 € au titre de l’article 700 du code de procédure civile.</p></div>`,
+  `<p>L’appelante critique en outre le jugement en ce qu’il a écarté la déchéance du droit aux intérêts, faute pour la banque d’avoir respecté le délai de réflexion prévu par le code de la consommation lors de l’émission de l’offre du 3 mars 2019.</p>
+  <p>Pièces jointes à la déclaration : copie du jugement attaqué et de sa signification.</p>
+  <p class="r">Fait à Lyon, le 14 juillet 2026</p><p class="r i">Me Julien Marchal</p>`],
+ jugement:[`<h4>TRIBUNAL JUDICIAIRE DE LYON</h4><p class="s">4e chambre civile, jugement du 12 juin 2026, RG 23/06118</p>
+  <p><span class="b">Demanderesse :</span> SCI Les Tilleuls, représentée par Me Julien Marchal.</p><p><span class="b">Défenderesse :</span> Banque Rhodanienne, représentée par Me Clément Vasseur.</p>
+  <p class="c b">Exposé du litige</p><p>Par acte du 9 novembre 2023, la SCI Les Tilleuls a fait assigner la Banque Rhodanienne en responsabilité, lui reprochant un manquement à son devoir de mise en garde lors de l’octroi d’un prêt de 240 000 € destiné à l’acquisition d’un local commercial.</p>
+  <p class="c b">Motifs</p><p>Il résulte des pièces produites que l’emprunteur, société civile immobilière dont la gérante exerce la profession d’agent immobilier, doit être regardé comme un emprunteur averti, de sorte que la banque n’était tenue d’aucun devoir de mise en garde à son égard.</p>
+  <p class="c b">Par ces motifs</p><div class="disp"><p>Déboute la SCI Les Tilleuls de l’ensemble de ses demandes ;</p><p>La condamne à payer à la Banque Rhodanienne la somme de 186 420,37 € ;</p><p>La condamne aux dépens.</p></div>`],
+ assignation:[`<h4>ASSIGNATION DEVANT LE TRIBUNAL JUDICIAIRE DE LYON</h4><p class="s">L’an deux mille vingt-trois, le neuf novembre</p>
+  <p><span class="b">À la requête de :</span> la société SCI Les Tilleuls, société civile immobilière au capital de 1 000 €, dont le siège social est situé 12 rue des Tilleuls, 69006 Lyon,</p><p>ayant pour avocat Me Julien Marchal, avocat au barreau de Lyon, au cabinet duquel elle élit domicile.</p>
+  <p class="b">J’ai, commissaire de justice soussigné, donné assignation à :</p><p>la société Banque Rhodanienne, société anonyme, dont le siège social est situé 2 place de la Bourse, 69002 Lyon,</p>
+  <p>d’avoir à comparaître devant le tribunal judiciaire de Lyon, 67 rue Servient, 69003 Lyon.</p><p class="c b">Objet de la demande</p><p>La SCI Les Tilleuls a souscrit le 3 mars 2019 auprès de la Banque Rhodanienne un prêt de 240 000 € remboursable en 180 mensualités…</p>`],
+ conclusions:[`<h4>COUR D’APPEL DE LYON</h4><p class="s">1re chambre civile, RG 26/04417<br>Conclusions d’appelant n° 1</p>
+  <p><span class="b">Pour :</span> la société SCI Les Tilleuls, appelante, ayant pour avocat Me Julien Marchal.</p><p><span class="b">Contre :</span> la société Banque Rhodanienne, intimée, ayant pour avocat Me Clément Vasseur.</p>
+  <p class="c b">Plaise à la cour</p><p class="b">I. La SCI Les Tilleuls n’était pas un emprunteur averti</p>
+  <p>Le tribunal a retenu la qualité d’emprunteur averti au seul motif de la profession de la gérante. La qualité d’emprunteur averti s’apprécie pourtant au regard de la personne morale emprunteuse et de ses compétences propres en matière de financement, non de l’activité professionnelle de son représentant.</p>
+  <p>La SCI Les Tilleuls, constituée pour la seule acquisition du local, ne disposait d’aucune expérience en matière d’opérations de crédit <span class="b">(Pièce n° 1)</span>.</p>
+  <p class="b">II. Le crédit était excessif au regard des capacités financières de la SCI</p><p>Les loyers attendus couvraient à peine 62 % des échéances <span class="b">(Pièce n° 2)</span>.</p>
+  <p class="c b">Par ces motifs</p><div class="disp"><p><span class="b">Infirmer</span> le jugement en toutes ses dispositions ;</p><p><span class="b">Condamner</span> la Banque Rhodanienne à payer à la SCI Les Tilleuls la somme de 96 000 € à titre de dommages et intérêts ;</p><p><span class="b">Condamner</span> la Banque Rhodanienne aux dépens de première instance et d’appel.</p></div>`],
+ offre:[`<h4>OFFRE DE PRÊT IMMOBILIER</h4><p class="s">Émise le 3 mars 2019</p><p><span class="b">Prêteur :</span> Banque Rhodanienne. <span class="b">Emprunteur :</span> SCI Les Tilleuls.</p>
+  <p><span class="b">Montant :</span> 240 000 €. <span class="b">Durée :</span> 180 mois. <span class="b">Taux nominal :</span> 1,85 % l’an, fixe.</p><p><span class="b">Objet :</span> acquisition d’un local commercial situé 12 rue des Tilleuls, 69006 Lyon.</p>
+  <p>L’emprunteur dispose d’un délai de réflexion de dix jours à compter de la réception de la présente offre, pendant lequel il ne peut l’accepter.</p><p class="r i">Reçue le 3 mars 2019, acceptée le 6 mars 2019</p>`],
+ misedemeure:[`<p class="r">Banque Rhodanienne<br>Service du recouvrement amiable</p><p class="r">Lyon, le 2 février 2023</p><p class="b">Lettre recommandée avec avis de réception</p><p><span class="b">Objet :</span> mise en demeure, prêt n° 0419-2210</p>
+  <p>Madame la gérante,</p><p>Malgré nos précédentes relances, les échéances de novembre et décembre 2022 et de janvier 2023 demeurent impayées. Nous vous mettons en demeure de régler sous huit jours la somme de 4 668,12 €, faute de quoi nous prononcerons la déchéance du terme.</p>`],
+ constitution:[`<h4>COUR D’APPEL DE LYON</h4><p class="s">Acte de constitution, RG 26/04417</p><p>Me Clément Vasseur, avocat au barreau de Lyon, déclare se constituer pour la société Banque Rhodanienne, intimée, sur l’appel interjeté par la SCI Les Tilleuls du jugement du tribunal judiciaire de Lyon du 12 juin 2026.</p><p class="r">Lyon, le 2 septembre 2026</p>`],
+ lettre:[`<p class="r">Lyon, le 30 septembre 2026</p><p>SCI Les Tilleuls<br>12 rue des Tilleuls<br>69006 Lyon</p><p><span class="b">Objet :</span> votre appel contre la Banque Rhodanienne</p><p>Madame,</p><p>Je vous adresse le projet de conclusions d’appelant, qui doivent être notifiées avant le 14 octobre. Je vous remercie de me faire part de vos observations d’ici le 7 octobre, en particulier sur les loyers perçus en 2019 et 2020.</p><p>Je vous prie d’agréer, Madame, l’expression de mes salutations distinguées.</p><p class="r i">Me Julien Marchal</p>`],
+ convention:[`<h4>CONVENTION D’HONORAIRES</h4><p class="s">Signée le 10 juillet 2026</p><p>Entre la SCI Les Tilleuls, cliente, et Me Julien Marchal, avocat au barreau de Lyon.</p><p class="b">Article 1, mission</p><p>L’avocat est chargé de former appel du jugement du tribunal judiciaire de Lyon du 12 juin 2026 et d’assister la cliente jusqu’à l’arrêt de la cour.</p><p class="b">Article 2, honoraires</p><p>Les honoraires sont fixés au temps passé, au taux horaire de 250 € hors taxes.</p>`]
+};
+const tableaux={
+ bordereau:{onglets:['Pièces','Communications'],tete:['','A','B','C'],lignes:[['1','N°','Pièce','Date'],['2','1','Offre de prêt','03/03/2019'],['3','2','Tableau d’amortissement','03/03/2019'],['4','3','Photographie du local','15/09/2023'],['5','4','Mise en demeure','02/02/2023'],['6','5','Bilans 2019 et 2020','30/06/2021'],['7','6','Baux commerciaux','01/04/2019'],['8','','','']]},
+ amortissement:{onglets:['Échéancier'],tete:['','A','B','C','D'],lignes:[['1','Échéance','Date','Capital','Intérêts'],['2','1','05/04/2019','1 172,40','370,00'],['3','2','05/05/2019','1 174,21','368,19'],['4','3','05/06/2019','1 176,02','366,38'],['5','4','05/07/2019','1 177,83','364,57'],['6','5','05/08/2019','1 179,64','362,76'],['7','6','05/09/2019','1 181,46','360,94'],['8','7','05/10/2019','1 183,28','359,12']]}
+};
+const photoSvg=`<svg viewBox="0 0 600 420" role="img" aria-label="Façade d’un local commercial, rue des Tilleuls"><defs><linearGradient id="ciel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9DB8CF"/><stop offset="1" stop-color="#D9E3E8"/></linearGradient></defs><rect width="600" height="420" fill="url(#ciel)"/><rect x="60" y="60" width="480" height="300" fill="#D8CBB4"/><rect x="60" y="60" width="480" height="16" fill="#BFAF94"/>${[0,1,2,3].map(i=>`<rect x="${92+i*112}" y="100" width="64" height="74" fill="#5C6A72"/><rect x="${92+i*112}" y="100" width="64" height="74" fill="none" stroke="#EDE6D8" stroke-width="5"/>`).join('')}<rect x="60" y="210" width="480" height="22" fill="#3E4B44"/><rect x="84" y="240" width="300" height="120" fill="#7F949C"/><rect x="84" y="240" width="300" height="120" fill="none" stroke="#3E4B44" stroke-width="6"/><rect x="410" y="240" width="96" height="120" fill="#4E5B54"/><rect x="0" y="360" width="600" height="60" fill="#A8A39A"/><rect x="0" y="372" width="600" height="4" fill="#C9C4BA"/><circle cx="560" cy="300" r="34" fill="#6E8B5B"/><rect x="556" y="320" width="8" height="40" fill="#5A4636"/></svg>`;
+
+function rendreAp(){
+ const ap=document.getElementById('ap');const n=N[st.sel];
+ if(!n||n.type!=='file'){
+  const d=n&&n.type==='dir'?n:null;
+  ap.innerHTML=`<div class="ap-scene"><div class="ap-vide">${d?`<b>${esc(d.nom)}</b>${fichiersSous(d.id)} document(s). Ouvrez la sous-chemise pour voir son contenu.`:`<b>Aucun document choisi</b>Cliquez un document pour l’afficher ici, quel que soit son format.`}</div></div>`;return}
+ const v=st.ver[n.id]??n.vers[0].n;const vInfo=n.vers.find(x=>x.n===v)||n.vers[0];const ancienne=v!==n.vers[0].n;
+ let scene='';
+ const office=n.fmt==='word'||n.fmt==='excel';
+ if(n.blob&&n.fmt==='image')scene=`<div class="photo" data-loupe="1" tabindex="0" role="button" aria-label="Agrandir l’image"><img src="${n.blob}" alt="${esc(n.nom)}" style="display:block;width:100%"></div>`;
+ else if(n.blob&&n.fmt==='pdf')scene=`<object data="${n.blob}" type="application/pdf" style="width:100%;height:100%;min-height:380px;border-radius:4px;background:#fff">PDF</object>`;
+ else if(n.texte!=null)scene=`<div class="textev">${esc(n.texte)}</div>`;
+ else if(office&&st.hors&&!n.cache)scene=sansAp(n,`L’aperçu de ce document ${FMT[n.fmt]} n’est pas encore sur ce poste`,`Il s’affichera dès la reconnexion. Vous pouvez l’ouvrir dès maintenant avec ${n.fmt==='word'?'Word':'Excel'}.`);
+ else if(n.importe&&office)scene=sansAp(n,'Aperçu en préparation',`L’instance produit le rendu PDF de la version 1 ; il apparaît ici en quelques secondes.`);
+ else if(n.importe)scene=sansAp(n,`Pas d’aperçu pour ce fichier`,`Ouvrez-le avec l’application de votre ordinateur.`);
+ else if(n.doc==='photo')scene=`<div class="photo" data-loupe="1" tabindex="0" role="button" aria-label="Agrandir la photographie">${photoSvg}</div>`;
+ else if(tableaux[n.doc])scene=pageTableur(n.doc,false)+(n.fmt==='excel'?rendu(vInfo):'');
+ else if(pagesDoc[n.doc]){const p=pagesDoc[n.doc];const i=Math.min(st.page,p.length);scene=`<div class="page" data-loupe="1" tabindex="0" role="button" aria-label="Agrandir la page ${i}">${p[i-1]}<div class="pied">${i} / ${p.length}</div></div>`+(p.length>1?`<div class="pg"><button data-page="${i-1}" ${i<=1?'disabled':''} aria-label="Page précédente">${ic.g}</button><span>Page ${i} sur ${p.length}</span><button data-page="${i+1}" ${i>=p.length?'disabled':''} aria-label="Page suivante">${ic.d}</button></div>`:'')+(n.fmt==='word'?rendu(vInfo):'')}
+ else if(n.doc==='mail')scene=`<article class="mailv"><p class="o">Projet de conclusions, mes remarques</p><dl><dt>De</dt><dd>gerance@sci-les-tilleuls.example</dd><dt>À</dt><dd>Me Julien Marchal</dd><dt>Date</dt><dd>28 septembre 2026, 18:42</dd></dl><p>Maître,</p><p>Merci pour le projet. Les loyers de 2019 ne couvraient que la moitié des échéances : je vous joins les relevés du compte de la SCI pour 2019 et 2020.</p><p>Bien cordialement,</p><div class="pj"><span class="fmt pdf">PDF</span>Relevés 2019-2020.pdf</div></article>`;
+ else if(n.doc==='notes')scene=`<div class="textev">Points pour l’audience
+
+1. Qualité d’emprunteur averti : la cour juge la personne morale, pas sa gérante.
+2. Loyers 2019 : 62 % des échéances, relevés reçus le 28 septembre.
+3. Déchéance des intérêts : délai de réflexion non respecté, offre reçue et acceptée en trois jours.
+4. Demander le renvoi si les conclusions adverses arrivent après le 1er décembre.</div>`;
+ else scene=sansAp(n,`Pas d’aperçu pour les fichiers ${(n.nom.split('.').pop()||'').toUpperCase()}`,`Ouvrez-le avec l’application de votre ordinateur. Le fichier est conservé tel quel, avec ses versions, et part dans l’export du dossier.`);
+ const meta=`${FMT[n.fmt]||(n.nom.split('.').pop()||'').toUpperCase()}, ${taille(n.o)}, ${n.importe?'importé':'ajouté'} par ${QUI[n.vers[n.vers.length-1].by]} le ${long(n.vers[n.vers.length-1].d)}${n.origine?'. '+n.origine:''}`;
+ const peutLoupe=!scene.includes('class="sansap"')&&!(n.blob&&n.fmt==='pdf');
+ ap.innerHTML=`<div class="ap-scene">${ancienne?`<p class="rendu" style="margin:0 0 10px">${ic.info}<span>Version ${v} du ${long(vInfo.d)}, remplacée par la version ${n.vers[0].n}. Lecture seule.</span></p>`:''}${scene}</div>
+  <div class="ap-info"><h4>${esc(n.nom)}</h4><p class="m">${esc(meta)}</p>
+  <div class="ap-act">${peutLoupe?`<button class="btn" data-loupe="1">${ic.loupe}Agrandir</button>`:''}<button class="btn" data-ouvrir="1">${ic.ouvrir}Ouvrir avec l’application</button></div>
+  <div class="vcur"><span>Version ${v}, ${long(vInfo.d)}</span>${vInfo.scel?`<span class="sc2">${ic.sceau}Scellée</span>`:'<span>Brouillon</span>'}${n.vers.length>1?`<button class="lien" data-versions="1" aria-expanded="${!!st.versOuv}">${st.versOuv?'Masquer les versions':'Toutes les versions ('+n.vers.length+')'}</button>`:''}</div>${st.versOuv&&n.vers.length>1?`<div class="vers">${n.vers.map(x=>`<button class="ver${x.n===v?' on':''}" data-ver="${x.n}"><b>v${x.n}</b><span>${long(x.d)}<small style="display:block">${QUI[x.by]}</small></span>${x.scel?`<span class="sc2">${ic.sceau}Scellée</span>`:'<small>Brouillon</small>'}</button>`).join('')}</div>`:''}</div>`;
+}
+function sansAp(n,titre,txt){const ext=(n.nom.split('.').pop()||'').toUpperCase();return `<div class="sansap"><span class="grosfmt">${esc(ext)}</span><b>${titre}</b><p>${txt}</p></div>`}
+function rendu(v){return `<p class="rendu">${ic.sceau}<span>Aperçu du PDF produit par l’instance au scellement de la version ${v.n}. Mise en page fidèle, lecture seule ; pour modifier, ouvrez le fichier.</span></p>`}
+function pageTableur(k,grand){const t=tableaux[k];return `<div class="page tableur${grand?' grand':''}" ${grand?'':'data-loupe="1" tabindex="0" role="button" aria-label="Agrandir la feuille"'}><table class="feuil"><thead><tr>${t.tete.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${t.lignes.map((l,i)=>`<tr>${l.map((c,j)=>j===0?`<td class="k">${c}</td>`:`<td${i===0?' style="font-weight:700"':''}>${esc(c)}</td>`).join('')}</tr>`).join('')}${Array.from({length:grand?14:22},(_,i)=>`<tr><td class="k">${t.lignes.length+i+1}</td>${t.tete.slice(1).map(()=>'<td>&nbsp;</td>').join('')}</tr>`).join('')}</tbody></table><div class="onglets-x">${t.onglets.map(o=>`<span>${o}</span>`).join('')}</div></div>`}
+
+/* ---------- Agrandissement ---------- */
+function ouvrirLoupe(){const n=N[st.sel];if(!n)return;let c='';
+ if(n.blob&&n.fmt==='image')c=`<div class="photo grand"><img src="${n.blob}" alt="${esc(n.nom)}" style="display:block;width:100%"></div>`;
+ else if(n.doc==='photo')c=`<div class="photo grand">${photoSvg}</div>`;
+ else if(tableaux[n.doc])c=pageTableur(n.doc,true);
+ else if(pagesDoc[n.doc])c=pagesDoc[n.doc].map((p,i,a)=>`<div class="page grand">${p}<div class="pied">${i+1} / ${a.length}</div></div>`).join('');
+ else return;
+ const el=document.createElement('div');el.className='loupe';el.id='loupe';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label',n.nom);
+ el.innerHTML=`<div class="loupe-barre"><b>${esc(n.nom)}</b><button data-ouvrir="1">${ic.ouvrir}Ouvrir avec l’application</button><button id="ferme-loupe">${ic.croix}Fermer</button></div><div class="loupe-scene">${c}</div>`;
+ document.getElementById('win').appendChild(el);document.getElementById('ferme-loupe').focus();
+ el.addEventListener('click',e=>{if(e.target===el||e.target.closest('#ferme-loupe'))fermerLoupe();if(e.target.closest('[data-ouvrir]'))avis(`Ouverture de « ${n.nom} » avec l’application de l’ordinateur.`)});
+}
+function fermerLoupe(){const l=document.getElementById('loupe');if(l){l.remove();const p=document.querySelector('#ap [data-loupe]');p&&p.focus()}}
+
+/* ---------- Rendu global ---------- */
+function rendre(){rendreArb();rendreFil();rendreCont();rendreAp();
+ document.getElementById('nb-docs').textContent=Object.values(N).filter(n=>n.type==='file'&&!n.corb).length;
+ const e=document.getElementById('etat-co');
+ e.className=st.hors?'hl':'sync';e.innerHTML=st.hors?'<i></i>Hors ligne':'<i></i>Synchronisé';
+}
+
+/* ---------- Actions ---------- */
+function ouvrirDossier(id){st.dir=id;st.corb=false;st.q='';document.getElementById('q').value='';let n=N[id];while(n){st.ouverts.add(n.id);n=N[n.parent]}
+ const premier=trier(enfants(id)).find(x=>x.type==='file');st.sel=premier?premier.id:null;st.page=1;rendre()}
+function nomPris(parent,nom,sauf){return enfants(parent).some(n=>n.id!==sauf&&n.nom.toLocaleLowerCase('fr')===nom.toLocaleLowerCase('fr'))}
+function validerRen(){const n=N[st.ren];const i=document.getElementById('ren');if(!n||!i)return;let v=i.value.trim().replace(/\s+/g,' ');
+ if(!v){st.renErr='Donnez un nom.';rendre();return}
+ if(/[\\/:*?"<>|]/.test(v)){st.renErr='Ces caractères ne sont pas acceptés : \\ / : * ? " < > |';rendre();return}
+ const ext=n.type==='file'?'.'+n.nom.split('.').pop():'';const nom=v+ext;
+ if(nomPris(n.parent,nom,n.id)){st.renErr=`« ${nom} » existe déjà dans cette sous-chemise.`;rendre();return}
+ const ancien=n.nom;n.nom=nom;st.ren=null;st.renErr='';rendre();if(ancien!==nom)avis(`Renommé en « ${nom} ».`)}
+function annulerRen(){const n=N[st.ren];if(n&&n.nouveau){delete N[n.id]}st.ren=null;st.renErr='';rendre()}
+function nouvelleSousChemise(){if(st.corb||st.q)ouvrirDossier(st.dir||'r');let nom='Nouvelle sous-chemise',k=2;while(nomPris(st.dir,nom))nom=`Nouvelle sous-chemise ${k++}`;
+ const id='d'+(++nid);N[id]={id,type:'dir',nom,parent:st.dir,cree:AUJ,nouveau:true,ordre:ordre++};st.ouverts.add(st.dir);st.sel=id;st.ren=id;st.renLieu='cont';rendre();setTimeout(()=>{N[id]&&delete N[id].nouveau},0)}
+function deplacer(id,vers){const n=N[id];if(!n||n.parent===vers||id===vers)return;
+ if(n.type==='dir'&&descendDe(vers,id)){avis('Une sous-chemise ne peut pas aller dans sa propre descendance.');return}
+ if(nomPris(vers,n.nom,id)){avis(`« ${n.nom} » existe déjà dans « ${N[vers].nom} ». Renommez-le d’abord.`);return}
+ n.parent=vers;rendre();avis(`« ${n.nom.replace(/\.[^.]+$/,'')} » déplacé vers « ${N[vers].nom} »${n.type==='file'?', avec ses versions':''}.`)}
+function supprimer(id){const n=N[id];if(!n||id==='r')return;
+ if(n.type==='dir'){const nb=fichiersSous(id);  const tout=[];(function rec(i){for(const c of Object.values(N).filter(z=>z.parent===i&&!z.corb)){tout.push(c);if(c.type==='dir')rec(c.id)}})(id);
+  [n,...tout].forEach(x=>{x.corb=true;x.supprime=AUJ;x.parSupp='JM';x.ancienParent=x.parent});
+  // seule la sous-chemise apparaît dans la corbeille ; son contenu la suit
+  tout.forEach(x=>x.corbSuit=id);
+  if(st.dir===id||descendDe(st.dir,id))st.dir=n.parent;st.sel=null;rendre();avis(`« ${n.nom} » et ${nb} document${nb>1?'s':''} mis à la corbeille du dossier.`);return}
+ n.corb=true;n.supprime=AUJ;n.parSupp='JM';n.ancienParent=n.parent;if(st.sel===id)st.sel=null;rendre();avis(`« ${n.nom.replace(/\.[^.]+$/,'')} » mis à la corbeille. Restaurable depuis la corbeille du dossier.`)}
+function restaurer(id){const n=N[id];if(!n)return;const dest=N[n.ancienParent]&&!N[n.ancienParent].corb?n.ancienParent:'r';
+ [n,...Object.values(N).filter(x=>x.corbSuit===id)].forEach(x=>{x.corb=false;delete x.corbSuit});n.parent=dest;rendre();avis(`« ${n.nom.replace(/\.[^.]+$/,'')} » restauré dans « ${N[dest].nom} ».`)}
+function importer(files,vers){if(!files||!files.length)return;if(st.corb||st.q)vers='r';const ids=[];
+ for(const f of files){let nom=f.name,k=2;while(nomPris(vers,nom)){nom=f.name.replace(/(\.[^.]+)?$/,m=>` (${k++})${m}`)}
+  const id='f'+(++nid);const o={id,type:'file',nom,parent:vers,fmt:fmtDe(nom),o:f.size,date:AUJ,vers:[V(1,AUJ,'JM')],importe:true,etat:st.hors?'attente':'',cache:true};
+  if(o.fmt==='image'||o.fmt==='pdf')o.blob=URL.createObjectURL(f);N[id]=o;ids.push(id);
+  if(o.fmt==='texte'&&f.size<200000)f.text().then(t=>{o.texte=t.slice(0,4000);if(st.sel===id)rendreAp()})}
+ st.corb=false;st.q='';document.getElementById('q').value='';st.dir=vers;st.ouverts.add(vers);st.sel=ids[0];
+ const c=document.getElementById('nb-chrono');c.textContent=+c.textContent+ids.length;
+ rendre();avis(`${ids.length} fichier${ids.length>1?'s':''} importé${ids.length>1?'s':''} dans « ${N[vers].nom} »${st.hors?', envoi à la reconnexion':', version 1 scellée'}. Visible aussi dans Chrono.`)}
+
+/* ---------- Événements ---------- */
+const cl=document.getElementById('cl');
+cl.addEventListener('click',e=>{const g=s=>e.target.closest(s);
+ if(g('#ren'))return;
+ const b=g('[data-bascule]');if(b&&b.dataset.bascule&&dossiers(b.dataset.bascule).length){const id=b.dataset.bascule;st.ouverts.has(id)?st.ouverts.delete(id):st.ouverts.add(id);rendreArb();return}
+ const d=g('[data-dir]');if(d){ouvrirDossier(d.dataset.dir);return}
+ if(g('[data-corb]')){st.corb=true;st.q='';document.getElementById('q').value='';st.sel=null;rendre();return}
+ const t=g('[data-tri]');if(t){st.tri=t.dataset.tri;rendreCont();return}
+ const r=g('[data-restaure]');if(r){restaurer(r.dataset.restaure);return}
+ const l=g('[data-ligne]');if(l){st.sel=l.dataset.ligne;st.page=1;rendreCont();rendreAp();const x=document.querySelector(`[data-ligne="${l.dataset.ligne}"]`);x&&x.focus();return}
+ const p=g('[data-page]');if(p&&!p.disabled){st.page=+p.dataset.page;rendreAp();return}
+ const v=g('[data-ver]');if(v){st.ver[st.sel]=+v.dataset.ver;rendreAp();return}
+ const vs=g('[data-versions]');if(vs){st.versOuv=!st.versOuv;rendreAp();return}
+ if(g('[data-loupe]')){ouvrirLoupe();return}
+ if(g('[data-ouvrir]')){const n=N[st.sel];n&&avis(`Ouverture de « ${n.nom} » avec l’application de l’ordinateur. Les modifications enregistrées créent une version ${n.vers[0].n+1}.`)}
+});
+cl.addEventListener('dblclick',e=>{if(e.target.closest('#ren'))return;
+ const a=e.target.closest('.arb [data-dir]');if(a&&a.dataset.dir!=='r'){st.ren=a.dataset.dir;st.renLieu='arb';st.renErr='';rendreArb();return}
+ const l=e.target.closest('[data-ligne]');if(!l)return;const n=N[l.dataset.ligne];if(n.type==='dir')ouvrirDossier(n.id);else if(!n.corb)avis(`Ouverture de « ${n.nom} » avec l’application de l’ordinateur.`)});
+cl.addEventListener('keydown',e=>{
+ if(e.target.id==='ren'){if(e.key==='Enter'){e.preventDefault();validerRen()}else if(e.key==='Escape'){e.preventDefault();annulerRen()}return}
+ const l=e.target.closest('[data-ligne]');
+ if(l){const n=N[l.dataset.ligne];
+  if(e.key==='Enter'){n.type==='dir'?ouvrirDossier(n.id):ouvrirLoupe();e.preventDefault()}
+  else if(e.key==='F2'&&!n.corb){st.ren=n.id;st.renLieu='cont';st.renErr='';rendreCont();e.preventDefault()}
+  else if((e.key==='Delete'||e.key==='Backspace')&&!n.corb){supprimer(n.id);e.preventDefault()}
+  else if(e.key==='ArrowDown'||e.key==='ArrowUp'){const ls=[...document.querySelectorAll('#cont [data-ligne]')];const i=ls.indexOf(l)+(e.key==='ArrowDown'?1:-1);if(ls[i]){st.sel=ls[i].dataset.ligne;rendreCont();rendreAp();document.querySelector(`[data-ligne="${st.sel}"]`).focus()}e.preventDefault()}
+  return}
+ const a=e.target.closest('.arb [data-dir]');
+ if(a){const id=a.dataset.dir;const vis=[...document.querySelectorAll('.arb .nm')];const i=vis.indexOf(a);
+  const go=el=>{if(el){vis.forEach(x=>x.tabIndex=-1);el.tabIndex=0;el.focus()}};
+  if(e.key==='ArrowDown'){go(vis[i+1]);e.preventDefault()}
+  else if(e.key==='ArrowUp'){go(vis[i-1]);e.preventDefault()}
+  else if(e.key==='ArrowRight'){if(dossiers(id).length&&!st.ouverts.has(id)){st.ouverts.add(id);rendreArb();document.querySelector(`.arb [data-dir="${id}"]`).focus()}else go(vis[i+1]);e.preventDefault()}
+  else if(e.key==='ArrowLeft'){if(st.ouverts.has(id)&&dossiers(id).length){st.ouverts.delete(id);rendreArb();document.querySelector(`.arb [data-dir="${id}"]`).focus()}else if(N[id].parent){const p=document.querySelector(`.arb [data-dir="${N[id].parent}"]`);go(p)}e.preventDefault()}
+  else if(e.key==='F2'&&id!=='r'){st.ren=id;st.renLieu='arb';st.renErr='';rendreArb();e.preventDefault()}
+  else if(e.key==='Delete'&&id!=='r'){supprimer(id);e.preventDefault()}}
+ if((e.target.classList.contains('page')||e.target.classList.contains('photo'))&&(e.key==='Enter'||e.key===' ')){e.preventDefault();ouvrirLoupe()}
+});
+cl.addEventListener('focusout',e=>{if(e.target.id==='ren'&&st.ren&&!e.relatedTarget?.closest?.('.cl')){setTimeout(()=>{if(document.activeElement?.id!=='ren'&&st.ren)validerRen()},0)}});
+/* Glisser-déposer : documents entre sous-chemises, fichiers depuis l'ordinateur */
+let glisse=null;
+cl.addEventListener('dragstart',e=>{const l=e.target.closest('[data-ligne]');if(!l)return;glisse=l.dataset.ligne;e.dataTransfer.setData('text/x-legalos',glisse);e.dataTransfer.effectAllowed='move';l.classList.add('glisse')});
+cl.addEventListener('dragend',()=>{glisse=null;document.querySelectorAll('.glisse,.cible').forEach(x=>x.classList.remove('glisse','cible'))});
+function cibleDe(e){const c=e.target.closest('[data-cible]');if(c&&N[c.dataset.cible]&&N[c.dataset.cible].type==='dir')return {el:c,id:c.dataset.cible};const cont=e.target.closest('#cont');if(cont&&!st.corb&&!st.q)return {el:cont,id:st.dir};return null}
+cl.addEventListener('dragover',e=>{const t=cibleDe(e);const ext=[...(e.dataTransfer.types||[])].includes('Files');if(!t||(!glisse&&!ext))return;e.preventDefault();e.dataTransfer.dropEffect=ext?'copy':'move';document.querySelectorAll('.cible').forEach(x=>x!==t.el&&x.classList.remove('cible'));t.el.classList.add('cible')});
+cl.addEventListener('dragleave',e=>{const t=e.target.closest('.cible');if(t&&!t.contains(e.relatedTarget))t.classList.remove('cible')});
+cl.addEventListener('drop',e=>{const t=cibleDe(e);document.querySelectorAll('.cible').forEach(x=>x.classList.remove('cible'));if(!t)return;e.preventDefault();
+ if(e.dataTransfer.files&&e.dataTransfer.files.length){importer(e.dataTransfer.files,t.id);return}
+ const id=e.dataTransfer.getData('text/x-legalos')||glisse;if(id)deplacer(id,t.id)});
+document.getElementById('q').addEventListener('input',e=>{st.q=e.target.value.trim();st.corb=false;rendreFil();rendreCont()});
+document.getElementById('b-nv').onclick=nouvelleSousChemise;
+document.getElementById('b-imp').onclick=()=>document.getElementById('fichiers').click();
+document.getElementById('fichiers').onchange=e=>{importer(e.target.files,st.dir);e.target.value=''};
+document.getElementById('b-mod').onclick=()=>avis('Le document produit par la fusion arrive dans « Procédure », comme le règle le modèle d’arborescence des dossiers Contentieux.');
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('loupe'))fermerLoupe()});
+
+/* ---------- Réglages : modèles d'arborescence ---------- */
+let mid=1;const M=(nom,enf)=>({id:'m'+(mid++),nom,enf:enf||[]});
+const MODELES=[
+ {nom:'Contentieux',n:41,racine:[M('Procédure',[M('Première instance'),M('Appel')]),M('Pièces'),M('Correspondance',[M('Courriers envoyés'),M('Pièces jointes reçues')]),M('Facturation'),M('Notes internes')]},
+ {nom:'Conseil',n:63,racine:[M('Projets d’actes'),M('Versions échangées'),M('Informations reçues du client'),M('Correspondance'),M('Facturation')]},
+ {nom:'Recouvrement',n:18,racine:[M('Créance et justificatifs'),M('Mise en demeure'),M('Procédure',[M('Injonction de payer'),M('Exécution')]),M('Correspondance'),M('Facturation')]},
+ {nom:'Procédure collective',n:7,racine:[M('Déclaration de créance'),M('Procédure'),M('Correspondance'),M('Facturation')]}
+];
+let rs={m:0,ren:null,mail:'Pièces jointes reçues',imp:'Racine du classeur',fus:'Procédure'};
+function aplatir(l,niv,out,parent){l.forEach((x,i)=>{out.push({x,niv,parent,i,liste:l});aplatir(x.enf,niv+1,out,x)});return out}
+function rendreReg(){const m=MODELES[rs.m];const plats=aplatir(m.racine,0,[],null);const noms=plats.map(p=>p.x.nom);
+ const marque=nom=>[nom===rs.mail?'pièces jointes des mails':'',nom===rs.fus?'documents produits par la fusion':''].filter(Boolean).join(', ');
+ document.getElementById('regp').innerHTML=`<header><h3>Modèles d’arborescence</h3><p>Chaque type de dossier part de ces sous-chemises. On les change ensuite librement dans chaque dossier.</p></header>
+ <div class="mods" role="list">${MODELES.map((x,i)=>`<button class="mod${i===rs.m?' on':''}" data-mod="${i}" role="listitem" aria-current="${i===rs.m}">${esc(x.nom)}<small>${x.n} dossiers de ce type</small></button>`).join('')}</div>
+ <div class="edit"><h4>Sous-chemises d’un nouveau dossier « ${esc(m.nom)} »</h4>
+  <ul class="ed-l">${plats.map(p=>`<li style="padding-left:${6+p.niv*20}px"><span class="sc">${ic.sc}</span>${rs.ren===p.x.id?`<input class="ren" id="ren-m" value="${esc(p.x.nom)}" aria-label="Nom de la sous-chemise">`:`<span class="t">${esc(p.x.nom)}${marque(p.x.nom)?`<em>${marque(p.x.nom)}</em>`:''}</span>`}
+   <span class="ops"><button data-op="ajout" data-id="${p.x.id}" aria-label="Ajouter une sous-chemise dans ${esc(p.x.nom)}" title="Ajouter dedans">${ic.plus}</button><button data-op="ren" data-id="${p.x.id}" aria-label="Renommer ${esc(p.x.nom)}" title="Renommer">${ic.crayon}</button><button data-op="haut" data-id="${p.x.id}" aria-label="Monter ${esc(p.x.nom)}" title="Monter" ${p.i===0?'disabled':''}>${ic.haut}</button><button data-op="bas" data-id="${p.x.id}" aria-label="Descendre ${esc(p.x.nom)}" title="Descendre" ${p.i===p.liste.length-1?'disabled':''}>${ic.bas}</button><button data-op="supp" data-id="${p.x.id}" aria-label="Retirer ${esc(p.x.nom)} du modèle" title="Retirer du modèle">${ic.croix}</button></span></li>`).join('')}</ul>
+  <div class="ed-pied"><button class="btn" data-op="ajout-racine">${ic.plus}Ajouter une sous-chemise</button></div>
+  <div class="regles">
+   <label class="regle"><span>Pièces jointes classées depuis un mail<small>La pièce jointe classée dans le dossier arrive ici.</small></span><select data-regle="mail">${noms.map(x=>`<option${x===rs.mail?' selected':''}>${esc(x)}</option>`).join('')}</select></label>
+   <label class="regle"><span>Documents produits par la fusion d’un modèle<small>Assignations, courriers, conventions.</small></span><select data-regle="fus">${noms.map(x=>`<option${x===rs.fus?' selected':''}>${esc(x)}</option>`).join('')}</select></label>
+   <label class="regle"><span>Fichiers importés sans destination<small>Glissés sur l’intercalaire plutôt que sur une sous-chemise.</small></span><select data-regle="imp"><option>Racine du classeur</option>${noms.map(x=>`<option${x===rs.imp?' selected':''}>${esc(x)}</option>`).join('')}</select></label>
+  </div>
+  <p class="note-reg">${ic.info}<span>Modifier ce modèle ne touche pas les ${m.n} dossiers « ${esc(m.nom)} » existants. Les dossiers créés à partir de maintenant reçoivent cette arborescence.</span></p>
+ </div>`;
+ if(rs.ren){const i=document.getElementById('ren-m');i&&(i.focus(),i.select())}
+}
+function trouver(l,id,parentL){for(let i=0;i<l.length;i++){if(l[i].id===id)return {liste:l,i};const r=trouver(l[i].enf,id);if(r)return r}return null}
+const regp=document.getElementById('regp');
+regp.addEventListener('click',e=>{const md=e.target.closest('[data-mod]');if(md){rs.m=+md.dataset.mod;rs.ren=null;rendreReg();return}
+ const op=e.target.closest('[data-op]');if(!op||op.disabled)return;const m=MODELES[rs.m];const o=op.dataset.op;
+ if(o==='ajout-racine'){const x=M('Nouvelle sous-chemise');m.racine.push(x);rs.ren=x.id;rendreReg();return}
+ const f=trouver(m.racine,op.dataset.id);if(!f)return;const x=f.liste[f.i];
+ if(o==='ajout'){const n=M('Nouvelle sous-chemise');x.enf.push(n);rs.ren=n.id}
+ else if(o==='ren')rs.ren=x.id;
+ else if(o==='haut'&&f.i>0)[f.liste[f.i-1],f.liste[f.i]]=[f.liste[f.i],f.liste[f.i-1]];
+ else if(o==='bas'&&f.i<f.liste.length-1)[f.liste[f.i+1],f.liste[f.i]]=[f.liste[f.i],f.liste[f.i+1]];
+ else if(o==='supp')f.liste.splice(f.i,1);
+ rendreReg()});
+regp.addEventListener('keydown',e=>{if(e.target.id!=='ren-m')return;if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();const f=trouver(MODELES[rs.m].racine,rs.ren);const v=e.target.value.trim();if(e.key==='Enter'&&v&&f)f.liste[f.i].nom=v;rs.ren=null;rendreReg()}});
+regp.addEventListener('focusout',e=>{if(e.target.id==='ren-m'){const f=trouver(MODELES[rs.m].racine,rs.ren);const v=e.target.value.trim();if(v&&f)f.liste[f.i].nom=v;rs.ren=null;setTimeout(rendreReg,0)}});
+regp.addEventListener('change',e=>{const r=e.target.dataset.regle;if(r){rs[r]=e.target.value;rendreReg()}});
+
+/* ---------- Apparence et connexion ---------- */
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const nuit=b.dataset.t==='nuit';document.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+ ['win','win2'].forEach(i=>document.getElementById(i).classList.toggle('nuit',nuit));document.documentElement.dataset.theme=nuit?'dark':'light'});
+document.querySelectorAll('[data-co]').forEach(b=>b.onclick=()=>{const hors=b.dataset.co==='hors';document.querySelectorAll('[data-co]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+ const avant=st.hors;st.hors=hors;
+ if(avant&&!hors){const att=Object.values(N).filter(n=>n.etat==='attente');att.forEach(n=>n.etat='');rendre();if(att.length)avis(`${att.length} fichier${att.length>1?'s':''} envoyé${att.length>1?'s':''} à l’instance, version 1 scellée.`);return}
+ rendre();if(hors)avis('Hors ligne : ce qui est déjà sur le poste reste visible, les imports attendent la reconnexion.')});
+rendre();rendreReg();
+
+</script>
+</body>
+</html>
