@@ -150,3 +150,11 @@ La CI (run 46012087892 sur `06b5166`) a échoué à « cargo-deny, workspace rac
 | RUSTSEC-2026-0543 et -0555 | `chrono` 0.4.45, `chrono-tz` 0.10.4 | racine | **exceptions nominatives datées du 2026-11-27** dans `deny.toml` (B26, option (a) retenue par le commandement sur la recommandation de l'état-major). Non maintenus, sans faille connue, « no safe upgrade is available ». `chrono` est tiré par `icalendar` 0.17.14 et `imap-codec` (io-imap) : non retirable. `chrono-tz` est une dépendance directe de `legalos-messagerie` (fuseaux IANA des invitations, J11). **Levée** : dès qu'une alternative maintenue existe (`jiff` pour `chrono-tz`) ; `unused-ignored-advisory = "deny"` fait alors échouer le contrôle. Option (b), remplacer `chrono-tz` par `jiff`, écartée pour l'instant : elle réécrit `crates/messagerie/src/invitation.rs` et `j11-invitation.mjs` sans retirer `chrono` |
 
 **À ajouter à la revue mensuelle** (PLAN.md, dette « Mensuel ») : relire ces deux exceptions avec celle de RUSTSEC-2026-0459. Le PLAN n'est pas encore modifié : c'est le ressort de l'architecte (commit `plan:` dédié) ; l'état-major le lui signale.
+
+## Constat du 7 décembre 2026 : avis RUSTSEC-2026-0649 et RUSTSEC-2026-0650 (`serde_json`)
+
+La CI (runs 47845069432 et 47849438386) a échoué à « cargo-deny, workspace racine » sur `serde_json` 1.0.151 : RawValue depuis une Map sans validation JSON, et dépassement de pile sur des RawValue imbriqués. Correctif publié : `>=1.0.157`.
+
+| Avis | Crate | Décision |
+|---|---|---|
+| RUSTSEC-2026-0649, RUSTSEC-2026-0650 | `serde_json` 1.0.151 (racine et poste) | **monté à 1.0.157** (`cargo update -p serde_json` sur les deux workspaces). Aucune exception. |
