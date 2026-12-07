@@ -140,6 +140,21 @@ streams:
       INNER JOIN groupe_acces_membres ON diligences.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
 
+  conventions_publics:
+    auto_subscribe: true
+    query: |
+      SELECT conventions_honoraires.id, conventions_honoraires.cabinet_id, conventions_honoraires.dossier_id, conventions_honoraires.statut, conventions_honoraires.mode, conventions_honoraires.document_id, conventions_honoraires.signe_nom, conventions_honoraires.motif_levee, conventions_honoraires.levee_le::text AS levee_le, conventions_honoraires.date_hors_application::text AS date_hors_application, conventions_honoraires.visibilite, conventions_honoraires.revision, conventions_honoraires.cree_le::text AS cree_le, conventions_honoraires.modifie_le::text AS modifie_le
+      FROM conventions_honoraires
+      WHERE conventions_honoraires.visibilite = 'public' AND conventions_honoraires.cabinet_id::text = auth.parameter('cabinet_id')
+
+  conventions_restreints:
+    auto_subscribe: true
+    query: |
+      SELECT conventions_honoraires.id, conventions_honoraires.cabinet_id, conventions_honoraires.dossier_id, conventions_honoraires.statut, conventions_honoraires.mode, conventions_honoraires.document_id, conventions_honoraires.signe_nom, conventions_honoraires.motif_levee, conventions_honoraires.levee_le::text AS levee_le, conventions_honoraires.date_hors_application::text AS date_hors_application, conventions_honoraires.visibilite, conventions_honoraires.revision, conventions_honoraires.cree_le::text AS cree_le, conventions_honoraires.modifie_le::text AS modifie_le
+      FROM conventions_honoraires
+      INNER JOIN groupe_acces_membres ON conventions_honoraires.groupe_acces = groupe_acces_membres.groupe_id
+      WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
+
   brouillons_publics:
     auto_subscribe: true
     query: |

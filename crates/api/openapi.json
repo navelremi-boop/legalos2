@@ -2536,6 +2536,158 @@
         ]
       }
     },
+    "/conventions": {
+      "post": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "creer_convention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerConventionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Convention créée, ou déjà présente (rejeu)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConventionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Champs invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Identifiant déjà utilisé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/conventions/{convention_id}": {
+      "patch": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "patch_convention",
+        "parameters": [
+          {
+            "name": "convention_id",
+            "in": "path",
+            "description": "Identifiant de la convention",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchConventionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Convention modifiée, ou déjà dans cet état (rejeu)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConventionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Champs invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Convention introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/diligences": {
       "post": {
         "tags": [
@@ -9534,6 +9686,67 @@
           }
         }
       },
+      "ConventionResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "dossier_id",
+          "statut",
+          "mode",
+          "revision"
+        ],
+        "properties": {
+          "date_hors_application": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "document_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "levee_le": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "motif_levee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "signe_nom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statut": {
+            "type": "string"
+          }
+        }
+      },
       "CoordonneeResponse": {
         "type": "object",
         "required": [
@@ -10030,6 +10243,66 @@
             ]
           },
           "type_client": {
+            "type": "string"
+          }
+        }
+      },
+      "CreerConventionRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "dossier_id",
+          "statut",
+          "mode",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "date_hors_application": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "document_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "levee_le": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "motif_levee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signe_nom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statut": {
             "type": "string"
           }
         }
@@ -13431,6 +13704,65 @@
             ]
           },
           "type_client": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PatchConventionRequest": {
+        "type": "object",
+        "required": [
+          "base_revision",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date_hors_application": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "document_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "levee_le": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "motif_levee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signe_nom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statut": {
             "type": [
               "string",
               "null"

@@ -198,6 +198,25 @@ const diligences = new Table(
   { indexes: { dossier: ["dossier_id"] } },
 );
 
+const conventionsHonoraires = new Table(
+  {
+    cabinet_id: column.text,
+    dossier_id: column.text,
+    statut: column.text,
+    mode: column.text,
+    document_id: column.text,
+    signe_nom: column.text,
+    motif_levee: column.text,
+    levee_le: column.text,
+    date_hors_application: column.text,
+    visibilite: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+    modifie_le: column.text,
+  },
+  { indexes: { dossier: ["dossier_id"] } },
+);
+
 const brouillonsFacture = new Table(
   {
     cabinet_id: column.text,
@@ -759,6 +778,7 @@ export const AppSchema = new Schema({
   temps_saisis: tempsSaisis,
   types_diligence: typesDiligence,
   diligences,
+  conventions_honoraires: conventionsHonoraires,
   brouillons_facture: brouillonsFacture,
   taux_horaires: tauxHoraires,
   intercalaires_personnalises: intercalairesPersonnalises,

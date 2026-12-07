@@ -24,6 +24,7 @@ import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { propositionTemps } from "@/messagerie/tempsMail";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
+import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
 
 type Filtre = "a_facturer" | "facturees" | "toutes";
 
@@ -94,6 +95,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     { id: string; objet: string; minutes: number; libelle: string }[]
   >([]);
   const [propositionsIgnorees, setPropositionsIgnorees] = useState<Set<string>>(() => new Set());
+  const [alerteConvention, setAlerteConvention] = useState(false);
 
   const [dateTexte, setDateTexte] = useState("aujourd'hui");
   const [typeId, setTypeId] = useState("");
@@ -106,7 +108,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     const tick = () => {
       void getPowerSyncDatabase()
         .then(async (db) => {
-          const [t, d, u, clients, mails] = await Promise.all([
+          const [t, d, u, clients, mails, conventions] = await Promise.all([
             db.getAll<TypeRow>(
               `SELECT id, code, categorie, libelle, unite, prix_defaut_centimes
                FROM types_diligence WHERE actif = 1 ORDER BY categorie, libelle`,
@@ -131,15 +133,24 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                ORDER BY date_entete DESC LIMIT 8`,
               [dossierId],
             ),
+            lireConventions(dossierId),
           ]);
-          return { t, d, u, client: clients[0]?.nom ?? null, mails };
+          return {
+            t,
+            d,
+            u,
+            client: clients[0]?.nom ?? null,
+            mails,
+            alerte: alerteDuDossier(conventions, aujourdhuiParis()),
+          };
         })
-        .then(({ t, d, u, client, mails }) => {
+        .then(({ t, d, u, client, mails, alerte }) => {
           if (stop) return;
           setTypes(t);
           setLignes(d);
           setUtilisateurs(u);
           setClientLibelle(client);
+          setAlerteConvention(alerte);
           setPropositionsMail(
             mails.map((m) => {
               const p = propositionTemps(["reponse"]);
@@ -161,6 +172,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
           if (stop) return;
           setTypes([]);
           setLignes([]);
+          setAlerteConvention(false);
         });
     };
     tick();
@@ -811,6 +823,11 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
             <h4 className="mb-1 text-[length:var(--font-size-titre)] font-medium">
               {fr("Brouillon de facture")}
             </h4>
+            {alerteConvention ? (
+              <p className="alerte-chemise mb-3" data-testid="alerte-convention-preparer" role="status">
+                {fr("Aucune convention d'honoraires signée.")}
+              </p>
+            ) : null}
             <p className="mb-3 text-[length:var(--font-size-dense)] text-encre-muette">
               {fr(
                 `${String(panneauLignes.choisies.length - panneauLignes.nonFacturables)} diligence(s)${

@@ -1,35 +1,46 @@
 #!/usr/bin/env node
 /**
- * Conventions d'honoraires — production par la fusion, statuts, modes repris à la facturation, alerte.
+ * Conventions d'honoraires — sync instance, deux postes, production par la fusion, alerte Diligences.
  * Usage : node tests/recette/conventions-honoraires.mjs
  */
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 const session = creerSession("conventions-honoraires");
 const { fail, ok, assurerInstance, evaluate, setField } = session;
 
 await assurerInstance();
+session.resetPostes(["cho", "chb"]);
 const creds = {
   email: demoEmail,
   password: demoPassword,
   secret: totpSecretB32,
-  nomAppareil: `Conventions ${session.marque}`,
   mode: "dev",
 };
-const { child, page } = await session.ouvrirPoste("cho", "9299", { ...creds, forcer: true });
+const { child, page } = await session.ouvrirPoste("cho", "9299", {
+  ...creds,
+  nomAppareil: `Conventions A ${session.marque}`,
+  forcer: true,
+});
 const send = page.send;
+let childB = null;
+let pageB = null;
 
-async function attendre(nom, expression, delaiMs = 25_000) {
+async function attendreSur(sendCible, nom, expression, delaiMs = 25_000) {
   const debut = Date.now();
   while (Date.now() - debut < delaiMs) {
-    if (await evaluate(send, expression)) return;
+    if (await evaluate(sendCible, expression)) return;
     await sleep(250);
   }
   fail(`${nom} : condition non atteinte`);
+}
+
+async function attendre(nom, expression, delaiMs = 25_000) {
+  await attendreSur(send, nom, expression, delaiMs);
 }
 
 async function referencePrete(dossierId) {
@@ -55,6 +66,58 @@ try {
   await session.ouvrirDossier(send, id);
   await referencePrete(id);
   await attendre("alerte", `Boolean(document.querySelector("[data-testid=alerte-convention]"))`);
+
+  const jeton = await demoAccessToken(session.api, `Conventions API ${session.marque}`);
+  const typeId = await evaluate(
+    send,
+    `(async () => (await window.__legalosRecette.lireSqlite(
+      "SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif = 1 LIMIT 1",
+    ))?.[0]?.id)()`,
+  );
+  if (!typeId) fail("type temps_passe absent");
+  const idDil = randomUUID();
+  const cree = await session.apiJson(jeton, "POST", "/diligences", {
+    id: idDil,
+    dossier_id: id,
+    date_diligence: "2026-12-01",
+    type_id: typeId,
+    quantite_milli: 60_000,
+    prix_unitaire_centimes: 6_000,
+    description: `Diligence convention ${session.marque}`,
+    idempotence_cle: `conv-dil-${idDil}`,
+  });
+  if (cree.status !== 200) fail(`création diligence ${cree.status} ${String(cree.texte).slice(0, 200)}`);
+  await attendre(
+    "diligence locale",
+    `(async () => Number((await window.__legalosRecette.lireSqlite(
+      "SELECT COUNT(*) AS n FROM diligences WHERE id = ?",
+      [${JSON.stringify(idDil)}],
+    ))?.[0]?.n) === 1)()`,
+    120_000,
+  );
+
+  await attendre(
+    "intercalaire diligences",
+    `Boolean(document.querySelector("button[data-testid=intercalaire-diligences]"))`,
+  );
+  await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click()`);
+  await attendre(
+    "panneau diligences",
+    `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
+  );
+  await attendre(
+    "ligne diligence",
+    `Boolean(document.querySelector("[data-testid=diligences-ligne]"))`,
+    60_000,
+  );
+  await evaluate(send, `document.querySelector("[data-testid=diligences-preparer-facture]")?.click()`);
+  await attendre(
+    "alerte préparateur",
+    `Boolean(document.querySelector("[data-testid=alerte-convention-preparer]"))`,
+  );
+  ok("alerte de convention manquante dans Préparer une facture");
+  await evaluate(send, `document.querySelector("[data-testid=diligences-panneau-annuler]")?.click()`);
+
   await setField(send, "convention-mode", "forfait");
   await evaluate(send, `document.querySelector("[data-testid=convention-produire]")?.click()`);
   await attendre(
@@ -63,6 +126,32 @@ try {
     40_000,
   );
   ok("convention produite, brouillon, mode forfait");
+
+  const ouvertB = await session.ouvrirPoste("chb", "9298", {
+    ...creds,
+    nomAppareil: `Conventions B ${session.marque}`,
+    mode: "copie",
+    forcer: true,
+  });
+  childB = ouvertB.child;
+  pageB = ouvertB.page;
+  const sendB = pageB.send;
+  await attendreSur(
+    sendB,
+    "sync second poste",
+    `(async () => {
+      const rows = await window.__legalosRecette.lireSqlite(
+        "SELECT statut, mode FROM conventions_honoraires WHERE dossier_id = ?",
+        [${JSON.stringify(id)}],
+      );
+      return rows?.[0]?.statut === "brouillon" && rows?.[0]?.mode === "forfait";
+    })()`,
+    120_000,
+  );
+  await session.ouvrirDossier(sendB, id);
+  await attendreSur(sendB, "alerte second poste", `Boolean(document.querySelector("[data-testid=alerte-convention]"))`);
+  ok("deuxième poste : convention et alerte synchronisées");
+
   await evaluate(send, `document.querySelector("[data-testid=convention-envoyer]")?.click()`);
   await attendre(
     "envoyée",
@@ -86,11 +175,17 @@ try {
   const ligne = await evaluate(
     send,
     `(async () => (await window.__legalosRecette.lireSqlite(
-      "SELECT statut, mode, document_id, signe_nom FROM conventions_honoraires WHERE dossier_id = ?",
+      "SELECT statut, mode, document_id, signe_nom, cabinet_id, revision FROM conventions_honoraires WHERE dossier_id = ?",
       [${JSON.stringify(id)}],
     ))?.[0])()`,
   );
-  if (ligne?.statut !== "signee" || ligne?.mode !== "forfait" || !ligne?.document_id || !String(ligne?.signe_nom).includes("exemplaire-signe")) {
+  if (
+    ligne?.statut !== "signee" ||
+    ligne?.mode !== "forfait" ||
+    !ligne?.document_id ||
+    !ligne?.cabinet_id ||
+    !String(ligne?.signe_nom).includes("exemplaire-signe")
+  ) {
     fail(`ligne locale inattendue (${JSON.stringify(ligne)})`);
   }
   ok("exemplaire signé déposé, alerte levée par la signature");
@@ -173,6 +268,12 @@ try {
   } catch {
     /* déjà fermé */
   }
+  try {
+    pageB?.ws.close();
+  } catch {
+    /* déjà fermé */
+  }
   await session.stopApp(child);
+  if (childB) await session.stopApp(childB);
   session.fermer();
 }

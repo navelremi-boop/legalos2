@@ -255,6 +255,22 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         champs_entiers: &["quantite_milli", "prix_unitaire_centimes"],
         champs_booleens: &["facturable"],
     };
+    static CONVENTIONS: Ressource = Ressource {
+        table: "conventions_honoraires",
+        patch_chemin: |id| format!("/api/conventions/{id}"),
+        put_chemin: |_| Ok("/api/conventions".into()),
+        champs_modifiables: &[
+            "statut",
+            "mode",
+            "document_id",
+            "signe_nom",
+            "motif_levee",
+            "levee_le",
+            "date_hors_application",
+        ],
+        champs_entiers: &[],
+        champs_booleens: &[],
+    };
     static BROUILLONS: Ressource = Ressource {
         table: "brouillons_facture",
         patch_chemin: |id| format!("/api/brouillons-facture/{id}"),
@@ -449,6 +465,7 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         "parties" => Some(&PARTIES),
         "temps_saisis" => Some(&TEMPS),
         "diligences" => Some(&DILIGENCES),
+        "conventions_honoraires" => Some(&CONVENTIONS),
         "brouillons_facture" => Some(&BROUILLONS),
         "taux_horaires" => Some(&TAUX),
         "intercalaires_personnalises" => Some(&INTERCALAIRES),
@@ -754,6 +771,16 @@ fn champs_creation(table: &str) -> Option<&'static [&'static str]> {
             "description",
             "facturable",
             "origine",
+        ]),
+        "conventions_honoraires" => Some(&[
+            "dossier_id",
+            "statut",
+            "mode",
+            "document_id",
+            "signe_nom",
+            "motif_levee",
+            "levee_le",
+            "date_hors_application",
         ]),
         _ => None,
     }
@@ -1109,6 +1136,7 @@ async fn lire_revision(
         "parties" => "SELECT revision FROM parties WHERE id = ?1",
         "temps_saisis" => "SELECT revision FROM temps_saisis WHERE id = ?1",
         "diligences" => "SELECT revision FROM diligences WHERE id = ?1",
+        "conventions_honoraires" => "SELECT revision FROM conventions_honoraires WHERE id = ?1",
         "brouillons_facture" => "SELECT revision FROM brouillons_facture WHERE id = ?1",
         "taux_horaires" => "SELECT revision FROM taux_horaires WHERE id = ?1",
         "intercalaires_personnalises" => {

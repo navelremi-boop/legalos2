@@ -9,6 +9,7 @@ pub mod collaborateurs;
 pub mod connexion_boites;
 pub mod contact_notes;
 pub mod contacts;
+pub mod conventions;
 pub mod destinataires;
 pub mod diligences;
 pub mod documents;
@@ -94,6 +95,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(contact_notes::creer_note),
         )
         .route("/contact-notes/{note_id}", patch(contact_notes::patch_note))
+        .route("/conventions", post(conventions::creer_convention))
+        .route(
+            "/conventions/{convention_id}",
+            patch(conventions::patch_convention),
+        )
         .route(
             "/moi/profil",
             get(identite::lire_mon_profil).patch(identite::modifier_mon_profil),

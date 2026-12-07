@@ -14,7 +14,7 @@ import {
   filtrerChampsModifies,
 } from "../../apps/poste/src/sync/uploadContrat.ts";
 
-assert.equal(TABLES_MODIFIABLES.length, 10);
+assert.equal(TABLES_MODIFIABLES.length, 11);
 assert.ok(estTableModifiable("dossiers"));
 assert.ok(estTableModifiable("intercalaires_personnalises"));
 assert.ok(estTableModifiable("contacts"));

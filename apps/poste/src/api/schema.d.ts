@@ -612,6 +612,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/conventions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_convention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conventions/{convention_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_convention"];
+        trace?: never;
+    };
     "/diligences": {
         parameters: {
             query?: never;
@@ -2325,6 +2357,22 @@ export interface components {
             toque?: string | null;
             type_client: string;
         };
+        ConventionResponse: {
+            date_hors_application?: string | null;
+            /** Format: uuid */
+            document_id?: string | null;
+            /** Format: uuid */
+            dossier_id: string;
+            /** Format: uuid */
+            id: string;
+            levee_le?: string | null;
+            mode: string;
+            motif_levee?: string | null;
+            /** Format: int64 */
+            revision: number;
+            signe_nom?: string | null;
+            statut: string;
+        };
         CoordonneeResponse: {
             /** Format: uuid */
             contact_id: string;
@@ -2451,6 +2499,21 @@ export interface components {
             specialite?: string | null;
             toque?: string | null;
             type_client: string;
+        };
+        CreerConventionRequest: {
+            date_hors_application?: string | null;
+            /** Format: uuid */
+            document_id?: string | null;
+            /** Format: uuid */
+            dossier_id: string;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            levee_le?: string | null;
+            mode: string;
+            motif_levee?: string | null;
+            signe_nom?: string | null;
+            statut: string;
         };
         CreerCoordonneeRequest: {
             genre: string;
@@ -3462,6 +3525,19 @@ export interface components {
             specialite?: string | null;
             toque?: string | null;
             type_client?: string | null;
+        };
+        PatchConventionRequest: {
+            /** Format: int64 */
+            base_revision: number;
+            date_hors_application?: string | null;
+            /** Format: uuid */
+            document_id?: string | null;
+            idempotence_cle: string;
+            levee_le?: string | null;
+            mode?: string | null;
+            motif_levee?: string | null;
+            signe_nom?: string | null;
+            statut?: string | null;
         };
         PatchDiligenceRequest: {
             /** Format: int64 */
@@ -5774,6 +5850,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChambreResponse"];
+                };
+            };
+        };
+    };
+    creer_convention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerConventionRequest"];
+            };
+        };
+        responses: {
+            /** @description Convention créée, ou déjà présente (rejeu) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConventionResponse"];
+                };
+            };
+            /** @description Champs invalides */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Identifiant déjà utilisé */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    patch_convention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la convention */
+                convention_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchConventionRequest"];
+            };
+        };
+        responses: {
+            /** @description Convention modifiée, ou déjà dans cet état (rejeu) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConventionResponse"];
+                };
+            };
+            /** @description Champs invalides */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Convention introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
         };

@@ -742,3 +742,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 ## Incident — relances sans travail
 
 05/12/2026 00:02 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. `.mission/STOP` créé (ordre d'opération § 4.7).
+
+2026-12-07 — B23 levé (consigne architecte). Reprise Conventions : migration `078_conventions_honoraires.sql` (table instance + propagation visibilité), routes POST/PATCH `/conventions`, flux Sync Streams, connecteur PowerSync, AppSchema, stockConvention synchronisé. Reprise locale : 0 ligne hors sync (constat journalisé). Alerte aussi dans Préparer une facture. `node tests/recette/conventions-honoraires.mjs` exit 0 (deux postes, alerte préparateur, sync). s5 et upload-contrat OK. OpenAPI régénéré.
+
+**État de session.** Fait : sync Conventions + recette deux postes. En cours : commit, CI, contrôleur Conventions. Prochaine action : pousser, `gh run watch`, contrôleur ; si VALIDÉ, `plan:` coche. Points ouverts : xtask install défauts (avant J15) ; F16 dans Facturation, suite.

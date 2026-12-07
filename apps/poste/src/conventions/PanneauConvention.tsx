@@ -3,6 +3,7 @@ import { Annonce } from "@/coque/Annonce";
 import { produireDocument } from "@/modeles/produireDocument";
 import {
   alerteDuDossier,
+  constaterRepriseLocale,
   creerConvention,
   deposerSigne,
   leverAlerte,
@@ -54,6 +55,9 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
 
   useEffect(() => {
     let stop = false;
+    void constaterRepriseLocale().then((r) => {
+      if (!stop) console.info(r.message);
+    });
     void lireConventions(dossierId).then((lignes) => {
       if (!stop) setConventions(lignes);
     });
