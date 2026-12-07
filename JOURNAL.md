@@ -807,3 +807,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : Facturation suite VALIDÉ. En cours : Tableau de bord. Prochaine action : sync `montant_ht` + module indicateurs + UI KPI / rentabilité ; filtres Factures ; recette `tableau-de-bord.mjs`. Points ouverts : xtask install défauts (avant J15) ; consigne Documents (07/12) à verser en `plan:`.
 
+2026-12-07 — Tableau de bord, tranche 2 : sync additive `montant_ht_centimes` + `type` sur factures ; module `tableauDeBord.ts` (synthèse + filtres/recherche) ; onglet Factures : recherche, En retard, Avoirs ; tests 12/12.
+
+**État de session.** En cours : Tableau de bord. Prochaine action : UI KPI/rentabilité branchée sur le module ; mails à classer + PA ; recette `tableau-de-bord.mjs` ; captures. Points ouverts : xtask install défauts (avant J15) ; consigne Documents à verser en `plan:`.
+

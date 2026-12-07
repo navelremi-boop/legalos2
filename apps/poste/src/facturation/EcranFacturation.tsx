@@ -20,6 +20,11 @@ import {
 } from "@/facturation/relancerFacture";
 import { encoursParAnciennete } from "@/facturation/encours";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
+import {
+  factureCorrespondFiltre,
+  factureCorrespondRecherche,
+  type FiltreFactures,
+} from "@/facturation/tableauDeBord";
 import { formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
@@ -83,7 +88,8 @@ export function EcranFacturation({
   const [apercuRelanceEtat, setApercuRelanceEtat] = useState<ApercuRelance | null>(null);
   const [montantEncais, setMontantEncais] = useState("");
   const [messageAction, setMessageAction] = useState("");
-  const [filtre, setFiltre] = useState<"tous" | "brouillons" | "a-encaisser" | "encaissees">("tous");
+  const [filtre, setFiltre] = useState<FiltreFactures>("tous");
+  const [recherche, setRecherche] = useState("");
   const demo = lignes !== undefined;
 
   const recharger = useCallback(() => {
@@ -122,20 +128,13 @@ export function EcranFacturation({
   );
 
   const facturesFiltrees = useMemo(() => {
-    if (filtre === "brouillons") {
-      return factures.filter((f) => libelleStatutFacture(f) === "Brouillon");
-    }
-    if (filtre === "a-encaisser") {
-      return factures.filter((f) => {
-        const libelle = libelleStatutFacture(f);
-        return libelle === "À encaisser" || libelle === "Payée en partie";
-      });
-    }
-    if (filtre === "encaissees") {
-      return factures.filter((f) => libelleStatutFacture(f) === "Encaissée");
-    }
-    return factures;
-  }, [factures, filtre]);
+    const jour = aujourdhuiParis();
+    return factures.filter(
+      (f) =>
+        factureCorrespondFiltre(f, filtre, jour) &&
+        factureCorrespondRecherche(f, recherche),
+    );
+  }, [factures, filtre, recherche]);
 
   const sousTitre = useMemo(() => {
     if (demo) {
@@ -386,13 +385,27 @@ export function EcranFacturation({
                 <>
                   <div className="facturation-liste-col">
                     <div className="facturation-liste-tete">
+                      <label className="facturation-rech">
+                        <input
+                          type="search"
+                          value={recherche}
+                          data-testid="facturation-recherche"
+                          aria-label={fr("Rechercher une facture")}
+                          placeholder={fr("Rechercher : numéro, client, dossier")}
+                          onChange={(e) => {
+                            setRecherche(e.target.value);
+                          }}
+                        />
+                      </label>
                       <div className="seg" role="group" aria-label={fr("Filtrer les factures")}>
                         {(
                           [
                             ["tous", "Toutes"],
                             ["brouillons", "Brouillons"],
                             ["a-encaisser", "À encaisser"],
+                            ["en-retard", "En retard"],
                             ["encaissees", "Encaissées"],
+                            ["avoirs", "Avoirs"],
                           ] as const
                         ).map(([id, label]) => (
                           <button

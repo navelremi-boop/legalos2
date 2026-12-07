@@ -16,8 +16,9 @@ export function libelleStatutFacture(facture: {
   montantTtcCentimes: number;
   encaisseCentimes: number;
   irrecouvrable?: boolean;
+  type?: string;
 }): LibelleStatutFacture {
-  if (facture.statut === "avoir") return "Avoir";
+  if (facture.type === "avoir" || facture.statut === "avoir") return "Avoir";
   if (facture.statut === "brouillon" || facture.numero === null) return "Brouillon";
   if (facture.irrecouvrable) return "Irrécouvrable";
   if (facture.montantTtcCentimes > 0 && facture.encaisseCentimes >= facture.montantTtcCentimes) {

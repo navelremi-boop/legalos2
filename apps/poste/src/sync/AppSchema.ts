@@ -540,7 +540,11 @@ const factures = new Table(
     dossier_id: column.text,
     contact_id: column.text,
     numero: column.text,
+    /** HT en centimes (avoirs négatifs) — Tableau de bord « Facturé HT ». */
+    montant_ht_centimes: column.integer,
     montant_ttc_centimes: column.integer,
+    /** `facture` ou `avoir`. */
+    type: column.text,
     statut: column.text,
     /** Objet saisi à la création du brouillon ; nul s'il n'y en a pas. */
     objet: column.text,

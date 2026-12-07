@@ -10,7 +10,9 @@ export type FactureCabinet = {
   contactId: string | null;
   numero: string | null;
   objet: string | null;
+  montantHtCentimes: number;
   montantTtcCentimes: number;
+  type: string;
   encaisseCentimes: number;
   statut: string;
   dateEmission: string | null;
@@ -30,7 +32,9 @@ type FactureLue = {
   contact_id: string | null;
   numero: string | number | null;
   objet: string | null;
+  montant_ht_centimes: number | null;
   montant_ttc_centimes: number | null;
+  type: string | null;
   statut: string | null;
   date_emission: string | null;
   date_echeance: string | null;
@@ -55,7 +59,9 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
             f.contact_id AS contact_id,
             f.numero AS numero,
             f.objet AS objet,
+            f.montant_ht_centimes AS montant_ht_centimes,
             f.montant_ttc_centimes AS montant_ttc_centimes,
+            f.type AS type,
             f.statut AS statut,
             f.date_emission AS date_emission,
             f.date_echeance AS date_echeance,
@@ -71,9 +77,9 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
      LEFT JOIN facture_encaissements e ON e.facture_id = f.id
      LEFT JOIN dossiers d ON d.id = f.dossier_id
      LEFT JOIN contacts c ON c.id = f.contact_id
-     GROUP BY f.id, f.dossier_id, f.contact_id, f.numero, f.objet, f.montant_ttc_centimes, f.statut,
-              f.date_emission, f.date_echeance, f.irrecouvrable, f.irrecouvrable_motif, f.irrecouvrable_le,
-              d.nom, d.reference, d.chemise, c.nom
+     GROUP BY f.id, f.dossier_id, f.contact_id, f.numero, f.objet, f.montant_ht_centimes, f.montant_ttc_centimes,
+              f.type, f.statut, f.date_emission, f.date_echeance, f.irrecouvrable, f.irrecouvrable_motif,
+              f.irrecouvrable_le, d.nom, d.reference, d.chemise, c.nom
      ORDER BY COALESCE(f.date_emission, '') DESC, f.id DESC`,
   );
 
@@ -84,7 +90,9 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
     numero:
       ligne.numero === null || ligne.numero === "" ? null : String(ligne.numero),
     objet: ligne.objet,
+    montantHtCentimes: ligne.montant_ht_centimes ?? 0,
     montantTtcCentimes: ligne.montant_ttc_centimes ?? 0,
+    type: ligne.type ?? "facture",
     encaisseCentimes: ligne.encaisse_centimes ?? 0,
     statut: ligne.statut ?? "brouillon",
     dateEmission: ligne.date_emission,

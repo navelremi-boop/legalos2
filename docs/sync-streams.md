@@ -65,7 +65,7 @@ Fichier déployé : `instance/powersync/sync-config.yaml`, monté via `sync_conf
 | `brouillons_message` | Brouillon de message (J11) — propre à son auteur : un flux, un seau par auteur, sans dossier ; écrit par le poste (file d'upload), recopié dans le dossier Brouillons du serveur IMAP par l'API ; les pièces (`brouillons_message_pieces`, binaire) ne sont jamais synchronisées, seul leur résumé `pieces_texte` l'est |
 | `dossier_liens` | Dossiers liés, une ligne par sens — flux public (les deux dossiers publics) ou restreint |
 | `utilisateurs` | Identité des membres (flux `utilisateurs_cabinet`), lecture seule ; remplace la table cliente `users`, jamais alimentée |
-| `factures` | Flux `factures_publics` / `factures_restreints` : `id`, `cabinet_id`, `dossier_id`, `contact_id`, `numero` (texte), `montant_ttc_centimes`, `statut`, `objet`, `date_emission` et `date_echeance` (texte AAAA-MM-JJ, nuls sur un brouillon ; posés par le serveur à la validation) |
+| `factures` | Flux `factures_publics` / `factures_restreints` : `id`, `cabinet_id`, `dossier_id`, `contact_id`, `numero` (texte), `montant_ht_centimes`, `montant_ttc_centimes`, `type` (`facture` ou `avoir`), `statut`, `objet`, `date_emission` et `date_echeance` (texte AAAA-MM-JJ, nuls sur un brouillon ; posés par le serveur à la validation) |
 | `identite_cabinet` | Flux `identite_cabinet_cabinet` : `id` (= `cabinet_id`), `cabinet_id`, `denomination`, `complete` (entier 0/1), `revision` — rien d'autre ; lecture seule |
 | `postes` | (schéma client ; flux à ajouter si réplication) |
 
