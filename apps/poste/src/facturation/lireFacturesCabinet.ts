@@ -20,6 +20,7 @@ export type FactureCabinet = {
   irrecouvrable: boolean;
   irrecouvrableMotif: string | null;
   irrecouvrableLe: string | null;
+  statutPa: string | null;
   dossierNom: string | null;
   dossierReference: string | null;
   dossierChemise: string | null;
@@ -41,6 +42,7 @@ type FactureLue = {
   irrecouvrable: number | null;
   irrecouvrable_motif: string | null;
   irrecouvrable_le: string | null;
+  statut_pa: string | null;
   encaisse_centimes: number | null;
   dossier_nom: string | null;
   dossier_reference: string | null;
@@ -68,6 +70,7 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
             f.irrecouvrable AS irrecouvrable,
             f.irrecouvrable_motif AS irrecouvrable_motif,
             f.irrecouvrable_le AS irrecouvrable_le,
+            f.statut_pa AS statut_pa,
             COALESCE(SUM(e.montant_centimes), 0) AS encaisse_centimes,
             d.nom AS dossier_nom,
             d.reference AS dossier_reference,
@@ -79,7 +82,7 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
      LEFT JOIN contacts c ON c.id = f.contact_id
      GROUP BY f.id, f.dossier_id, f.contact_id, f.numero, f.objet, f.montant_ht_centimes, f.montant_ttc_centimes,
               f.type, f.statut, f.date_emission, f.date_echeance, f.irrecouvrable, f.irrecouvrable_motif,
-              f.irrecouvrable_le, d.nom, d.reference, d.chemise, c.nom
+              f.irrecouvrable_le, f.statut_pa, d.nom, d.reference, d.chemise, c.nom
      ORDER BY COALESCE(f.date_emission, '') DESC, f.id DESC`,
   );
 
@@ -99,6 +102,7 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
     irrecouvrable: (ligne.irrecouvrable ?? 0) !== 0,
     irrecouvrableMotif: ligne.irrecouvrable_motif,
     irrecouvrableLe: ligne.irrecouvrable_le,
+    statutPa: ligne.statut_pa,
     dateEcheance: ligne.date_echeance,
     dossierNom: ligne.dossier_nom,
     dossierReference: ligne.dossier_reference,

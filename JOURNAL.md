@@ -823,3 +823,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** En cours : Tableau de bord. Prochaine action : CI `fe2534a` / push PA ; captures ; contrôleur. Points ouverts : xtask install défauts (avant J15).
 
+
+2026-12-07 — Tableau de bord : correction des refus du contrôleur [099776c8] — onglet initial « tableau », migration additive 084_factures_statut_pa, sync statut_pa, KPI rejets/attente, recette tableau-de-bord.mjs sur app Tauri (OK). Prochaine : CI puis recontrôleur.
+
+**État de session.** Fait : corrections refus TDB (onglet, statut_pa, recette Tauri). En cours : Tableau de bord. Prochaine action : commit/push, gh run watch 7/7, contrôleur TDB.

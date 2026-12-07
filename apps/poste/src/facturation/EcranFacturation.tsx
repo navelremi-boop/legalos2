@@ -84,7 +84,7 @@ export function EcranFacturation({
   onOuvrirDossierDiligences,
   lignes,
   aFacturerDemo,
-  ongletInitial = "factures",
+  ongletInitial = "tableau",
 }: EcranFacturationProps) {
   const [onglet, setOnglet] = useState<OngletFacturation>(ongletInitial);
   const [factures, setFactures] = useState<FactureCabinet[]>([]);

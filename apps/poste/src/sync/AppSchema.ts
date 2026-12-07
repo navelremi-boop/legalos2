@@ -556,6 +556,8 @@ const factures = new Table(
     irrecouvrable: column.integer,
     irrecouvrable_motif: column.text,
     irrecouvrable_le: column.text,
+    /** null | acceptee | rejetee | a_deposer — KPI plateforme du Tableau de bord. */
+    statut_pa: column.text,
   },
   { indexes: { contact: ["contact_id"], dossier: ["dossier_id"] } },
 );

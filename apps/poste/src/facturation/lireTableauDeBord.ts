@@ -93,14 +93,14 @@ export async function lireTableauDeBord(
   );
 
   const deposes = new Set(envois.map((e) => e.facture_id));
-  const plateformeARegarder = factures.filter(
-    (f) =>
-      f.statut === "validee" &&
-      f.type !== "avoir" &&
-      f.numero !== null &&
-      !f.irrecouvrable &&
-      !deposes.has(f.id),
-  ).length;
+  const plateformeARegarder = factures.filter((f) => {
+    if (f.statut !== "validee" || f.type === "avoir" || f.numero === null || f.irrecouvrable) {
+      return false;
+    }
+    if (f.statutPa === "rejetee") return true;
+    if (f.statutPa === "a_deposer") return true;
+    return !deposes.has(f.id) && f.statutPa !== "acceptee";
+  }).length;
 
   return {
     ...synthese,

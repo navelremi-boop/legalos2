@@ -658,6 +658,12 @@ pub async fn emettre(
     .execute(&state.pool)
     .await
     .map_err(|_| ApiError::internal("journal d'envoi"))?;
+    sqlx::query("UPDATE factures SET statut_pa = 'acceptee' WHERE id = $1 AND cabinet_id = $2")
+        .bind(id)
+        .bind(claims.cabinet_id)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| ApiError::internal("statut plateforme"))?;
     charger(&state, claims.cabinet_id, id).await.map(Json)
 }
 
