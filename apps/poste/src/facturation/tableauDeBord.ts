@@ -53,6 +53,8 @@ export type DiligenceTempsLibre = {
   montantHtCentimes: number;
   /** true si type temps passé. */
   tempsPasse: boolean;
+  dossierNom?: string | null;
+  dossierReference?: string | null;
 };
 
 export type RentabiliteDossier = {
@@ -133,11 +135,13 @@ export function synthetiserTableauDeBord(
     const actuel = valeurParDossier.get(d.dossierId) ?? {
       minutes: 0,
       valeur: 0,
-      nom: "",
-      ref: null,
+      nom: d.dossierNom ?? "",
+      ref: d.dossierReference ?? null,
     };
     actuel.minutes += Math.round(d.quantiteMilli / 1_000);
     actuel.valeur += d.montantHtCentimes;
+    if (!actuel.nom && d.dossierNom) actuel.nom = d.dossierNom;
+    if (!actuel.ref && d.dossierReference) actuel.ref = d.dossierReference;
     valeurParDossier.set(d.dossierId, actuel);
   }
   for (const f of validees) {

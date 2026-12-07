@@ -14,6 +14,8 @@ type DiligenceLue = {
   quantite_milli: number | null;
   montant_ht_centimes: number | null;
   code: string | null;
+  dossier_nom: string | null;
+  dossier_reference: string | null;
 };
 
 type MailLue = {
@@ -63,9 +65,12 @@ export async function lireTableauDeBord(
       `SELECT d.dossier_id AS dossier_id,
               d.quantite_milli AS quantite_milli,
               d.montant_ht_centimes AS montant_ht_centimes,
-              t.code AS code
+              t.code AS code,
+              dos.nom AS dossier_nom,
+              dos.reference AS dossier_reference
        FROM diligences d
        LEFT JOIN types_diligence t ON t.id = d.type_id
+       LEFT JOIN dossiers dos ON dos.id = d.dossier_id
        WHERE d.etat = 'libre' AND d.facturable = 1`,
     ),
     database.getAll<MailLue>(`SELECT id AS id, etat_classement AS etat_classement FROM messages`),
@@ -76,6 +81,8 @@ export async function lireTableauDeBord(
     quantiteMilli: d.quantite_milli ?? 0,
     montantHtCentimes: d.montant_ht_centimes ?? 0,
     tempsPasse: (d.code ?? "") === "temps_passe",
+    dossierNom: d.dossier_nom,
+    dossierReference: d.dossier_reference,
   }));
 
   const synthese = synthetiserTableauDeBord(
