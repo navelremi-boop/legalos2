@@ -762,3 +762,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Facturation, suite, tranche précédence taux : 5 niveaux + gel ; `facturation-suite.mjs` exit 0 (B16 + figé + précédence) ; poussé `487d760`.
 
 **État de session.** Fait : B16 + précédence taux. En cours : Facturation, suite (provisions). Prochaine action : provisions (appel, encaissement, imputation). Points ouverts : xtask install défauts (avant J15) ; F16.
+
+2026-12-07 — Facturation, suite, tranche provisions : migration 079, `POST /factures` acompte, encaissement, imputation à la validation ; F17 dans hypothèses ; `facturation-suite.mjs` et `s9-factures.mjs` exit 0.
+
+**État de session.** Fait : B16, précédence, provisions. En cours : Facturation, suite. Prochaine action : écran Facturation (onglets + À facturer) ou créance irrécouvrable / relances / F16. Points ouverts : xtask install défauts (avant J15).
