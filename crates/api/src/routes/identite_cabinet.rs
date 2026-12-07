@@ -47,6 +47,8 @@ pub struct IdentiteCabinetResponse {
     pub delai_paiement_jours: Option<i32>,
     /// Taux de TVA du cabinet en points de base (2 000 = 20,00 %), appliqué à chaque facture.
     pub taux_tva_bp: Option<i32>,
+    /// `normal` ou `franchise` (art. 293 B du CGI, F16).
+    pub regime_tva: String,
     /// Texte libre ajouté aux conditions de paiement (pénalités, escompte…).
     pub mentions_paiement: Option<String>,
     /// Vrai quand tous les champs exigés pour valider une facture sont renseignés (hors mentions de paiement).
@@ -98,6 +100,9 @@ pub struct ModifierIdentiteCabinetRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<i32>)]
     pub taux_tva_bp: Option<Option<i32>>,
+    /// Absent : inchangé. Valeurs : `normal` ou `franchise`.
+    #[serde(default)]
+    pub regime_tva: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
     pub mentions_paiement: Option<Option<String>>,
@@ -117,6 +122,7 @@ impl ModifierIdentiteCabinetRequest {
             && self.bic.is_none()
             && self.delai_paiement_jours.is_none()
             && self.taux_tva_bp.is_none()
+            && self.regime_tva.is_none()
             && self.mentions_paiement.is_none()
     }
 
@@ -150,6 +156,21 @@ impl ModifierIdentiteCabinetRequest {
                 Some(valeur) => valeur,
                 None => actuelle.taux_tva_bp,
             },
+            regime_tva: match self
+                .regime_tva
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(v) => v.to_owned(),
+                None => {
+                    if actuelle.regime_tva.trim().is_empty() {
+                        "normal".to_owned()
+                    } else {
+                        actuelle.regime_tva.clone()
+                    }
+                }
+            },
             mentions_paiement: texte(&self.mentions_paiement, &actuelle.mentions_paiement),
         }
     }
@@ -178,6 +199,11 @@ fn reponse(identite: IdentiteCabinet, revision: i64) -> IdentiteCabinetResponse 
         bic: identite.bic,
         delai_paiement_jours: identite.delai_paiement_jours,
         taux_tva_bp: identite.taux_tva_bp,
+        regime_tva: if identite.regime_tva.trim().is_empty() {
+            "normal".to_owned()
+        } else {
+            identite.regime_tva
+        },
         mentions_paiement: identite.mentions_paiement,
         revision,
     }
@@ -276,7 +302,7 @@ pub async fn modifier_identite_cabinet(
             UPDATE identite_cabinet
             SET denomination = $2, forme_juridique = $3, siren = $4, numero_tva = $5, adresse_ligne = $6,
                 code_postal = $7, ville = $8, pays = $9, iban = $10, bic = $11, delai_paiement_jours = $12,
-                taux_tva_bp = $13, mentions_paiement = $14, revision = revision + 1, modifie_le = NOW()
+                taux_tva_bp = $13, regime_tva = $14, mentions_paiement = $15, revision = revision + 1, modifie_le = NOW()
             WHERE cabinet_id = $1
             "#,
         )
@@ -293,6 +319,7 @@ pub async fn modifier_identite_cabinet(
         .bind(finale.bic.as_deref())
         .bind(finale.delai_paiement_jours)
         .bind(finale.taux_tva_bp)
+        .bind(&finale.regime_tva)
         .bind(finale.mentions_paiement.as_deref())
         .execute(&mut *tx)
         .await
@@ -324,6 +351,7 @@ mod tests {
             bic: None,
             delai_paiement_jours: None,
             taux_tva_bp: None,
+            regime_tva: None,
             mentions_paiement: None,
         }
     }

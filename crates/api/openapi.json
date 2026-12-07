@@ -12819,6 +12819,7 @@
         "type": "object",
         "description": "Identité du cabinet telle qu'enregistrée ; un champ non saisi est nul.",
         "required": [
+          "regime_tva",
           "complete",
           "champs_manquants",
           "revision"
@@ -12898,6 +12899,10 @@
               "null"
             ],
             "description": "Code pays à deux lettres (`FR`)."
+          },
+          "regime_tva": {
+            "type": "string",
+            "description": "`normal` ou `franchise` (art. 293 B du CGI, F16)."
           },
           "revision": {
             "type": "integer",
@@ -13646,6 +13651,13 @@
               "string",
               "null"
             ]
+          },
+          "regime_tva": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent : inchangé. Valeurs : `normal` ou `franchise`."
           },
           "siren": {
             "type": [

@@ -3230,6 +3230,8 @@ export interface components {
             numero_tva?: string | null;
             /** @description Code pays à deux lettres (`FR`). */
             pays?: string | null;
+            /** @description `normal` ou `franchise` (art. 293 B du CGI, F16). */
+            regime_tva: string;
             /** Format: int64 */
             revision: number;
             siren?: string | null;
@@ -3472,6 +3474,8 @@ export interface components {
             mentions_paiement?: string | null;
             numero_tva?: string | null;
             pays?: string | null;
+            /** @description Absent : inchangé. Valeurs : `normal` ou `franchise`. */
+            regime_tva?: string | null;
             siren?: string | null;
             /** Format: int32 */
             taux_tva_bp?: number | null;

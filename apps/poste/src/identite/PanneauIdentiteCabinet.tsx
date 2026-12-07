@@ -22,6 +22,7 @@ const RANGEES: readonly (readonly ChampIdentite[])[] = [
   ["adresse_ligne"],
   ["code_postal", "ville", "pays"],
   ["iban", "bic"],
+  ["regime_tva"],
   ["delai_paiement_jours", "taux_tva_pourcent"],
   ["mentions_paiement"],
 ];
@@ -130,27 +131,44 @@ export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdenti
                 <label className="etiquette-champ" htmlFor={`identite-cabinet-${champ}`}>
                   {fr(LIBELLES_IDENTITE[champ])}
                 </label>
-                <input
-                  id={`identite-cabinet-${champ}`}
-                  className="champ w-full"
-                  data-testid={`identite-cabinet-${champ}`}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={desactive}
-                  aria-invalid={erreurs[champ] !== undefined}
-                  inputMode={
-                    champ === "delai_paiement_jours"
-                      ? "numeric"
-                      : champ === "taux_tva_pourcent"
-                        ? "decimal"
-                        : undefined
-                  }
-                  placeholder={champ === "taux_tva_pourcent" ? fr("20 ou 5,5") : undefined}
-                  value={saisie[champ]}
-                  onChange={(event) => {
-                    modifier(champ, event.target.value);
-                  }}
-                />
+                {champ === "regime_tva" ? (
+                  <select
+                    id={`identite-cabinet-${champ}`}
+                    className="champ w-full"
+                    data-testid={`identite-cabinet-${champ}`}
+                    disabled={desactive}
+                    aria-invalid={erreurs[champ] !== undefined}
+                    value={saisie.regime_tva}
+                    onChange={(event) => {
+                      modifier(champ, event.target.value);
+                    }}
+                  >
+                    <option value="normal">{fr("Régime normal")}</option>
+                    <option value="franchise">{fr("Franchise en base (art. 293 B)")}</option>
+                  </select>
+                ) : (
+                  <input
+                    id={`identite-cabinet-${champ}`}
+                    className="champ w-full"
+                    data-testid={`identite-cabinet-${champ}`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={desactive}
+                    aria-invalid={erreurs[champ] !== undefined}
+                    inputMode={
+                      champ === "delai_paiement_jours"
+                        ? "numeric"
+                        : champ === "taux_tva_pourcent"
+                          ? "decimal"
+                          : undefined
+                    }
+                    placeholder={champ === "taux_tva_pourcent" ? fr("20 ou 5,5") : undefined}
+                    value={saisie[champ]}
+                    onChange={(event) => {
+                      modifier(champ, event.target.value);
+                    }}
+                  />
+                )}
               </div>
             ))}
           </div>

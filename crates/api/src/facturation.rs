@@ -210,6 +210,9 @@ fn ligne_xml(rang: usize, ligne: &LigneCii<'_>, taux_bp: i32) -> String {
     let montant = montant(ligne.montant_ht_centimes);
     let taxe = if ligne.debours {
         "<ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>E</ram:CategoryCode><ram:RateApplicablePercent>0</ram:RateApplicablePercent><ram:ExemptionReason>Débours</ram:ExemptionReason>".to_owned()
+    } else if taux_bp == 0 {
+        // F16 franchise en base : CategoryCode Z (exonéré) + motif art. 293 B.
+        "<ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>Z</ram:CategoryCode><ram:RateApplicablePercent>0</ram:RateApplicablePercent><ram:ExemptionReason>TVA non applicable, art. 293 B du CGI</ram:ExemptionReason>".to_owned()
     } else {
         format!(
             "<ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent>",
@@ -267,15 +270,28 @@ pub fn cii_en16931(facture: &FactureCii<'_>) -> String {
         String::new()
     };
     let taxe_taxable = if base_taxable > 0 || debours == 0 {
-        format!(
-            r#"<ram:ApplicableTradeTax>
+        if facture.taux_bp == 0 {
+            format!(
+                r#"<ram:ApplicableTradeTax>
+        <ram:CalculatedAmount>0.00</ram:CalculatedAmount>
+        <ram:TypeCode>VAT</ram:TypeCode>
+        <ram:ExemptionReason>TVA non applicable, art. 293 B du CGI</ram:ExemptionReason>
+        <ram:BasisAmount>{ht}</ram:BasisAmount>
+        <ram:CategoryCode>Z</ram:CategoryCode>
+        <ram:RateApplicablePercent>0.00</ram:RateApplicablePercent>
+      </ram:ApplicableTradeTax>"#
+            )
+        } else {
+            format!(
+                r#"<ram:ApplicableTradeTax>
         <ram:CalculatedAmount>{tva}</ram:CalculatedAmount>
         <ram:TypeCode>VAT</ram:TypeCode>
         <ram:BasisAmount>{ht}</ram:BasisAmount>
         <ram:CategoryCode>S</ram:CategoryCode>
         <ram:RateApplicablePercent>{taux_tva}</ram:RateApplicablePercent>
       </ram:ApplicableTradeTax>"#
-        )
+            )
+        }
     } else {
         String::new()
     };

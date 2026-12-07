@@ -509,7 +509,7 @@ pub async fn preparer_facture(
     AuthAccess(claims): AuthAccess,
     Json(body): Json<PreparerFactureRequest>,
 ) -> Result<Json<PreparerFactureResponse>, ApiError> {
-    use crate::identite_cabinet::{message_taux_tva_absent, IdentiteCabinet};
+    use crate::identite_cabinet::IdentiteCabinet;
     use crate::mentions_facture::client_du_dossier;
     use crate::routes::factures::LigneFacture;
 
@@ -520,8 +520,7 @@ pub async fn preparer_facture(
 
     let taux_tva_bp = IdentiteCabinet::lire(&state.pool, claims.cabinet_id)
         .await?
-        .taux_tva_bp
-        .ok_or_else(|| ApiError::bad_request(message_taux_tva_absent()))?;
+        .taux_facture_bp()?;
 
     let mut tx = state
         .pool

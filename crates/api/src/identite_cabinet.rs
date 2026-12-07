@@ -85,6 +85,8 @@ pub struct IdentiteCabinet {
     pub delai_paiement_jours: Option<i32>,
     /// Taux de TVA du cabinet en points de base (2_000 = 20,00 %). Absent tant qu'il n'est pas saisi.
     pub taux_tva_bp: Option<i32>,
+    /// `normal` (défaut) ou `franchise` (art. 293 B du CGI, F16).
+    pub regime_tva: String,
     pub mentions_paiement: Option<String>,
 }
 
@@ -114,7 +116,7 @@ impl IdentiteCabinet {
         let ligne = sqlx::query_as::<_, IdentiteCabinet>(
             r#"
             SELECT denomination, forme_juridique, siren, numero_tva, adresse_ligne, code_postal, ville, pays,
-                   iban, bic, delai_paiement_jours, taux_tva_bp, mentions_paiement
+                   iban, bic, delai_paiement_jours, taux_tva_bp, regime_tva, mentions_paiement
             FROM identite_cabinet WHERE cabinet_id = $1
             "#,
         )
@@ -122,16 +124,22 @@ impl IdentiteCabinet {
         .fetch_optional(executeur)
         .await
         .map_err(|_| ApiError::internal("lecture de l'identité du cabinet"))?;
-        Ok(ligne.unwrap_or_default())
+        let mut identite = ligne.unwrap_or_default();
+        if identite.regime_tva.trim().is_empty() {
+            identite.regime_tva = "normal".to_owned();
+        }
+        Ok(identite)
     }
 
     /// Codes des champs exigés encore absents, dans l'ordre de `CHAMPS_EXIGES`.
+    /// En franchise (F16), le taux de TVA du régime normal n'est pas exigé.
     pub fn champs_manquants(&self) -> Vec<&'static str> {
+        let franchise = self.est_franchise();
         let presents = [
             self.denomination.is_some(),
             self.forme_juridique.is_some(),
             self.siren.is_some(),
-            self.numero_tva.is_some(),
+            self.numero_tva.is_some() || franchise,
             self.adresse_ligne.is_some(),
             self.code_postal.is_some(),
             self.ville.is_some(),
@@ -139,7 +147,7 @@ impl IdentiteCabinet {
             self.iban.is_some(),
             self.bic.is_some(),
             self.delai_paiement_jours.is_some(),
-            self.taux_tva_bp.is_some(),
+            self.taux_tva_bp.is_some() || franchise,
         ];
         CHAMPS_EXIGES
             .iter()
@@ -148,14 +156,32 @@ impl IdentiteCabinet {
             .collect()
     }
 
+    pub fn est_franchise(&self) -> bool {
+        self.regime_tva == "franchise"
+    }
+
+    /// Taux appliqué aux factures : 0 en franchise (F16), sinon le taux saisi du cabinet.
+    pub fn taux_facture_bp(&self) -> Result<i32, ApiError> {
+        if self.est_franchise() {
+            return Ok(0);
+        }
+        self.taux_tva_bp
+            .ok_or_else(|| ApiError::bad_request(message_taux_tva_absent()))
+    }
+
     /// Le vendeur Factur-X, si les mentions du vendeur sont présentes. Le taux de TVA du cabinet n'entre pas dans
     /// le vendeur (il s'applique à la facture) ; `champs_manquants` le contrôle à part.
     pub fn vendeur(&self) -> Option<Vendeur> {
+        let numero_tva = if self.est_franchise() {
+            self.numero_tva.clone().unwrap_or_default()
+        } else {
+            self.numero_tva.clone()?
+        };
         Some(Vendeur {
             denomination: self.denomination.clone()?,
             forme_juridique: self.forme_juridique.clone()?,
             siren: self.siren.clone()?,
-            numero_tva: self.numero_tva.clone()?,
+            numero_tva,
             adresse_ligne: self.adresse_ligne.clone()?,
             code_postal: self.code_postal.clone()?,
             ville: self.ville.clone()?,
@@ -163,12 +189,20 @@ impl IdentiteCabinet {
             iban: self.iban.clone()?,
             bic: self.bic.clone()?,
             delai_paiement_jours: self.delai_paiement_jours?,
-            mentions_paiement: self.mentions_paiement.clone(),
+            mentions_paiement: self.mentions_paiement.clone().or_else(|| {
+                self.est_franchise()
+                    .then(|| "TVA non applicable, art. 293 B du CGI".to_owned())
+            }),
         })
     }
 
     /// Contrôles des valeurs renseignées (les champs absents ne sont pas une erreur d'écriture).
     pub fn verifier(&self) -> Result<(), ApiError> {
+        if self.regime_tva != "normal" && self.regime_tva != "franchise" {
+            return Err(ApiError::bad_request(
+                "Régime de TVA invalide (normal ou franchise).",
+            ));
+        }
         for (valeur, maximum, message) in [
             (
                 &self.denomination,
@@ -354,6 +388,7 @@ mod tests {
             bic: Some("PSSTFRPPXXX".into()),
             delai_paiement_jours: Some(30),
             taux_tva_bp: Some(2_000),
+            regime_tva: "normal".into(),
             mentions_paiement: None,
         }
     }

@@ -1009,6 +1009,66 @@ async function main() {
   }
   ok("annuaire : SIREN invalide 400, SIREN valide 200");
 
+  // --- Cas 11 : F16 franchise en base ---
+  const idLue = await jsonFetch(jeton, "/cabinet/identite", { method: "GET" });
+  if (idLue.statut !== 200) fail(`identité lecture : ${idLue.statut}`);
+  const revId = idLue.corps?.revision ?? 1;
+  const patchFr = await jsonFetch(jeton, "/cabinet/identite", {
+    method: "PATCH",
+    body: JSON.stringify({
+      base_revision: revId,
+      idempotence_cle: `fs-fr-${suffixe}`,
+      regime_tva: "franchise",
+    }),
+  });
+  if (patchFr.statut !== 200) {
+    fail(`passer en franchise : ${patchFr.statut} ${patchFr.texte.slice(0, 300)}`);
+  }
+  if (patchFr.corps?.regime_tva !== "franchise") {
+    fail(`regime après patch : ${patchFr.corps?.regime_tva}`);
+  }
+  const dossierFr = await creerDossier(jeton, `FS franchise ${suffixe}`);
+  await rattacherClient(jeton, dossierFr, `${suffixe}f`);
+  const idDilFr = await creerDiligence(jeton, {
+    dossierId: dossierFr,
+    typeId: typeTemps,
+    quantiteMilli: 60_000,
+    prix: 100_000,
+    description: "Temps en franchise",
+  });
+  const prepFr = await preparer(jeton, dossierFr, [idDilFr], `fs-prep-fr-${suffixe}`);
+  if (prepFr.statut !== 200) fail(`preparer franchise : ${prepFr.statut} ${prepFr.texte.slice(0, 200)}`);
+  if (prepFr.corps?.montant_tva_centimes !== 0) {
+    fail(`franchise TVA : ${prepFr.corps?.montant_tva_centimes}`);
+  }
+  if (prepFr.corps?.montant_ttc_centimes !== prepFr.corps?.montant_ht_centimes) {
+    fail(`franchise HT≠TTC : HT=${prepFr.corps?.montant_ht_centimes} TTC=${prepFr.corps?.montant_ttc_centimes}`);
+  }
+  const valFr = await validerFacture(jeton, prepFr.factureId);
+  if (valFr.montant_tva_centimes !== 0) fail(`validation franchise TVA ${valFr.montant_tva_centimes}`);
+  const ciiFr = await jsonFetch(jeton, `/factures/${prepFr.factureId}/cii`, { method: "GET" });
+  if (ciiFr.statut !== 200) fail(`CII franchise : ${ciiFr.statut}`);
+  const xmlFr = typeof ciiFr.corps === "string" ? ciiFr.corps : ciiFr.texte;
+  if (!xmlFr.includes("<ram:CategoryCode>Z</ram:CategoryCode>")) {
+    fail("franchise : CII sans CategoryCode Z");
+  }
+  if (xmlFr.includes("<ram:CategoryCode>S</ram:CategoryCode>")) {
+    fail("franchise : CII encore en CategoryCode S");
+  }
+  // Restaurer le régime normal pour les recettes suivantes / le cabinet partagé.
+  const patchNorm = await jsonFetch(jeton, "/cabinet/identite", {
+    method: "PATCH",
+    body: JSON.stringify({
+      base_revision: patchFr.corps?.revision ?? revId + 1,
+      idempotence_cle: `fs-norm-${suffixe}`,
+      regime_tva: "normal",
+    }),
+  });
+  if (patchNorm.statut !== 200) {
+    fail(`revenir en normal : ${patchNorm.statut} ${patchNorm.texte.slice(0, 200)}`);
+  }
+  ok("F16 franchise : TVA 0, HT=TTC, CII CategoryCode Z");
+
   console.log("facturation-suite: OK");
 }
 

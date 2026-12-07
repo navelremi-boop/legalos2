@@ -786,3 +786,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Correctif OpenAPI après Luhn sur `/annuaire` (`9e9ded7`) : `openapi_a_jour` avait fait échouer le job rust de `dae71ae`.
 
 **État de session.** Fait : Facturation suite jusqu'à encours/Luhn + correctif OpenAPI. En cours : CI `9e9ded7` ; F16. Prochaine action : `gh run watch` ; F16 franchise ; captures. Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche F16 : migration `082_regime_tva_franchise.sql` ; `regime_tva` sur l'identité ; taux 0 + CII CategoryCode Z ; UI Réglages ; `facturation-suite.mjs` exit 0 (cas franchise) ; s9 OK.
+
+**État de session.** Fait : Facturation suite (B16…F16, encours, Luhn, relances, irrécouvrable). En cours : push + CI ; captures tenue. Prochaine action : commit/push F16, `gh run watch` ; captures ; contrôleur. Points ouverts : xtask install défauts (avant J15).

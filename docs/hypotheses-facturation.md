@@ -87,7 +87,7 @@ Le vendeur du Factur-X et du PDF est l'identité du cabinet saisie dans Réglage
 
 ## F16 — Franchise en base de TVA (art. 293 B du CGI)
 
-Un cabinet en **franchise en base** (article 293 B du CGI) ne facture pas de TVA : mention obligatoire sur la facture (formule légale à figer avec l'avocat), Factur-X sans montant de TVA (catégorie d'exonération / hors champ selon le profil EN 16931 retenu), et le taux du cabinet n'est pas celui du régime normal (F1). À prévoir dans **Facturation, suite** : choix du régime dans l'identité ou les réglages de facturation, refus ou adaptation de la validation selon le régime, génération CII/PDF conforme, jeux d'essai dédiés. **Non implémenté** dans le lot « avant Diligences » du 01/12/2026. **À valider par l'avocat.**
+Un cabinet en **franchise en base** (article 293 B du CGI) ne facture pas de TVA : mention obligatoire sur la facture (formule provisoire « TVA non applicable, art. 293 B du CGI », à figer avec l'avocat), Factur-X avec CategoryCode **Z** et montant de TVA à 0, et le taux du régime normal (F1) n'est pas exigé. **Implémenté** dans Facturation, suite (`identite_cabinet.regime_tva`, création/validation au taux 0, CII Z). La revue avocat (B10) reste ouverte avant J17.
 
 ## F17 — Provisions (factures d'acompte)
 

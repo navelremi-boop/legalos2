@@ -24,6 +24,8 @@ export type IdentiteCabinet = {
   delai_paiement_jours: string;
   /** Pourcentage saisi (ex. « 20 » ou « 5,5 ») ; vide quand rien n'est renseigné. */
   taux_tva_pourcent: string;
+  /** `normal` ou `franchise` (art. 293 B, F16). */
+  regime_tva: string;
   mentions_paiement: string;
 };
 
@@ -46,6 +48,7 @@ export const CHAMPS_IDENTITE: readonly ChampIdentite[] = [
   "forme_juridique",
   "siren",
   "numero_tva",
+  "regime_tva",
   "adresse_ligne",
   "code_postal",
   "ville",
@@ -70,6 +73,7 @@ export const LIBELLES_IDENTITE: Record<ChampIdentite, string> = {
   bic: "BIC",
   delai_paiement_jours: "Délai de paiement (jours)",
   taux_tva_pourcent: "Taux de TVA (%)",
+  regime_tva: "Régime de TVA",
   mentions_paiement: "Mentions de paiement",
 };
 
@@ -87,6 +91,7 @@ export function identiteVide(): IdentiteCabinet {
     bic: "",
     delai_paiement_jours: "",
     taux_tva_pourcent: "",
+    regime_tva: "normal",
     mentions_paiement: "",
   };
 }
@@ -124,6 +129,10 @@ export function identiteDepuisJson(json: unknown): IdentiteLue | null {
       bic: texte(brut.bic),
       delai_paiement_jours: delai,
       taux_tva_pourcent: tauxBp === null ? "" : pourcentDepuisTauxTvaBp(tauxBp),
+      regime_tva:
+        brut.regime_tva === "franchise" || brut.regime_tva === "normal"
+          ? brut.regime_tva
+          : "normal",
       mentions_paiement: texte(brut.mentions_paiement),
     },
     complete: brut.complete === true,
@@ -143,7 +152,9 @@ export function validerIdentite(saisie: IdentiteCabinet): Partial<Record<ChampId
   const nette = identiteNette(saisie);
   const erreurs: Partial<Record<ChampIdentite, string>> = {};
   for (const champ of CHAMPS_IDENTITE) {
-    if (champ === "delai_paiement_jours" || champ === "taux_tva_pourcent") continue;
+    if (champ === "delai_paiement_jours" || champ === "taux_tva_pourcent" || champ === "regime_tva") {
+      continue;
+    }
     if (Array.from(nette[champ]).length > LONGUEUR_MAX_TEXTE_IDENTITE) {
       erreurs[champ] = `${LIBELLES_IDENTITE[champ]} : ${String(LONGUEUR_MAX_TEXTE_IDENTITE)} caractères au plus.`;
     }
@@ -158,6 +169,9 @@ export function validerIdentite(saisie: IdentiteCabinet): Partial<Record<ChampId
   const taux = nette.taux_tva_pourcent;
   if (taux !== "" && tauxTvaBpDepuisPourcent(taux) === null) {
     erreurs.taux_tva_pourcent = "Le taux de TVA est un pourcentage entre 0 et 100, avec deux décimales au plus (par exemple 20 ou 5,5).";
+  }
+  if (nette.regime_tva !== "normal" && nette.regime_tva !== "franchise") {
+    erreurs.regime_tva = "Le régime de TVA est « normal » ou « franchise ».";
   }
   return erreurs;
 }

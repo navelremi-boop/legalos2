@@ -11,7 +11,7 @@ use crate::auth::access::AuthAccess;
 use crate::conflits::{noter_historique, ContexteChamp};
 use crate::error::ApiError;
 use crate::facturation::{cii_en16931, tva_centimes, FactureCii, LigneCii, PartieCii};
-use crate::identite_cabinet::{message_taux_tva_absent, IdentiteCabinet};
+use crate::identite_cabinet::IdentiteCabinet;
 use crate::mentions_facture::{
     acheteur_depuis_fiche, charger_fiche_client, client_du_dossier, date_paris, echeance,
     vendeur_du_cabinet, Acheteur, MentionsFigees,
@@ -187,11 +187,10 @@ pub async fn creer_brouillon(
         }
     }
     let objet = objet_net(body.objet.as_deref())?;
-    // Taux lu dans l'identité du cabinet, jamais inventé ni repris du corps (le poste ne l'envoie plus).
+    // Taux lu dans l'identité du cabinet (0 en franchise F16), jamais inventé ni repris du corps.
     let taux_tva_bp = IdentiteCabinet::lire(&state.pool, claims.cabinet_id)
         .await?
-        .taux_tva_bp
-        .ok_or_else(|| ApiError::bad_request(message_taux_tva_absent()))?;
+        .taux_facture_bp()?;
     let montants = montants(&body.lignes, taux_tva_bp)?;
     let mut tx = state
         .pool
