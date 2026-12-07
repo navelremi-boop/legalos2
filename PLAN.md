@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-03 (**Structures et capital** validé ; jalon en cours : **Diligences** ; **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; **Conventions d'honoraires** suspendu, reprend après Diligences ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-07 (**Diligences** validé ; jalon en cours : **Conventions d'honoraires** — B23 levé le 07/12/2026 ; **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -200,7 +200,7 @@ Chaque jalon : recettes + clippy + contrôleur.
 
 ## Phase 3 — Intégration avancée
 
-Critères validés par l'architecte le 04/10/2026, complétés par la consigne du 07/10/2026 (écrans V1 d'après les maquettes). Ordre (consigne du 07/10/2026, Tenue visuelle insérée le 28/10/2026, révisé le 30/10/2026) : **Bascule vers Claude Code** → **Montée PowerSync** → **Coque claire** → **J11** → **Finition des écrans** → **Écran de connexion** → **Modèles et fusion** → **Tenue visuelle** → **Annuaire** → **J8, lot correctif Factur-X** → **Juridictions et administrations** → **Structures et capital** → **Diligences** → **Conventions d'honoraires** → **Facturation, suite** → **Tableau de bord** → **J12** → **J13** → **J14** → **J15 à J17**. Conventions d'honoraires est suspendu (décision du commandement du 30/10/2026) : le code déjà écrit reste, aucun autre jalon ne s'appuie sur la table locale `conventions_honoraires`, le jalon reprend après Diligences. Les ajustements de Facturation, suite du 30/10/2026 sont inscrits dans ce plan (jalon Facturation, suite). Aucun paragraphe d'ajout de synchronisation pour Conventions d'honoraires n'apparaît dans `docs/consignes/criteres-diligences.md` tel que versé ; à fournir par le commandement.
+Critères validés par l'architecte le 04/10/2026, complétés par la consigne du 07/10/2026 (écrans V1 d'après les maquettes). Ordre (consigne du 07/10/2026, Tenue visuelle insérée le 28/10/2026, révisé le 30/10/2026) : **Bascule vers Claude Code** → **Montée PowerSync** → **Coque claire** → **J11** → **Finition des écrans** → **Écran de connexion** → **Modèles et fusion** → **Tenue visuelle** → **Annuaire** → **J8, lot correctif Factur-X** → **Juridictions et administrations** → **Structures et capital** → **Diligences** → **Conventions d'honoraires** → **Facturation, suite** → **Tableau de bord** → **J12** → **J13** → **J14** → **J15 à J17**. Conventions d'honoraires, suspendu le 30/10/2026, reprend après Diligences (B23 levé le 07/12/2026 ; ajout de synchronisation et alerte « Préparer une facture » inscrits ci-dessous et dans `docs/consignes/criteres-diligences.md`). Les ajustements de Facturation, suite du 30/10/2026 sont inscrits dans ce plan (jalon Facturation, suite).
 
 Décisions du commandement (06/10/2026) :
 - En mode jour : barre haute claire, barre d'actions claire, fond neutre « lin » avec grain, feuille blanche. En mode nuit : sombres. Les couleurs de chemise de dossier ne changent pas.
@@ -375,13 +375,16 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : intercalaire Diligences (à facturer, sélection, panneau du brouillon avec relevé, facturées) et écran Temps, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Conventions d'honoraires** — § 4.2 n° 12 — critères validés par l'architecte le 04/10/2026 — suspendu par le commandement le 30/10/2026, reprend après Diligences, avant Facturation, suite. Le code déjà écrit reste en l'état. Aucun autre jalon ne s'appuie sur la table locale `conventions_honoraires`. Aucun paragraphe d'ajout de synchronisation n'apparaît dans `docs/consignes/criteres-diligences.md` tel que versé ; à fournir par le commandement avant la reprise du jalon.
+- [ ] **Conventions d'honoraires** — § 4.2 n° 12 — critères validés par l'architecte le 04/10/2026 — reprise après Diligences (B23 levé le 07/12/2026), avant Facturation, suite
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/conventions-honoraires.mjs` → exit 0 (app Tauri) :
       - une convention est produite par Modèles et fusion, rattachée au dossier ;
       - statuts brouillon, envoyée, signée (dépôt de l'exemplaire signé) ;
       - modes temps passé, forfait, résultat complémentaire, repris par la facturation ;
       - alerte à l'ouverture du dossier et à la création d'une facture tant qu'aucune convention n'est signée ; levée possible avec un motif consigné. Motifs décidés le 28/10/2026 (B15) : (1) urgence et force majeure, levée temporaire, l'alerte revient après 30 jours si la convention n'est toujours pas signée ; (2) convention signée hors de l'application, avec la date consignée ; (3) aide juridictionnelle totale, ou intervention au titre de la troisième partie de la loi du 10 juillet 1991 ; (4) premier rendez-vous ou consultation sans honoraires ; (5) dossier interne du cabinet.
+    - **Ajout (les critères du 04/10 restent)** — consigne de l'architecte du 07/12/2026 :
+      - **Synchronisation** : la convention n'est pas une donnée locale du poste. Table `conventions_honoraires` sur l'instance, synchronisée selon les droits du dossier, modifiable hors ligne avec conflits par champ ; un deuxième poste voit la convention et son alerte ; la facturation la lit par la synchronisation. La recette `conventions-honoraires.mjs` le prouve sur deux postes. Le travail déjà fait (motifs de levée, production par la fusion) est repris tel quel à la reprise du jalon.
+      - **Diligences** : l'alerte de convention manquante s'affiche aussi dans le panneau « Préparer une facture » de l'intercalaire Diligences.
     - `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
 - [ ] **Facturation, suite** — § 4.2 n° 10, ce que J8 n'a pas livré — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026, ajustements du 30/10/2026
