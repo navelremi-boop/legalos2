@@ -4523,6 +4523,180 @@
         ]
       }
     },
+    "/factures/{id}/irrecouvrable": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "poser_irrecouvrable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant de la facture validée",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IrrecouvrableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Créance posée irrécouvrable (sortie de l'encours et des relances, sans avoir) ; rejeu sans effet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactureResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Motif ou date invalide, ou avoir",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Facture introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Facture non validée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/factures/{id}/irrecouvrable/lever": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "lever_irrecouvrable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant de la facture validée irrécouvrable",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Créance irrécouvrable levée (retour dans l'encours) ; rejeu sans effet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactureResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Facture introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Facture non validée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/factures/{id}/pdf": {
       "get": {
         "tags": [
@@ -11982,6 +12156,7 @@
           "montant_tva_centimes",
           "montant_ttc_centimes",
           "acompte",
+          "irrecouvrable",
           "deja_paye_centimes"
         ],
         "properties": {
@@ -12011,6 +12186,24 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "irrecouvrable": {
+            "type": "boolean",
+            "description": "Créance irrécouvrable (sortie de l'encours et des relances, sans avoir)."
+          },
+          "irrecouvrable_le": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date de pose (AAAA-MM-JJ) ; nulle si la créance n'est pas irrécouvrable."
+          },
+          "irrecouvrable_motif": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Motif de la pose ; nul si la créance n'est pas irrécouvrable."
           },
           "montant_ht_centimes": {
             "type": "integer",
@@ -12741,6 +12934,25 @@
           "verifiee": {
             "type": "boolean",
             "description": "Le mail qui la porte vient de l'organisateur annoncé. `false` : origine non confirmée, à\nafficher comme telle."
+          }
+        }
+      },
+      "IrrecouvrableRequest": {
+        "type": "object",
+        "required": [
+          "motif"
+        ],
+        "properties": {
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date de pose (AAAA-MM-JJ). Absente : date du jour à Paris."
+          },
+          "motif": {
+            "type": "string",
+            "description": "Motif obligatoire (texte libre, 1 à 500 caractères)."
           }
         }
       },

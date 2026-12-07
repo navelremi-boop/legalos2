@@ -15,6 +15,9 @@ export type FactureCabinet = {
   statut: string;
   dateEmission: string | null;
   dateEcheance: string | null;
+  irrecouvrable: boolean;
+  irrecouvrableMotif: string | null;
+  irrecouvrableLe: string | null;
   dossierNom: string | null;
   dossierReference: string | null;
   dossierChemise: string | null;
@@ -31,6 +34,9 @@ type FactureLue = {
   statut: string | null;
   date_emission: string | null;
   date_echeance: string | null;
+  irrecouvrable: number | null;
+  irrecouvrable_motif: string | null;
+  irrecouvrable_le: string | null;
   encaisse_centimes: number | null;
   dossier_nom: string | null;
   dossier_reference: string | null;
@@ -53,6 +59,9 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
             f.statut AS statut,
             f.date_emission AS date_emission,
             f.date_echeance AS date_echeance,
+            f.irrecouvrable AS irrecouvrable,
+            f.irrecouvrable_motif AS irrecouvrable_motif,
+            f.irrecouvrable_le AS irrecouvrable_le,
             COALESCE(SUM(e.montant_centimes), 0) AS encaisse_centimes,
             d.nom AS dossier_nom,
             d.reference AS dossier_reference,
@@ -63,7 +72,8 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
      LEFT JOIN dossiers d ON d.id = f.dossier_id
      LEFT JOIN contacts c ON c.id = f.contact_id
      GROUP BY f.id, f.dossier_id, f.contact_id, f.numero, f.objet, f.montant_ttc_centimes, f.statut,
-              f.date_emission, f.date_echeance, d.nom, d.reference, d.chemise, c.nom
+              f.date_emission, f.date_echeance, f.irrecouvrable, f.irrecouvrable_motif, f.irrecouvrable_le,
+              d.nom, d.reference, d.chemise, c.nom
      ORDER BY COALESCE(f.date_emission, '') DESC, f.id DESC`,
   );
 
@@ -78,6 +88,9 @@ export async function lireFacturesCabinet(): Promise<FactureCabinet[]> {
     encaisseCentimes: ligne.encaisse_centimes ?? 0,
     statut: ligne.statut ?? "brouillon",
     dateEmission: ligne.date_emission,
+    irrecouvrable: (ligne.irrecouvrable ?? 0) !== 0,
+    irrecouvrableMotif: ligne.irrecouvrable_motif,
+    irrecouvrableLe: ligne.irrecouvrable_le,
     dateEcheance: ligne.date_echeance,
     dossierNom: ligne.dossier_nom,
     dossierReference: ligne.dossier_reference,

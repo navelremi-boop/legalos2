@@ -5000,18 +5000,18 @@
     color: var(--graphite);
   }
 
-  .facturation-stub {
+  .facturation-attente {
     max-width: 62ch;
   }
 
-  .facturation-stub b {
+  .facturation-attente b {
     display: block;
     font-size: 17px;
     font-weight: 800;
     margin-bottom: 6px;
   }
 
-  .facturation-stub p {
+  .facturation-attente p {
     margin: 0 0 12px;
     color: var(--graphite);
     font-size: var(--font-size-dense);

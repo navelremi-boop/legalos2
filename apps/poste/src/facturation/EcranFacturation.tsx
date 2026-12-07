@@ -12,6 +12,7 @@ import {
   resteDuCentimes,
   type FactureCabinet,
 } from "@/facturation/lireFacturesCabinet";
+import { leverIrrecouvrable, poserIrrecouvrable } from "@/facturation/irrecouvrableFacture";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 import { formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
@@ -71,6 +72,8 @@ export function EcranFacturation({
   const [factureId, setFactureId] = useState<string | null>(null);
   const [modeEncais, setModeEncais] = useState(false);
   const [modeRelance, setModeRelance] = useState(false);
+  const [modeIrrec, setModeIrrec] = useState(false);
+  const [motifIrrec, setMotifIrrec] = useState("");
   const [montantEncais, setMontantEncais] = useState("");
   const [messageAction, setMessageAction] = useState("");
   const [filtre, setFiltre] = useState<"tous" | "brouillons" | "a-encaisser" | "encaissees">("tous");
@@ -162,6 +165,40 @@ export function EcranFacturation({
     recharger();
   }
 
+  async function confirmerIrrecouvrable() {
+    if (!factureChoisie || !instanceUrl) return;
+    setMessageAction(fr("Enregistrement de la créance irrécouvrable…"));
+    const resultat = await poserIrrecouvrable({
+      instanceUrl,
+      factureId: factureChoisie.id,
+      motif: motifIrrec,
+      date: aujourdhuiParis(),
+    });
+    if (!resultat.ok) {
+      setMessageAction(fr(resultat.message));
+      return;
+    }
+    setModeIrrec(false);
+    setMotifIrrec("");
+    setMessageAction(fr("Créance posée irrécouvrable."));
+    recharger();
+  }
+
+  async function confirmerLeveeIrrecouvrable() {
+    if (!factureChoisie || !instanceUrl) return;
+    setMessageAction(fr("Levée de la créance irrécouvrable…"));
+    const resultat = await leverIrrecouvrable({
+      instanceUrl,
+      factureId: factureChoisie.id,
+    });
+    if (!resultat.ok) {
+      setMessageAction(fr(resultat.message));
+      return;
+    }
+    setMessageAction(fr("Créance irrécouvrable levée."));
+    recharger();
+  }
+
   return (
     <div
       className="fond-neutre relative flex h-full min-h-0 flex-col ecran"
@@ -224,7 +261,7 @@ export function EcranFacturation({
               aria-labelledby="facturation-tab-tableau"
               data-testid="facturation-panel-tableau"
             >
-              <div className="facturation-stub" data-testid="facturation-tableau-stub">
+              <div className="facturation-attente" data-testid="facturation-tableau-attente">
                 <b>{fr("Tableau de bord")}</b>
                 <p>
                   {fr(
@@ -307,6 +344,7 @@ export function EcranFacturation({
                                     setFactureId(facture.id);
                                     setModeEncais(false);
                                     setModeRelance(false);
+                                    setModeIrrec(false);
                                     setMessageAction("");
                                   }}
                                 >
@@ -352,13 +390,17 @@ export function EcranFacturation({
                     facture={factureChoisie}
                     modeEncais={modeEncais}
                     modeRelance={modeRelance}
+                    modeIrrec={modeIrrec}
+                    motifIrrec={motifIrrec}
                     montantEncais={montantEncais}
                     messageAction={messageAction}
-                    peutEncaisser={Boolean(instanceUrl)}
+                    peutAgir={Boolean(instanceUrl)}
                     onMontantEncais={setMontantEncais}
+                    onMotifIrrec={setMotifIrrec}
                     onOuvrirEncais={() => {
                       if (!factureChoisie) return;
                       setModeRelance(false);
+                      setModeIrrec(false);
                       setModeEncais(true);
                       setMontantEncais(eurosDepuisCentimes(resteDuCentimes(factureChoisie)));
                       setMessageAction("");
@@ -371,11 +413,28 @@ export function EcranFacturation({
                     }}
                     onOuvrirRelance={() => {
                       setModeEncais(false);
+                      setModeIrrec(false);
                       setModeRelance(true);
                       setMessageAction("");
                     }}
                     onAnnulerRelance={() => {
                       setModeRelance(false);
+                    }}
+                    onOuvrirIrrec={() => {
+                      setModeEncais(false);
+                      setModeRelance(false);
+                      setModeIrrec(true);
+                      setMotifIrrec("");
+                      setMessageAction("");
+                    }}
+                    onAnnulerIrrec={() => {
+                      setModeIrrec(false);
+                    }}
+                    onConfirmerIrrec={() => {
+                      void confirmerIrrecouvrable();
+                    }}
+                    onLeverIrrec={() => {
+                      void confirmerLeveeIrrecouvrable();
                     }}
                   />
                 </>
@@ -468,6 +527,9 @@ function StatutBadge({ libelle }: { libelle: string }) {
       </span>
     );
   }
+  if (libelle === "Irrécouvrable") {
+    return <span className="facturation-st facturation-st--warn">{fr(libelle)}</span>;
+  }
   if (libelle === "Payée en partie" || libelle === "À encaisser") {
     return <span className="facturation-st facturation-st--warn">{fr(libelle)}</span>;
   }
@@ -478,28 +540,42 @@ function ApercuFacture({
   facture,
   modeEncais,
   modeRelance,
+  modeIrrec,
+  motifIrrec,
   montantEncais,
   messageAction,
-  peutEncaisser,
+  peutAgir,
   onMontantEncais,
+  onMotifIrrec,
   onOuvrirEncais,
   onAnnulerEncais,
   onConfirmerEncais,
   onOuvrirRelance,
   onAnnulerRelance,
+  onOuvrirIrrec,
+  onAnnulerIrrec,
+  onConfirmerIrrec,
+  onLeverIrrec,
 }: {
   facture: FactureCabinet | null;
   modeEncais: boolean;
   modeRelance: boolean;
+  modeIrrec: boolean;
+  motifIrrec: string;
   montantEncais: string;
   messageAction: string;
-  peutEncaisser: boolean;
+  peutAgir: boolean;
   onMontantEncais: (valeur: string) => void;
+  onMotifIrrec: (valeur: string) => void;
   onOuvrirEncais: () => void;
   onAnnulerEncais: () => void;
   onConfirmerEncais: () => void;
   onOuvrirRelance: () => void;
   onAnnulerRelance: () => void;
+  onOuvrirIrrec: () => void;
+  onAnnulerIrrec: () => void;
+  onConfirmerIrrec: () => void;
+  onLeverIrrec: () => void;
 }) {
   if (!facture) {
     return (
@@ -515,6 +591,7 @@ function ApercuFacture({
   const reste = resteDuCentimes(facture);
   const enRetard =
     reste > 0 && facture.dateEcheance !== null && facture.dateEcheance < aujourdhuiParis();
+  const actionsLibres = !modeEncais && !modeRelance && !modeIrrec;
 
   return (
     <section
@@ -556,6 +633,15 @@ function ApercuFacture({
           </>
         ) : null}
       </div>
+      {libelle === "Irrécouvrable" && facture.irrecouvrableMotif ? (
+        <p className="facturation-hint" data-testid="facturation-irrec-motif">
+          {fr(
+            facture.irrecouvrableLe
+              ? `Irrécouvrable depuis le ${facture.irrecouvrableLe} — ${facture.irrecouvrableMotif}`
+              : facture.irrecouvrableMotif,
+          )}
+        </p>
+      ) : null}
 
       {modeRelance ? (
         <div className="facturation-carte" data-testid="facturation-relance" id="facturation-relance">
@@ -609,7 +695,7 @@ function ApercuFacture({
               type="button"
               className="btn-facturation btn-facturation--fort"
               data-testid="facturation-encais-confirmer"
-              disabled={!peutEncaisser}
+              disabled={!peutAgir}
               onClick={onConfirmerEncais}
             >
               {fr("Enregistrer")}
@@ -623,13 +709,50 @@ function ApercuFacture({
               {fr("Annuler")}
             </button>
           </div>
-          {!peutEncaisser ? (
+          {!peutAgir ? (
             <p className="facturation-hint">{fr("Connexion à l'instance requise pour enregistrer.")}</p>
           ) : null}
         </div>
       ) : null}
 
-      {!modeEncais && !modeRelance ? (
+      {modeIrrec ? (
+        <div className="facturation-encais" data-testid="facturation-irrecouvrable">
+          <p className="sec-t">{fr("Créance irrécouvrable")}</p>
+          <label className="etiquette-champ" htmlFor="facturation-irrec-motif">
+            {fr("Motif")}
+          </label>
+          <input
+            id="facturation-irrec-motif"
+            data-testid="facturation-irrec-motif-saisie"
+            type="text"
+            value={motifIrrec}
+            onChange={(e) => {
+              onMotifIrrec(e.target.value);
+            }}
+          />
+          <div className="facturation-actions">
+            <button
+              type="button"
+              className="btn-facturation btn-facturation--fort"
+              data-testid="facturation-irrec-confirmer"
+              disabled={!peutAgir}
+              onClick={onConfirmerIrrec}
+            >
+              {fr("Poser irrécouvrable")}
+            </button>
+            <button
+              type="button"
+              className="btn-facturation"
+              data-testid="facturation-irrec-annuler"
+              onClick={onAnnulerIrrec}
+            >
+              {fr("Annuler")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {actionsLibres ? (
         <div className="facturation-actions">
           {reste > 0 ? (
             <button
@@ -649,6 +772,27 @@ function ApercuFacture({
               onClick={onOuvrirRelance}
             >
               {fr("Relancer")}
+            </button>
+          ) : null}
+          {reste > 0 && libelle !== "Irrécouvrable" ? (
+            <button
+              type="button"
+              className="btn-facturation"
+              data-testid="facturation-ouvrir-irrecouvrable"
+              onClick={onOuvrirIrrec}
+            >
+              {fr("Créance irrécouvrable")}
+            </button>
+          ) : null}
+          {libelle === "Irrécouvrable" ? (
+            <button
+              type="button"
+              className="btn-facturation btn-facturation--fort"
+              data-testid="facturation-lever-irrecouvrable"
+              disabled={!peutAgir}
+              onClick={onLeverIrrec}
+            >
+              {fr("Lever l'irrécouvrable")}
             </button>
           ) : null}
         </div>

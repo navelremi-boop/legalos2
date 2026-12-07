@@ -52,6 +52,7 @@ type FactureLue = {
   numero: number | string | null;
   montant_ttc_centimes: number | null;
   statut: string | null;
+  irrecouvrable: number | null;
   encaisse_centimes: number | null;
 };
 
@@ -63,11 +64,12 @@ export async function lireFacturesContact(contactId: string): Promise<FactureFic
   const database = await getPowerSyncDatabase();
   const lignes = await database.getAll<FactureLue>(
     `SELECT f.id AS id, f.numero AS numero, f.montant_ttc_centimes AS montant_ttc_centimes, f.statut AS statut,
+            f.irrecouvrable AS irrecouvrable,
             COALESCE(SUM(e.montant_centimes), 0) AS encaisse_centimes
      FROM factures f
      LEFT JOIN facture_encaissements e ON e.facture_id = f.id
      WHERE f.contact_id = ?
-     GROUP BY f.id, f.numero, f.montant_ttc_centimes, f.statut`,
+     GROUP BY f.id, f.numero, f.montant_ttc_centimes, f.statut, f.irrecouvrable`,
     [contactId],
   );
   return lignes.map((ligne) => ({
@@ -78,6 +80,7 @@ export async function lireFacturesContact(contactId: string): Promise<FactureFic
     ttcCentimes: ligne.montant_ttc_centimes ?? 0,
     encaisseCentimes: ligne.encaisse_centimes ?? 0,
     brouillon: ligne.statut !== "validee",
+    irrecouvrable: (ligne.irrecouvrable ?? 0) !== 0,
   }));
 }
 

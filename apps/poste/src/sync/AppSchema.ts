@@ -548,6 +548,10 @@ const factures = new Table(
     date_emission: column.text,
     /** Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon. */
     date_echeance: column.text,
+    /** 1 si créance irrécouvrable (sortie de l'encours) ; 0 sinon. */
+    irrecouvrable: column.integer,
+    irrecouvrable_motif: column.text,
+    irrecouvrable_le: column.text,
   },
   { indexes: { contact: ["contact_id"], dossier: ["dossier_id"] } },
 );

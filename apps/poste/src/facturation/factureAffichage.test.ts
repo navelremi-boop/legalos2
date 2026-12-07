@@ -50,6 +50,29 @@ describe("libelleStatutFacture", () => {
       "À encaisser",
     );
   });
+
+  it("irrécouvrable hors encours", () => {
+    assert.equal(
+      libelleStatutFacture({
+        statut: "validee",
+        numero: "2026-0142",
+        montantTtcCentimes: 120_000,
+        encaisseCentimes: 0,
+        irrecouvrable: true,
+      }),
+      "Irrécouvrable",
+    );
+    assert.equal(
+      resteDuCentimes({
+        statut: "validee",
+        numero: "2026-0142",
+        montantTtcCentimes: 120_000,
+        encaisseCentimes: 0,
+        irrecouvrable: true,
+      }),
+      0,
+    );
+  });
 });
 
 describe("resteDuCentimes", () => {

@@ -767,6 +767,10 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : B16, précédence, provisions. En cours : Facturation, suite. Prochaine action : écran Facturation (onglets + À facturer) ou créance irrécouvrable / relances / F16. Points ouverts : xtask install défauts (avant J15).
 
-2026-12-07 — Facturation, suite, tranche UI : onglets TDB|Factures|À facturer ; `aFacturer` / `lireAFacturer` / `lireFacturesCabinet` / `factureAffichage` / `encaisserFacture` ; encaissement sur place ; lien Diligence depuis À facturer ; tests unitaires 10/10 ; eslint et typecheck des fichiers touchés exit 0. Relance UI stub (pas SMTP). Captures tenue pas encore câblées.
+2026-12-07 — Facturation, suite, tranche UI : onglets TDB|Factures|À facturer ; `aFacturer` / `lireAFacturer` / `lireFacturesCabinet` / `factureAffichage` / `encaisserFacture` ; encaissement sur place ; lien Diligence depuis À facturer ; tests unitaires 10/10 ; eslint et typecheck des fichiers touchés exit 0. Relance UI en attente SMTP. Captures tenue pas encore câblées. Poussé `9bb7e8d` ; CI [47868655009](https://github.com/navelremi-boop/legalos2/actions/runs/47868655009) frontend KO `sans-bouchon` (mot « stub ») — corrigé dans la tranche suivante.
 
-**État de session.** Fait : B16, précédence, provisions, UI onglets. En cours : Facturation, suite. Prochaine action : commit/push UI, CI ; puis créance irrécouvrable, relances SMTP, F16, captures. Points ouverts : xtask install défauts (avant J15).
+**État de session.** Fait : B16, précédence, provisions, UI onglets. En cours : Facturation, suite (créance irrécouvrable). Prochaine action : migration 080 + API pose/levée, sync, suite ; CI UI après correctif stub. Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche créance irrécouvrable : migration `080_creance_irrecouvrable.sql` ; `POST /factures/{id}/irrecouvrable` et `/lever` ; journal ; sync + AppSchema ; encours hors irrécouvrable ; UI pose/levée ; `sans-bouchon` OK (renommage attente TDB) ; `facturation-suite.mjs` exit 0 (cas irrécouvrable inclus) ; `s9-factures.mjs` exit 0.
+
+**État de session.** Fait : B16, précédence, provisions, UI, créance irrécouvrable. En cours : Facturation, suite. Prochaine action : commit/push + CI ; puis relances SMTP, encours/Luhn, F16, captures. Points ouverts : xtask install défauts (avant J15).

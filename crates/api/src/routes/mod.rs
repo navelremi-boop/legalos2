@@ -252,6 +252,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/factures/{id}/emettre", post(factures::emettre))
         .route("/factures/{id}/encaissements", post(factures::encaisser))
         .route("/factures/{id}/avoir", post(factures::avoir))
+        .route(
+            "/factures/{id}/irrecouvrable",
+            post(factures::poser_irrecouvrable),
+        )
+        .route(
+            "/factures/{id}/irrecouvrable/lever",
+            post(factures::lever_irrecouvrable),
+        )
         .route("/factures/{id}/cii", get(factures::lire_cii))
         .route("/factures/{id}/pdf", get(factures::lire_pdf))
         .route("/annuaire/{siren}", get(factures::annuaire))

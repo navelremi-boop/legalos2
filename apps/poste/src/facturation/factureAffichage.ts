@@ -6,6 +6,7 @@ export type LibelleStatutFacture =
   | "À encaisser"
   | "Payée en partie"
   | "Encaissée"
+  | "Irrécouvrable"
   | "Avoir";
 
 /** Statut d'affichage dérivé du statut sync et des encaissements. */
@@ -14,9 +15,11 @@ export function libelleStatutFacture(facture: {
   numero: string | null;
   montantTtcCentimes: number;
   encaisseCentimes: number;
+  irrecouvrable?: boolean;
 }): LibelleStatutFacture {
   if (facture.statut === "avoir") return "Avoir";
   if (facture.statut === "brouillon" || facture.numero === null) return "Brouillon";
+  if (facture.irrecouvrable) return "Irrécouvrable";
   if (facture.montantTtcCentimes > 0 && facture.encaisseCentimes >= facture.montantTtcCentimes) {
     return "Encaissée";
   }
@@ -25,14 +28,22 @@ export function libelleStatutFacture(facture: {
   return "Validée";
 }
 
-/** Reste dû TTC (0 sur brouillon, avoir ou encaissée). */
+/** Reste dû TTC (0 sur brouillon, avoir, encaissée ou irrécouvrable). */
 export function resteDuCentimes(facture: {
   statut: string;
   numero: string | null;
   montantTtcCentimes: number;
   encaisseCentimes: number;
+  irrecouvrable?: boolean;
 }): number {
   const libelle = libelleStatutFacture(facture);
-  if (libelle === "Brouillon" || libelle === "Avoir" || libelle === "Encaissée") return 0;
+  if (
+    libelle === "Brouillon" ||
+    libelle === "Avoir" ||
+    libelle === "Encaissée" ||
+    libelle === "Irrécouvrable"
+  ) {
+    return 0;
+  }
   return Math.max(0, facture.montantTtcCentimes - facture.encaisseCentimes);
 }

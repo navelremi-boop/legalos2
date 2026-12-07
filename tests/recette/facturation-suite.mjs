@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Facturation, suite — B16 (honoraire de résultat) + précédence des taux + taux figé + provisions (F17).
- * API + Postgres réel (instance locale 8088 par défaut, déjà migrée 079).
+ * Facturation, suite — B16 + précédence + taux figé + provisions (F17) + créance irrécouvrable.
+ * API + Postgres réel (instance locale 8088 par défaut, déjà migrée 080).
  * Usage : node tests/recette/facturation-suite.mjs
  */
 import { randomUUID } from "node:crypto";
@@ -427,6 +427,13 @@ async function main() {
      )`,
   );
   if (colAcompte !== "t") fail("colonne factures.acompte absente (migration 079)");
+  const colIrrec = await sql(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'factures' AND column_name = 'irrecouvrable'
+     )`,
+  );
+  if (colIrrec !== "t") fail("colonne factures.irrecouvrable absente (migration 080)");
   await assurerIdentiteCabinet(jeton);
 
   // --- Cas 1 : refus résultat seul ---
@@ -777,6 +784,68 @@ async function main() {
     fail(`finale : DuePayableAmount attendu ${resteAttendu}`);
   }
   ok("provision : imputation sur la facture finale (mentions + CII)");
+
+  // --- Cas 8 : créance irrécouvrable (pose, journal, hors encours, levée) ---
+  const dossierIrr = await creerDossier(jeton, `FS irrécouvrable ${suffixe}`);
+  await rattacherClient(jeton, dossierIrr, `${suffixe}8`);
+  const idDilIrr = await creerDiligence(jeton, {
+    dossierId: dossierIrr,
+    typeId: typeTemps,
+    quantiteMilli: 60_000,
+    prix: 100_000,
+    description: "Temps pour créance irrécouvrable",
+  });
+  const prepIrr = await preparer(jeton, dossierIrr, [idDilIrr], `fs-prep-irr-${suffixe}`);
+  if (prepIrr.statut !== 200) {
+    fail(`preparer irrécouvrable : ${prepIrr.statut} ${prepIrr.texte.slice(0, 300)}`);
+  }
+  const factureIrr = await validerFacture(jeton, prepIrr.factureId);
+  if (!factureIrr.numero) fail("irrécouvrable : numéro absent");
+  const pose = await jsonFetch(jeton, `/factures/${prepIrr.factureId}/irrecouvrable`, {
+    method: "POST",
+    body: JSON.stringify({ motif: "Client introuvable après relances", date: "2026-12-01" }),
+  });
+  if (pose.statut !== 200) {
+    fail(`pose irrécouvrable : ${pose.statut} ${pose.texte.slice(0, 300)}`);
+  }
+  if (!pose.corps?.irrecouvrable) fail("pose : irrecouvrable false");
+  if (pose.corps?.irrecouvrable_motif !== "Client introuvable après relances") {
+    fail(`pose motif : ${pose.corps?.irrecouvrable_motif}`);
+  }
+  if (pose.corps?.irrecouvrable_le !== "2026-12-01") {
+    fail(`pose date : ${pose.corps?.irrecouvrable_le}`);
+  }
+  const journalPose = await sql(
+    `SELECT valeur_appliquee FROM journal_modifications WHERE enregistrement_id = '${prepIrr.factureId}' AND champ = 'irrecouvrable' ORDER BY cree_le DESC LIMIT 1`,
+  );
+  if (!journalPose.includes("2026-12-01|Client introuvable après relances")) {
+    fail(`journal pose : ${journalPose}`);
+  }
+  const encaisseRefuse = await jsonFetch(jeton, `/factures/${prepIrr.factureId}/encaissements`, {
+    method: "POST",
+    body: JSON.stringify({
+      montant_centimes: 1_000,
+      cle_idempotence: `fs-enc-irr-${suffixe}`,
+    }),
+  });
+  if (encaisseRefuse.statut !== 409) {
+    fail(`encaissement sur irrécouvrable attendu 409, reçu ${encaisseRefuse.statut}`);
+  }
+  const levee = await jsonFetch(jeton, `/factures/${prepIrr.factureId}/irrecouvrable/lever`, {
+    method: "POST",
+  });
+  if (levee.statut !== 200) {
+    fail(`levée : ${levee.statut} ${levee.texte.slice(0, 300)}`);
+  }
+  if (levee.corps?.irrecouvrable) fail("levée : irrecouvrable toujours true");
+  if (levee.corps?.irrecouvrable_motif !== null && levee.corps?.irrecouvrable_motif !== undefined) {
+    fail(`levée motif : ${levee.corps?.irrecouvrable_motif}`);
+  }
+  const journalLevee = await sql(
+    `SELECT valeur_appliquee FROM journal_modifications WHERE enregistrement_id = '${prepIrr.factureId}' AND champ = 'irrecouvrable' ORDER BY cree_le DESC LIMIT 1`,
+  );
+  if (journalLevee !== "leve") fail(`journal levée : ${journalLevee}`);
+  ok("créance irrécouvrable : pose, journal, refus encaissement, levée");
 
   console.log("facturation-suite: OK");
 }

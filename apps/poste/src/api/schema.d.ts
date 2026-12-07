@@ -1060,6 +1060,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/factures/{id}/irrecouvrable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["poser_irrecouvrable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/factures/{id}/irrecouvrable/lever": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lever_irrecouvrable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/factures/{id}/pdf": {
         parameters: {
             query?: never;
@@ -3040,6 +3072,12 @@ export interface components {
             deja_paye_centimes: number;
             /** Format: uuid */
             id: string;
+            /** @description Créance irrécouvrable (sortie de l'encours et des relances, sans avoir). */
+            irrecouvrable: boolean;
+            /** @description Date de pose (AAAA-MM-JJ) ; nulle si la créance n'est pas irrécouvrable. */
+            irrecouvrable_le?: string | null;
+            /** @description Motif de la pose ; nul si la créance n'est pas irrécouvrable. */
+            irrecouvrable_motif?: string | null;
             /** Format: int64 */
             montant_ht_centimes: number;
             /** Format: int64 */
@@ -3259,6 +3297,12 @@ export interface components {
              *     afficher comme telle.
              */
             verifiee: boolean;
+        };
+        IrrecouvrableRequest: {
+            /** @description Date de pose (AAAA-MM-JJ). Absente : date du jour à Paris. */
+            date?: string | null;
+            /** @description Motif obligatoire (texte libre, 1 à 500 caractères). */
+            motif: string;
         };
         JwksResponse: {
             keys: unknown[];
@@ -7267,6 +7311,137 @@ export interface operations {
                 };
             };
             /** @description Plateforme absente ou indisponible, erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    poser_irrecouvrable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la facture validée */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IrrecouvrableRequest"];
+            };
+        };
+        responses: {
+            /** @description Créance posée irrécouvrable (sortie de l'encours et des relances, sans avoir) ; rejeu sans effet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactureResponse"];
+                };
+            };
+            /** @description Motif ou date invalide, ou avoir */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture non validée */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    lever_irrecouvrable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la facture validée irrécouvrable */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Créance irrécouvrable levée (retour dans l'encours) ; rejeu sans effet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactureResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture non validée */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Erreur interne */
             500: {
                 headers: {
                     [name: string]: unknown;

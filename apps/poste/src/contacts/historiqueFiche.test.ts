@@ -65,6 +65,15 @@ describe("historique de la fiche, factures", () => {
     assert.equal(synthese.encoursCentimes, 0);
   });
 
+  it("exclut une créance irrécouvrable de l'encours", () => {
+    const synthese = syntheseFactures([
+      { ...FACTURE, ttcCentimes: 100_000, encaisseCentimes: 0, irrecouvrable: true },
+      { ...FACTURE, id: "f2", ttcCentimes: 40_000, encaisseCentimes: 10_000 },
+    ]);
+    assert.equal(synthese.encoursCentimes, 30_000);
+    assert.equal(synthese.factureCentimes, 140_000);
+  });
+
   it("compose les trois tuiles de la maquette : facturé en 2026, encaissé, encours", () => {
     const tuiles = tuilesFactures([
       FACTURE,

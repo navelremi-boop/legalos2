@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::conflits::{noter_historique, ContexteChamp};
 use crate::error::ApiError;
 use crate::facturation::{cii_en16931, tva_centimes, FactureCii, LigneCii, PartieCii};
 use crate::identite_cabinet::{message_taux_tva_absent, IdentiteCabinet};
@@ -99,6 +100,12 @@ pub struct FactureResponse {
     pub date_echeance: Option<String>,
     /// Facture d'acompte / provision (F17).
     pub acompte: bool,
+    /// Créance irrécouvrable (sortie de l'encours et des relances, sans avoir).
+    pub irrecouvrable: bool,
+    /// Motif de la pose ; nul si la créance n'est pas irrécouvrable.
+    pub irrecouvrable_motif: Option<String>,
+    /// Date de pose (AAAA-MM-JJ) ; nulle si la créance n'est pas irrécouvrable.
+    pub irrecouvrable_le: Option<String>,
     /// Déjà payé figé à la validation (encaissements + provisions imputées) ; 0 sur un brouillon.
     pub deja_paye_centimes: i64,
 }
@@ -117,6 +124,25 @@ pub struct EncaisserRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct AvoirRequest {
     pub id: Uuid,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct IrrecouvrableRequest {
+    /// Motif obligatoire (texte libre, 1 à 500 caractères).
+    pub motif: String,
+    /// Date de pose (AAAA-MM-JJ). Absente : date du jour à Paris.
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+fn date_aaaa_mm_jj(valeur: &str) -> bool {
+    let b = valeur.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..].iter().all(u8::is_ascii_digit)
 }
 
 /// Contenu binaire d'un PDF (PDF/A-3b Factur-X), pour la description du contrat.
@@ -659,6 +685,11 @@ pub async fn encaisser(
     Json(body): Json<EncaisserRequest>,
 ) -> Result<Json<FactureResponse>, ApiError> {
     let facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
+    if facture.irrecouvrable {
+        return Err(ApiError::conflict(
+            "Créance irrécouvrable : encaissement impossible tant qu'elle n'est pas levée.",
+        ));
+    }
     if body.montant_centimes <= 0 {
         return Err(ApiError::bad_request("Montant nul"));
     }
@@ -908,6 +939,7 @@ struct FactureLue {
     montant_tva_centimes: i64,
     montant_ttc_centimes: i64,
     taux_tva_bp: i32,
+    irrecouvrable: bool,
 }
 
 /// Facture validée du cabinet, dans un dossier que l'utilisateur voit. Absente, d'un autre cabinet ou d'un dossier
@@ -918,8 +950,8 @@ async fn facture_validee(
     utilisateur_id: Uuid,
     id: Uuid,
 ) -> Result<FactureLue, ApiError> {
-    let row = sqlx::query_as::<_, (Uuid, String, String, String, Option<i64>, i64, i64, i64, i32)>(
-        "SELECT dossier_id, type, type_client, statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, taux_tva_bp FROM factures WHERE id = $1 AND cabinet_id = $2",
+    let row = sqlx::query_as::<_, (Uuid, String, String, String, Option<i64>, i64, i64, i64, i32, bool)>(
+        "SELECT dossier_id, type, type_client, statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, irrecouvrable FROM factures WHERE id = $1 AND cabinet_id = $2",
     )
     .bind(id)
     .bind(cabinet_id)
@@ -947,7 +979,156 @@ async fn facture_validee(
         montant_tva_centimes: row.6,
         montant_ttc_centimes: row.7,
         taux_tva_bp: row.8,
+        irrecouvrable: row.9,
     })
+}
+
+#[utoipa::path(
+    post,
+    path = "/factures/{id}/irrecouvrable",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    params(("id" = Uuid, Path, description = "Identifiant de la facture validée")),
+    request_body = IrrecouvrableRequest,
+    responses(
+        (status = 200, description = "Créance posée irrécouvrable (sortie de l'encours et des relances, sans avoir) ; rejeu sans effet", body = FactureResponse),
+        (status = 400, description = "Motif ou date invalide, ou avoir", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Facture introuvable", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Facture non validée", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn poser_irrecouvrable(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    Json(body): Json<IrrecouvrableRequest>,
+) -> Result<Json<FactureResponse>, ApiError> {
+    let facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
+    if facture.type_document != "facture" {
+        return Err(ApiError::bad_request(
+            "Un avoir ne peut pas être posé irrécouvrable",
+        ));
+    }
+    let motif = body.motif.trim();
+    if motif.is_empty() || motif.chars().count() > 500 {
+        return Err(ApiError::bad_request(
+            "Motif requis (500 caractères au plus)",
+        ));
+    }
+    let date_opt = body
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(d) = date_opt {
+        if !date_aaaa_mm_jj(d) {
+            return Err(ApiError::bad_request("Date invalide (AAAA-MM-JJ attendu)"));
+        }
+    }
+    if facture.irrecouvrable {
+        return charger(&state, claims.cabinet_id, id).await.map(Json);
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("transaction"))?;
+    let date_pose = date_paris(&mut *tx, time::OffsetDateTime::now_utc()).await?;
+    let date_appliquee = match date_opt {
+        Some(d) => d.to_owned(),
+        None => format!(
+            "{:04}-{:02}-{:02}",
+            date_pose.year(),
+            date_pose.month() as u8,
+            date_pose.day()
+        ),
+    };
+    sqlx::query(
+        "UPDATE factures SET irrecouvrable = true, irrecouvrable_motif = $2, irrecouvrable_le = $3::date WHERE id = $1 AND statut = 'validee' AND irrecouvrable = false",
+    )
+    .bind(id)
+    .bind(motif)
+    .bind(&date_appliquee)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("pose irrécouvrable"))?;
+    noter_historique(
+        &mut tx,
+        &ContexteChamp {
+            cabinet_id: claims.cabinet_id,
+            poste_id: claims.poste_id,
+            auteur_id: claims.sub,
+            base_revision: 1,
+            enregistrement_id: id,
+            table_cible: "factures",
+            dossier_id: Some(facture.dossier_id),
+        },
+        "irrecouvrable",
+        &format!("{date_appliquee}|{motif}"),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("commit"))?;
+    charger(&state, claims.cabinet_id, id).await.map(Json)
+}
+
+#[utoipa::path(
+    post,
+    path = "/factures/{id}/irrecouvrable/lever",
+    tag = "factures",
+    security(("bearer_auth" = [])),
+    params(("id" = Uuid, Path, description = "Identifiant de la facture validée irrécouvrable")),
+    responses(
+        (status = 200, description = "Créance irrécouvrable levée (retour dans l'encours) ; rejeu sans effet", body = FactureResponse),
+        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Facture introuvable", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Facture non validée", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn lever_irrecouvrable(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+) -> Result<Json<FactureResponse>, ApiError> {
+    let facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
+    if !facture.irrecouvrable {
+        return charger(&state, claims.cabinet_id, id).await.map(Json);
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("transaction"))?;
+    sqlx::query(
+        "UPDATE factures SET irrecouvrable = false, irrecouvrable_motif = NULL, irrecouvrable_le = NULL WHERE id = $1 AND statut = 'validee' AND irrecouvrable = true",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("levée irrécouvrable"))?;
+    noter_historique(
+        &mut tx,
+        &ContexteChamp {
+            cabinet_id: claims.cabinet_id,
+            poste_id: claims.poste_id,
+            auteur_id: claims.sub,
+            base_revision: 1,
+            enregistrement_id: id,
+            table_cible: "factures",
+            dossier_id: Some(facture.dossier_id),
+        },
+        "irrecouvrable",
+        "leve",
+    )
+    .await?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("commit"))?;
+    charger(&state, claims.cabinet_id, id).await.map(Json)
 }
 
 #[utoipa::path(
@@ -1388,9 +1569,12 @@ pub(crate) async fn charger(
         Option<time::Date>,
         Option<time::Date>,
         bool,
+        bool,
+        Option<String>,
+        Option<time::Date>,
     );
     let row = sqlx::query_as::<_, Ligne>(
-        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, acompte FROM factures WHERE id = $1 AND cabinet_id = $2",
+        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, acompte, irrecouvrable, irrecouvrable_motif, irrecouvrable_le FROM factures WHERE id = $1 AND cabinet_id = $2",
     )
     .bind(id)
     .bind(cabinet_id)
@@ -1421,6 +1605,9 @@ pub(crate) async fn charger(
         date_emission: row.6.map(iso),
         date_echeance: row.7.map(iso),
         acompte: row.8,
+        irrecouvrable: row.9,
+        irrecouvrable_motif: row.10,
+        irrecouvrable_le: row.11.map(iso),
         deja_paye_centimes: deja_paye,
     })
 }

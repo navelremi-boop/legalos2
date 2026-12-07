@@ -23,6 +23,8 @@ export type FactureFiche = {
   ttcCentimes: number;
   encaisseCentimes: number;
   brouillon: boolean;
+  /** Sortie de l'encours sans avoir (créance irrécouvrable). */
+  irrecouvrable?: boolean;
 };
 
 /**
@@ -223,8 +225,10 @@ export function syntheseFactures(factures: readonly FactureFiche[]): SyntheseFac
   let encours = 0;
   for (const ligne of validees) {
     encaisse += ligne.encaisseCentimes;
-    const reste = ligne.ttcCentimes - ligne.encaisseCentimes;
-    encours += reste > 0 ? reste : 0;
+    if (!ligne.irrecouvrable) {
+      const reste = ligne.ttcCentimes - ligne.encaisseCentimes;
+      encours += reste > 0 ? reste : 0;
+    }
     const date = ligne.dateIso === null ? null : dateCivile(ligne.dateIso);
     if (annee === null || date?.annee === annee) facture += ligne.ttcCentimes;
   }
