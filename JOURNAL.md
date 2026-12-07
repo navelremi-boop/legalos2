@@ -754,3 +754,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Contrôleur Conventions VALIDÉ ([c8fa0505](c8fa0505-fc1c-4199-8903-c126438c3342)) : `conventions-honoraires.mjs` exit 0 (deux postes, alerte préparateur), lint:ci exit 0, CI [47852246448](https://github.com/navelremi-boop/legalos2/actions/runs/47852246448) 7/7, critères PLAN non affaiblis. `plan:` coche `2c393d7`.
 
 **État de session.** Fait : Conventions VALIDÉ. En cours : Facturation, suite. Prochaine action : inventaire vs critères PLAN (B16 résultat, provisions, À facturer, F16 franchise TVA). Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche B16 : `preparer-facture` refuse résultat sans principal ou sans convention mode résultat signée ; `facturation-suite.mjs` exit 0 (4 cas) ; 6 tests unitaires ; poussé `a22fb01`.
+
+**État de session.** Fait : B16. En cours : Facturation, suite. Prochaine action : précédence des taux (5 niveaux) + figé à la saisie, puis provisions / écran À facturer. Points ouverts : xtask install défauts (avant J15) ; F16.
