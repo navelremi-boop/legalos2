@@ -758,3 +758,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Facturation, suite, tranche B16 : `preparer-facture` refuse résultat sans principal ou sans convention mode résultat signée ; `facturation-suite.mjs` exit 0 (4 cas) ; 6 tests unitaires ; poussé `a22fb01`.
 
 **État de session.** Fait : B16. En cours : Facturation, suite. Prochaine action : précédence des taux (5 niveaux) + figé à la saisie, puis provisions / écran À facturer. Points ouverts : xtask install défauts (avant J15) ; F16.
+
+2026-12-07 — Facturation, suite, tranche précédence taux : 5 niveaux + gel ; `facturation-suite.mjs` exit 0 (B16 + figé + précédence) ; poussé `487d760`.
+
+**État de session.** Fait : B16 + précédence taux. En cours : Facturation, suite (provisions). Prochaine action : provisions (appel, encaissement, imputation). Points ouverts : xtask install défauts (avant J15) ; F16.
