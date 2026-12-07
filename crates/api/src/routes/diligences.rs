@@ -6,7 +6,10 @@ use crate::conflits::{
     valider_base_revision, ContexteChamp,
 };
 use crate::error::ApiError;
-use crate::facturation::{ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes};
+use crate::facturation::{
+    ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes, resoudre_taux_horaire,
+    EntreeTauxHoraire,
+};
 use crate::routes::temps::exiger_dossier_existant;
 use crate::state::AppState;
 use axum::http::StatusCode;
@@ -1007,9 +1010,10 @@ pub async fn deplacer_diligence(
             .await
             .map(Json);
     }
-    let courant = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64, i64, String, i64)>(
+    let courant = sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, i64, i64, String, i64)>(
         r#"
-        SELECT cabinet_id, dossier_id, type_id, quantite_milli, prix_unitaire_centimes, etat, revision
+        SELECT cabinet_id, dossier_id, type_id, intervenant_id, quantite_milli,
+               prix_unitaire_centimes, etat, revision
         FROM diligences WHERE id = $1 FOR UPDATE
         "#,
     )
@@ -1025,12 +1029,12 @@ pub async fn deplacer_diligence(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Diligence introuvable"));
     }
-    if courant.5 != "libre" {
+    if courant.6 != "libre" {
         return Err(ApiError::conflict(
             "Cette diligence n'est plus libre et ne peut pas être déplacée.",
         ));
     }
-    valider_base_revision(body.base_revision, courant.6)?;
+    valider_base_revision(body.base_revision, courant.7)?;
     exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, courant.1).await?;
     exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_cible_id).await?;
     if body.dossier_cible_id == courant.1 {
@@ -1054,44 +1058,20 @@ pub async fn deplacer_diligence(
     .ok_or_else(|| ApiError::not_found("Type de diligence introuvable"))?
     .0;
 
-    let mut prix = courant.4;
-    let mut montant = calculer_montant(&code, courant.3, prix)?;
-    // F13 : temps passé → taux applicable au dossier d'arrivée (dossier puis cabinet).
+    let mut prix = courant.5;
+    let mut montant = calculer_montant(&code, courant.4, prix)?;
+    // F13 : temps passé → taux applicable au dossier d'arrivée (précédence à cinq niveaux).
     if code == "temps_passe" {
-        let taux_dossier = sqlx::query_as::<_, (i64,)>(
-            r#"
-            SELECT centimes_par_heure FROM taux_horaires
-            WHERE cabinet_id = $1 AND dossier_id = $2
-            ORDER BY cree_le DESC LIMIT 1
-            "#,
+        if let Some(t) = taux_applicable_dossier(
+            &mut tx,
+            claims.cabinet_id,
+            body.dossier_cible_id,
+            courant.3,
         )
-        .bind(claims.cabinet_id)
-        .bind(body.dossier_cible_id)
-        .fetch_optional(
-            tx.acquire()
-                .await
-                .map_err(|_| ApiError::internal("Transaction"))?,
-        )
-        .await
-        .map_err(|_| ApiError::internal("taux dossier"))?;
-        let taux_cabinet = sqlx::query_as::<_, (i64,)>(
-            r#"
-            SELECT centimes_par_heure FROM taux_horaires
-            WHERE cabinet_id = $1 AND dossier_id IS NULL AND client_partie_id IS NULL AND intervenant_id IS NULL
-            ORDER BY cree_le DESC LIMIT 1
-            "#,
-        )
-        .bind(claims.cabinet_id)
-        .fetch_optional(
-            tx.acquire()
-                .await
-                .map_err(|_| ApiError::internal("Transaction"))?,
-        )
-        .await
-        .map_err(|_| ApiError::internal("taux cabinet"))?;
-        if let Some((t,)) = taux_dossier.or(taux_cabinet) {
+        .await?
+        {
             prix = t;
-            montant = calculer_montant(&code, courant.3, prix)?;
+            montant = calculer_montant(&code, courant.4, prix)?;
         }
     }
 
@@ -1299,6 +1279,114 @@ pub async fn supprimer_brouillon_facture(
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lit les cinq portées de `taux_horaires` pour un dossier et un intervenant, puis applique la précédence F0.
+async fn taux_applicable_dossier(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    intervenant_id: Uuid,
+) -> Result<Option<i64>, ApiError> {
+    let conn = tx
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+
+    let intervenant_dossier = sqlx::query_as::<_, (i64,)>(
+        r#"
+        SELECT centimes_par_heure FROM taux_horaires
+        WHERE cabinet_id = $1 AND dossier_id = $2 AND intervenant_id = $3
+        ORDER BY cree_le DESC LIMIT 1
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .bind(intervenant_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|_| ApiError::internal("taux intervenant-dossier"))?
+    .map(|(c,)| c);
+
+    let dossier = sqlx::query_as::<_, (i64,)>(
+        r#"
+        SELECT centimes_par_heure FROM taux_horaires
+        WHERE cabinet_id = $1 AND dossier_id = $2
+          AND intervenant_id IS NULL AND client_partie_id IS NULL
+        ORDER BY cree_le DESC LIMIT 1
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|_| ApiError::internal("taux dossier"))?
+    .map(|(c,)| c);
+
+    let client = sqlx::query_as::<_, (i64,)>(
+        r#"
+        SELECT t.centimes_par_heure FROM taux_horaires t
+        WHERE t.cabinet_id = $1
+          AND t.dossier_id IS NULL AND t.intervenant_id IS NULL
+          AND t.client_partie_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM parties p
+            WHERE p.id = t.client_partie_id
+              AND p.contact_id IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM dossier_intervenants i
+                JOIN qualites q ON q.id = i.qualite_id AND q.code = 'client'
+                WHERE i.dossier_id = $2 AND i.contact_id = p.contact_id
+              )
+          )
+        ORDER BY t.cree_le DESC LIMIT 1
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|_| ApiError::internal("taux client"))?
+    .map(|(c,)| c);
+
+    let intervenant = sqlx::query_as::<_, (i64,)>(
+        r#"
+        SELECT centimes_par_heure FROM taux_horaires
+        WHERE cabinet_id = $1 AND intervenant_id = $2
+          AND dossier_id IS NULL AND client_partie_id IS NULL
+        ORDER BY cree_le DESC LIMIT 1
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(intervenant_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|_| ApiError::internal("taux intervenant"))?
+    .map(|(c,)| c);
+
+    let cabinet = sqlx::query_as::<_, (i64,)>(
+        r#"
+        SELECT centimes_par_heure FROM taux_horaires
+        WHERE cabinet_id = $1
+          AND dossier_id IS NULL AND client_partie_id IS NULL AND intervenant_id IS NULL
+        ORDER BY cree_le DESC LIMIT 1
+        "#,
+    )
+    .bind(cabinet_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|_| ApiError::internal("taux cabinet"))?
+    .map(|(c,)| c);
+
+    Ok(resoudre_taux_horaire(&EntreeTauxHoraire {
+        saisi: None,
+        intervenant_dossier,
+        dossier,
+        client,
+        intervenant,
+        cabinet,
+    })
+    .map(|(centimes, _)| centimes))
 }
 
 #[cfg(test)]

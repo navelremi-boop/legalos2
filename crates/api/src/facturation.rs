@@ -12,6 +12,55 @@ pub fn ht_temps_centimes(minutes: i32, taux_centimes_heure: i64) -> Option<i64> 
     Some(i64::from(minutes) * taux_centimes_heure / 60)
 }
 
+/// Origine du taux retenu (précédence PROVISOIRE commandement 10/10/2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrigineTauxHoraire {
+    Saisie,
+    IntervenantDossier,
+    Dossier,
+    Client,
+    Intervenant,
+    Cabinet,
+}
+
+/// Entrées brutes pour la résolution ; chaque Option est une portée éventuelle en centimes/heure.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EntreeTauxHoraire {
+    pub saisi: Option<i64>,
+    pub intervenant_dossier: Option<i64>,
+    pub dossier: Option<i64>,
+    pub client: Option<i64>,
+    pub intervenant: Option<i64>,
+    pub cabinet: Option<i64>,
+}
+
+fn taux_positif(valeur: Option<i64>) -> Option<i64> {
+    valeur.filter(|&centimes| centimes > 0)
+}
+
+/// Précédence : saisie, intervenant sur le dossier, dossier, client, intervenant, cabinet.
+pub fn resoudre_taux_horaire(entree: &EntreeTauxHoraire) -> Option<(i64, OrigineTauxHoraire)> {
+    if let Some(c) = taux_positif(entree.saisi) {
+        return Some((c, OrigineTauxHoraire::Saisie));
+    }
+    if let Some(c) = taux_positif(entree.intervenant_dossier) {
+        return Some((c, OrigineTauxHoraire::IntervenantDossier));
+    }
+    if let Some(c) = taux_positif(entree.dossier) {
+        return Some((c, OrigineTauxHoraire::Dossier));
+    }
+    if let Some(c) = taux_positif(entree.client) {
+        return Some((c, OrigineTauxHoraire::Client));
+    }
+    if let Some(c) = taux_positif(entree.intervenant) {
+        return Some((c, OrigineTauxHoraire::Intervenant));
+    }
+    if let Some(c) = taux_positif(entree.cabinet) {
+        return Some((c, OrigineTauxHoraire::Cabinet));
+    }
+    None
+}
+
 /// HT hors temps : (quantité_milli × prix) / 1000, demi-centime vers le haut (+∞). F11.
 pub fn ht_hors_temps_centimes(quantite_milli: i64, prix_unitaire_centimes: i64) -> Option<i64> {
     if quantite_milli == 0 {
@@ -343,7 +392,8 @@ fn echapper(texte: &str) -> String {
 mod tests {
     use super::{
         aaaammjj, cii_en16931, ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes,
-        tva_centimes, FactureCii, LigneCii, PartieCii,
+        resoudre_taux_horaire, tva_centimes, EntreeTauxHoraire, FactureCii, LigneCii,
+        OrigineTauxHoraire, PartieCii,
     };
     use time::{Date, Month};
 
@@ -356,6 +406,78 @@ mod tests {
         assert_eq!(ht_temps_centimes(60, 6_000), Some(6_000));
         assert_eq!(ht_temps_centimes(30, 12_000), Some(6_000));
         assert_eq!(ht_temps_centimes(0, 6_000), None);
+    }
+
+    #[test]
+    fn precedance_taux_horaire_cinq_niveaux_et_saisie() {
+        // Valeurs attendues écrites à la main (centimes/heure).
+        let complet = EntreeTauxHoraire {
+            saisi: Some(12_000),
+            intervenant_dossier: Some(28_000),
+            dossier: Some(25_000),
+            client: Some(22_000),
+            intervenant: Some(20_000),
+            cabinet: Some(15_000),
+        };
+        assert_eq!(
+            resoudre_taux_horaire(&complet),
+            Some((12_000, OrigineTauxHoraire::Saisie))
+        );
+        assert_eq!(
+            resoudre_taux_horaire(&EntreeTauxHoraire {
+                saisi: None,
+                ..complet
+            }),
+            Some((28_000, OrigineTauxHoraire::IntervenantDossier))
+        );
+        assert_eq!(
+            resoudre_taux_horaire(&EntreeTauxHoraire {
+                saisi: None,
+                intervenant_dossier: None,
+                ..complet
+            }),
+            Some((25_000, OrigineTauxHoraire::Dossier))
+        );
+        assert_eq!(
+            resoudre_taux_horaire(&EntreeTauxHoraire {
+                saisi: None,
+                intervenant_dossier: None,
+                dossier: None,
+                ..complet
+            }),
+            Some((22_000, OrigineTauxHoraire::Client))
+        );
+        assert_eq!(
+            resoudre_taux_horaire(&EntreeTauxHoraire {
+                saisi: None,
+                intervenant_dossier: None,
+                dossier: None,
+                client: None,
+                ..complet
+            }),
+            Some((20_000, OrigineTauxHoraire::Intervenant))
+        );
+        assert_eq!(
+            resoudre_taux_horaire(&EntreeTauxHoraire {
+                saisi: None,
+                intervenant_dossier: None,
+                dossier: None,
+                client: None,
+                intervenant: None,
+                cabinet: Some(15_000),
+            }),
+            Some((15_000, OrigineTauxHoraire::Cabinet))
+        );
+        assert_eq!(resoudre_taux_horaire(&EntreeTauxHoraire::default()), None);
+        assert_eq!(
+            resoudre_taux_horaire(&EntreeTauxHoraire {
+                saisi: Some(0),
+                intervenant_dossier: Some(-1),
+                dossier: Some(25_000),
+                ..EntreeTauxHoraire::default()
+            }),
+            Some((25_000, OrigineTauxHoraire::Dossier))
+        );
     }
 
     #[test]

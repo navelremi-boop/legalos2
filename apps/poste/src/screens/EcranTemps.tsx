@@ -174,7 +174,10 @@ export function EcranTemps({
       return;
     }
     const database = await getPowerSyncDatabase();
-    const taux = await tauxApplicableSansChamp(database);
+    const taux = await tauxApplicableSansChamp(database, {
+      dossierId,
+      intervenantId: moiId,
+    });
     if (!taux.ok) {
       setMessage(fr(taux.message));
       return;
@@ -185,6 +188,7 @@ export function EcranTemps({
       minutes: minutesArret,
       libelle,
       tauxCentimesHeure: taux.centimes,
+      intervenantId: moiId,
     });
     if (!ecrit.ok) {
       setMessage(fr(ecrit.message));

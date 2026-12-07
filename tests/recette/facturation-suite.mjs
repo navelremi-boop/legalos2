@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Facturation, suite — première tranche : B16 (honoraire de résultat) à la préparation.
+ * Facturation, suite — B16 (honoraire de résultat) + précédence des taux (5 niveaux) + taux figé.
  * API + Postgres réel (instance locale 8088 par défaut, déjà migrée 078).
  * Usage : node tests/recette/facturation-suite.mjs
  */
@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
@@ -230,6 +230,98 @@ async function creerConvention(jeton, dossierId, { mode, statut }) {
   return id;
 }
 
+async function creerTaux(jeton, { centimes, dossierId, intervenantId, clientPartieId }) {
+  const id = randomUUID();
+  const r = await jsonFetch(jeton, "/taux-horaires", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      centimes_par_heure: centimes,
+      dossier_id: dossierId ?? null,
+      intervenant_id: intervenantId ?? null,
+      client_partie_id: clientPartieId ?? null,
+      idempotence_cle: `fs-taux-${id}`,
+    }),
+  });
+  if (r.statut !== 200 && r.statut !== 201) {
+    fail(`création taux ${centimes}: ${r.statut} ${r.texte.slice(0, 200)}`);
+  }
+  return { id, revision: r.corps?.revision ?? 1 };
+}
+
+async function patchTaux(jeton, tauxId, { centimes, baseRevision }) {
+  const r = await jsonFetch(jeton, `/taux-horaires/${tauxId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      base_revision: baseRevision,
+      centimes_par_heure: centimes,
+      idempotence_cle: `fs-patch-taux-${tauxId}-${centimes}`,
+    }),
+  });
+  if (r.statut !== 200) {
+    fail(`patch taux ${tauxId}: ${r.statut} ${r.texte.slice(0, 200)}`);
+  }
+  return r.corps;
+}
+
+async function creerTemps(jeton, { dossierId, minutes, libelle, taux }) {
+  const id = randomUUID();
+  const r = await jsonFetch(jeton, "/temps", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      dossier_id: dossierId,
+      minutes,
+      libelle,
+      taux_centimes_heure: taux,
+      idempotence_cle: `fs-temps-${id}`,
+    }),
+  });
+  if (r.statut !== 200) {
+    fail(`création temps: ${r.statut} ${r.texte.slice(0, 200)}`);
+  }
+  return id;
+}
+
+async function creerBrouillonTemps(jeton, { dossierId, tempsId, libelle, ht, taux }) {
+  const id = randomUUID();
+  const r = await jsonFetch(jeton, "/brouillons-facture", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      dossier_id: dossierId,
+      temps_id: tempsId,
+      libelle,
+      ht_centimes: ht,
+      taux_centimes_heure: taux,
+      idempotence_cle: `fs-br-${id}`,
+    }),
+  });
+  if (r.statut !== 200) {
+    fail(`création brouillon temps: ${r.statut} ${r.texte.slice(0, 200)}`);
+  }
+  return id;
+}
+
+async function deplacerDiligence(jeton, diligenceId, dossierCibleId, baseRevision) {
+  return jsonFetch(jeton, `/diligences/${diligenceId}/deplacer`, {
+    method: "POST",
+    body: JSON.stringify({
+      dossier_cible_id: dossierCibleId,
+      base_revision: baseRevision,
+      idempotence_cle: `fs-dep-${diligenceId}-${dossierCibleId}`,
+    }),
+  });
+}
+
+async function moiId() {
+  const id = await sql(
+    `SELECT id::text FROM utilisateurs WHERE email = '${demoEmail.replace(/'/g, "''")}' LIMIT 1`,
+  );
+  if (!/^[0-9a-f-]{36}$/i.test(id)) fail(`intervenant démo introuvable (${id})`);
+  return id;
+}
+
 async function main() {
   await attendreSante();
   const jeton = await demoAccessToken(api, `fs-${randomUUID().slice(0, 8)}`);
@@ -381,6 +473,98 @@ async function main() {
   const etatForfait = await sql(`SELECT etat FROM diligences WHERE id = '${idForfait}'`);
   if (etatForfait !== "reservee") fail(`forfait : état ${etatForfait}`);
   ok("forfait via chemin diligences (création + preparer)");
+
+  // --- Cas 5 : taux figé — modifier le taux cabinet ne change ni temps ni brouillon ---
+  const dossierFige = await creerDossier(jeton, `FS taux figé ${suffixe}`);
+  await rattacherClient(jeton, dossierFige, `${suffixe}5`);
+  const tauxCabinet = await creerTaux(jeton, { centimes: 15_000 });
+  const tempsFige = await creerTemps(jeton, {
+    dossierId: dossierFige,
+    minutes: 60,
+    libelle: "Temps figé",
+    taux: 15_000,
+  });
+  const brouillonFige = await creerBrouillonTemps(jeton, {
+    dossierId: dossierFige,
+    tempsId: tempsFige,
+    libelle: "Temps figé",
+    ht: 15_000,
+    taux: 15_000,
+  });
+  const dilFige = await creerDiligence(jeton, {
+    dossierId: dossierFige,
+    typeId: typeTemps,
+    quantiteMilli: 60_000,
+    prix: 15_000,
+    description: "Diligence figée",
+  });
+  await patchTaux(jeton, tauxCabinet.id, { centimes: 40_000, baseRevision: tauxCabinet.revision });
+  const tauxTempsApres = await sql(
+    `SELECT taux_centimes_heure::text FROM temps_saisis WHERE id = '${tempsFige}'`,
+  );
+  const tauxBrouillonApres = await sql(
+    `SELECT taux_centimes_heure::text FROM brouillons_facture WHERE id = '${brouillonFige}'`,
+  );
+  const prixDilApres = await sql(
+    `SELECT prix_unitaire_centimes::text FROM diligences WHERE id = '${dilFige}'`,
+  );
+  if (tauxTempsApres !== "15000") fail(`temps non figé : ${tauxTempsApres}`);
+  if (tauxBrouillonApres !== "15000") fail(`brouillon non figé : ${tauxBrouillonApres}`);
+  if (prixDilApres !== "15000") fail(`diligence non figée : ${prixDilApres}`);
+  const cabinetApres = await sql(
+    `SELECT centimes_par_heure::text FROM taux_horaires WHERE id = '${tauxCabinet.id}'`,
+  );
+  if (cabinetApres !== "40000") fail(`taux cabinet non mis à jour : ${cabinetApres}`);
+  ok("taux figé : patch cabinet sans effet sur temps, brouillon et diligence");
+
+  // --- Cas 6 : précédence — dossier bat cabinet ; intervenant-sur-dossier bat dossier (F13) ---
+  const intervenant = await moiId();
+  const dossierCab = await creerDossier(jeton, `FS préc. cabinet ${suffixe}`);
+  await rattacherClient(jeton, dossierCab, `${suffixe}6a`);
+  const dossierDos = await creerDossier(jeton, `FS préc. dossier ${suffixe}`);
+  await rattacherClient(jeton, dossierDos, `${suffixe}6b`);
+  const dossierInt = await creerDossier(jeton, `FS préc. interv. ${suffixe}`);
+  await rattacherClient(jeton, dossierInt, `${suffixe}6c`);
+
+  // Cabinet 150 € ; dossierDos 250 € ; dossierInt : dossier 250 € + intervenant-sur-dossier 280 €.
+  await creerTaux(jeton, { centimes: 15_000 });
+  await creerTaux(jeton, { centimes: 25_000, dossierId: dossierDos });
+  await creerTaux(jeton, { centimes: 25_000, dossierId: dossierInt });
+  await creerTaux(jeton, {
+    centimes: 28_000,
+    dossierId: dossierInt,
+    intervenantId: intervenant,
+  });
+
+  const dilPrec = await creerDiligence(jeton, {
+    dossierId: dossierCab,
+    typeId: typeTemps,
+    quantiteMilli: 60_000,
+    prix: 10_000,
+    description: "Temps pour précédence F13",
+  });
+  const rev0 = Number(await sql(`SELECT revision::text FROM diligences WHERE id = '${dilPrec}'`));
+
+  const depDos = await deplacerDiligence(jeton, dilPrec, dossierDos, rev0);
+  if (depDos.statut !== 200) {
+    fail(`déplacement vers dossier : ${depDos.statut} ${depDos.texte.slice(0, 200)}`);
+  }
+  if (depDos.corps?.prix_unitaire_centimes !== 25_000) {
+    fail(`dossier bat cabinet : prix ${depDos.corps?.prix_unitaire_centimes} (attendu 25000)`);
+  }
+  ok("précédence : taux dossier bat cabinet (F13)");
+
+  const rev1 = depDos.corps.revision;
+  const depInt = await deplacerDiligence(jeton, dilPrec, dossierInt, rev1);
+  if (depInt.statut !== 200) {
+    fail(`déplacement vers intervenant-dossier : ${depInt.statut} ${depInt.texte.slice(0, 200)}`);
+  }
+  if (depInt.corps?.prix_unitaire_centimes !== 28_000) {
+    fail(
+      `intervenant-sur-dossier bat dossier : prix ${depInt.corps?.prix_unitaire_centimes} (attendu 28000)`,
+    );
+  }
+  ok("précédence : intervenant sur le dossier bat dossier (F13)");
 
   console.log("facturation-suite: OK");
 }

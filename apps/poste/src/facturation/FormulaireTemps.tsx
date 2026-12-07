@@ -9,10 +9,10 @@ import { fr } from "@/lib/fr";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
 import {
   centimesDepuisEuros,
+  chargerTauxHorairesScopes,
   enregistrerTemps,
   eurosDepuisCentimes,
   htTempsCentimes,
-  tauxHoraireCabinet,
 } from "@/facturation/ecrireTemps";
 import { resoudreTauxHoraire } from "@/facturation/tauxHoraire";
 import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
@@ -120,11 +120,6 @@ export function FormulaireTemps({
           return typesActifs.find((t) => t.code === "temps_passe")?.id ?? typesActifs[0]?.id ?? "";
         });
       }
-      const taux = await tauxHoraireCabinet(database);
-      if (!annule && !tauxTouche.current) {
-        setTauxSuggere(taux);
-        setApercu({ minutes: null, ht: null, taux });
-      }
     }
     void charger();
     const timer = window.setInterval(() => {
@@ -144,6 +139,37 @@ export function FormulaireTemps({
         : dossierIdPrefere && dossiers.some((d) => d.id === dossierIdPrefere)
           ? dossierIdPrefere
           : "";
+
+  useEffect(() => {
+    if (dossierSelect === "") {
+      if (!tauxTouche.current) {
+        setTauxSuggere(null);
+        setApercu({ minutes: null, ht: null, taux: null });
+      }
+      return;
+    }
+    let annule = false;
+    async function suggererTaux() {
+      const database = await getPowerSyncDatabase();
+      const utilisateurs = await database.getAll<{ id: string }>(
+        "SELECT id FROM utilisateurs WHERE actif = 1 LIMIT 1",
+      );
+      const scopes = await chargerTauxHorairesScopes(database, {
+        dossierId: dossierSelect,
+        intervenantId: utilisateurs[0]?.id ?? null,
+      });
+      const resolu = resoudreTauxHoraire({ ...scopes, contexte: "automatique" });
+      const taux = resolu.ok ? resolu.centimes : null;
+      if (!annule && !tauxTouche.current) {
+        setTauxSuggere(taux);
+        setApercu({ minutes: null, ht: null, taux });
+      }
+    }
+    void suggererTaux();
+    return () => {
+      annule = true;
+    };
+  }, [dossierSelect]);
 
   useEffect(() => {
     if (dossierSelect === "") return;
@@ -199,7 +225,19 @@ export function FormulaireTemps({
         setMessage(fr("Saisissez une durée."));
         return;
       }
-      const resolu = resoudreTauxHoraire({ saisiCentimes: tauxSaisi, contexte: "formulaire" });
+      const databasePourTaux = await getPowerSyncDatabase();
+      const utilisateurs = await databasePourTaux.getAll<{ id: string }>(
+        "SELECT id FROM utilisateurs WHERE actif = 1 LIMIT 1",
+      );
+      const scopes = await chargerTauxHorairesScopes(databasePourTaux, {
+        dossierId,
+        intervenantId: utilisateurs[0]?.id ?? null,
+      });
+      const resolu = resoudreTauxHoraire({
+        saisiCentimes: tauxSaisi,
+        ...scopes,
+        contexte: "formulaire",
+      });
       if (!resolu.ok) {
         setMessage(fr(resolu.message));
         return;
@@ -210,7 +248,7 @@ export function FormulaireTemps({
         setMessage(fr("Montant calculé nul."));
         return;
       }
-      const database = await getPowerSyncDatabase();
+      const database = databasePourTaux;
       const ecrit = await enregistrerTemps(database, {
         dossierId,
         minutes,

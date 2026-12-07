@@ -3,8 +3,8 @@ import { propositionTemps, type ActeMail } from "@/messagerie/tempsMail";
 
 /**
  * Enregistre le temps d'un mail une fois l'utilisateur d'accord : le chemin d'écriture des temps du poste
- * (`facturation/ecrireTemps.ts`), avec le taux horaire du cabinet figé à cet instant et le libellé tiré du traitement du
- * mail. Les minutes sont celles que l'utilisateur a validées, éventuellement corrigées.
+ * (`facturation/ecrireTemps.ts`), avec le taux horaire (précédence des portées) figé à cet instant et le libellé tiré du
+ * traitement du mail. Les minutes sont celles que l'utilisateur a validées, éventuellement corrigées.
  */
 export async function saisirTempsDuMail(
   base: BaseTemps,
@@ -16,7 +16,10 @@ export async function saisirTempsDuMail(
     maintenant?: Date;
   },
 ): Promise<ResultatSaisieTemps> {
-  const taux = await tauxApplicableSansChamp(base);
+  const taux = await tauxApplicableSansChamp(base, {
+    dossierId: entree.dossierId,
+    intervenantId: entree.intervenantId,
+  });
   if (!taux.ok) return { ok: false, message: taux.message };
   return enregistrerTemps(base, {
     dossierId: entree.dossierId,

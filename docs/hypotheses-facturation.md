@@ -4,7 +4,7 @@ Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La
 
 ## F0 — Taux horaire paramétrable
 
-Le montant HT d'une saisie est `(minutes × taux_centimes_heure) / 60` (division entière). Le taux vient de la table `taux_horaires` (paramètre par client, dossier et/ou intervenant), ou d'une saisie explicite sur le poste — **pas** d'une constante unique dans le code. Le brouillon n'a pas de numéro tant que le serveur ne l'a pas validé. En l'absence de paramètre applicable, la saisie est refusée (message en français indiquant où renseigner un taux) ; le poste ne propose aucun taux de repli. **À valider par l'avocat.**
+Le montant HT d'une saisie est `(minutes × taux_centimes_heure) / 60` (division entière). Le taux vient de la table `taux_horaires` (paramètre par client, dossier et/ou intervenant), ou d'une saisie explicite sur le poste — **pas** d'une constante unique dans le code. Précédence (décision PROVISOIRE du commandement du 10/10/2026) : intervenant sur le dossier, puis dossier, puis client, puis taux général de l'intervenant, puis cabinet ; une saisie explicite l'emporte sur ces cinq portées. Le taux retenu est figé à l'enregistrement : modifier un taux paramétré ne change ni les temps saisis ni les brouillons. Le brouillon n'a pas de numéro tant que le serveur ne l'a pas validé. En l'absence de paramètre applicable, la saisie est refusée (message en français indiquant où renseigner un taux) ; le poste ne propose aucun taux de repli. **À valider par l'avocat.**
 
 ## F1 — Taux normal
 

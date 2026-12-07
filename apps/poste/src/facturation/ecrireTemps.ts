@@ -1,10 +1,15 @@
 import type { CommonPowerSyncDatabase } from "@powersync/common";
-import { messageSansTauxHoraire, resoudreTauxHoraire, type ResultatTauxHoraire } from "@/facturation/tauxHoraire";
+import {
+  messageSansTauxHoraire,
+  resoudreTauxHoraire,
+  type EntreeTauxHoraire,
+  type ResultatTauxHoraire,
+} from "@/facturation/tauxHoraire";
 
 /**
  * Écriture d'une saisie de temps dans la base locale (hors ligne), chemin commun au formulaire de saisie (J8) et à la
  * suggestion tirée d'un mail (J11). Le connecteur du poste porte les lignes à l'API, qui les enregistre : le taux
- * horaire de la saisie est fixé ici, à l'enregistrement, et ne change plus avec les taux du cabinet. La ligne de
+ * horaire de la saisie est fixé ici, à l'enregistrement, et ne change plus avec les taux paramétrés. La ligne de
  * brouillon de facture sans numéro l'accompagne ; le numéro vient du serveur à la validation.
  */
 
@@ -32,23 +37,115 @@ export function centimesDepuisEuros(texte: string): number | null {
   return centimes > 0 ? centimes : null;
 }
 
-/** Dernier taux horaire enregistré pour le cabinet, hors dossier ou client précis ; null quand il n'y en a aucun. */
+function premierCentimes(lignes: { centimes_par_heure: number }[]): number | null {
+  const premier = lignes[0]?.centimes_par_heure;
+  return typeof premier === "number" && Number.isInteger(premier) && premier > 0 ? premier : null;
+}
+
+/** Dernier taux horaire enregistré pour le cabinet seul (aucune portée) ; null quand il n'y en a aucun. */
 export async function tauxHoraireCabinet(base: Pick<CommonPowerSyncDatabase, "getAll">): Promise<number | null> {
   const taux = await base.getAll<{ centimes_par_heure: number }>(
     `SELECT centimes_par_heure FROM taux_horaires
-     WHERE dossier_id IS NULL OR dossier_id = ''
+     WHERE (dossier_id IS NULL OR dossier_id = '')
+       AND (client_partie_id IS NULL OR client_partie_id = '')
+       AND (intervenant_id IS NULL OR intervenant_id = '')
      ORDER BY cree_le DESC LIMIT 1`,
   );
-  const premier = taux[0]?.centimes_par_heure;
-  return typeof premier === "number" && premier > 0 ? premier : null;
+  return premierCentimes(taux);
+}
+
+export type ContexteChargementTaux = {
+  dossierId: string;
+  intervenantId?: string | null;
+};
+
+/** Lit les cinq portées de `taux_horaires` pour un dossier et un intervenant (valeurs brutes, sans résolution). */
+export async function chargerTauxHorairesScopes(
+  base: Pick<CommonPowerSyncDatabase, "getAll">,
+  ctx: ContexteChargementTaux,
+): Promise<Omit<EntreeTauxHoraire, "saisiCentimes" | "contexte">> {
+  const dossierId = ctx.dossierId;
+  const intervenantId = ctx.intervenantId && ctx.intervenantId !== "" ? ctx.intervenantId : null;
+
+  let intervenantDossierCentimes: number | null = null;
+  if (intervenantId !== null) {
+    intervenantDossierCentimes = premierCentimes(
+      await base.getAll<{ centimes_par_heure: number }>(
+        `SELECT centimes_par_heure FROM taux_horaires
+         WHERE dossier_id = ? AND intervenant_id = ?
+         ORDER BY cree_le DESC LIMIT 1`,
+        [dossierId, intervenantId],
+      ),
+    );
+  }
+
+  const dossierCentimes = premierCentimes(
+    await base.getAll<{ centimes_par_heure: number }>(
+      `SELECT centimes_par_heure FROM taux_horaires
+       WHERE dossier_id = ?
+         AND (intervenant_id IS NULL OR intervenant_id = '')
+         AND (client_partie_id IS NULL OR client_partie_id = '')
+       ORDER BY cree_le DESC LIMIT 1`,
+      [dossierId],
+    ),
+  );
+
+  const clientCentimes = premierCentimes(
+    await base.getAll<{ centimes_par_heure: number }>(
+      `SELECT t.centimes_par_heure FROM taux_horaires t
+       WHERE (t.dossier_id IS NULL OR t.dossier_id = '')
+         AND (t.intervenant_id IS NULL OR t.intervenant_id = '')
+         AND t.client_partie_id IS NOT NULL AND t.client_partie_id != ''
+         AND t.client_partie_id IN (
+           SELECT p.id FROM parties p
+           WHERE p.contact_id IS NOT NULL AND p.contact_id != ''
+             AND p.contact_id IN (
+               SELECT i.contact_id FROM dossier_intervenants i
+               INNER JOIN qualites q ON q.id = i.qualite_id
+               WHERE i.dossier_id = ? AND q.code = 'client'
+             )
+         )
+       ORDER BY t.cree_le DESC LIMIT 1`,
+      [dossierId],
+    ),
+  );
+
+  let intervenantCentimes: number | null = null;
+  if (intervenantId !== null) {
+    intervenantCentimes = premierCentimes(
+      await base.getAll<{ centimes_par_heure: number }>(
+        `SELECT centimes_par_heure FROM taux_horaires
+         WHERE intervenant_id = ?
+           AND (dossier_id IS NULL OR dossier_id = '')
+           AND (client_partie_id IS NULL OR client_partie_id = '')
+         ORDER BY cree_le DESC LIMIT 1`,
+        [intervenantId],
+      ),
+    );
+  }
+
+  return {
+    intervenantDossierCentimes,
+    dossierCentimes,
+    clientCentimes,
+    intervenantCentimes,
+    cabinetCentimes: await tauxHoraireCabinet(base),
+  };
 }
 
 /**
- * Taux d'une saisie qui n'a pas de champ de taux (chronomètre, temps tiré d'un mail) : celui du cabinet, ou un refus
- * en français quand le cabinet n'en a enregistré aucun. Rien n'est supposé.
+ * Taux d'une saisie qui n'a pas de champ de taux (chronomètre, temps tiré d'un mail) : précédence des cinq portées,
+ * ou un refus en français quand aucune ne s'applique. Rien n'est supposé.
  */
-export async function tauxApplicableSansChamp(base: Pick<CommonPowerSyncDatabase, "getAll">): Promise<ResultatTauxHoraire> {
-  return resoudreTauxHoraire({ cabinetCentimes: await tauxHoraireCabinet(base), contexte: "automatique" });
+export async function tauxApplicableSansChamp(
+  base: Pick<CommonPowerSyncDatabase, "getAll">,
+  ctx?: ContexteChargementTaux,
+): Promise<ResultatTauxHoraire> {
+  if (ctx === undefined) {
+    return resoudreTauxHoraire({ cabinetCentimes: await tauxHoraireCabinet(base), contexte: "automatique" });
+  }
+  const scopes = await chargerTauxHorairesScopes(base, ctx);
+  return resoudreTauxHoraire({ ...scopes, contexte: "automatique" });
 }
 
 export type SaisieTemps = {
