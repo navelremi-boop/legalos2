@@ -746,3 +746,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — B23 levé (consigne architecte). Reprise Conventions : migration `078_conventions_honoraires.sql` (table instance + propagation visibilité), routes POST/PATCH `/conventions`, flux Sync Streams, connecteur PowerSync, AppSchema, stockConvention synchronisé. Reprise locale : 0 ligne hors sync (constat journalisé). Alerte aussi dans Préparer une facture. `node tests/recette/conventions-honoraires.mjs` exit 0 (deux postes, alerte préparateur, sync). s5 et upload-contrat OK. OpenAPI régénéré.
 
 **État de session.** Fait : sync Conventions + recette deux postes. En cours : commit, CI, contrôleur Conventions. Prochaine action : pousser, `gh run watch`, contrôleur ; si VALIDÉ, `plan:` coche. Points ouverts : xtask install défauts (avant J15) ; F16 dans Facturation, suite.
+
+2026-12-07 — Poussé `5a82cf0` (sync Conventions) ; CI KO cargo-deny (`serde_json` RUSTSEC-2026-0649/0650). Correctif `512c90a` (1.0.157). CI [47852246448](https://github.com/navelremi-boop/legalos2/actions/runs/47852246448) success 7/7. Contrôleur Conventions lancé.
+
+**État de session.** Fait : sync Conventions, recette, CI verte `512c90a`. En cours : contrôleur. Prochaine action : verdict contrôleur ; si VALIDÉ, `plan:` coche. Points ouverts : xtask install défauts (avant J15) ; F16 dans Facturation, suite.
