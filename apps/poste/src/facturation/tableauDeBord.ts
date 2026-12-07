@@ -11,6 +11,31 @@ export type PeriodeTableau = {
   fin: string;
 };
 
+/** Mois civil contenant `jour` (AAAA-MM-JJ), bornes inclusives. */
+export function periodeMoisCourant(jour: string): PeriodeTableau {
+  const [annee, mois] = jour.split("-");
+  const y = annee ?? "1970";
+  const m = mois ?? "01";
+  const dernier = new Date(Date.UTC(Number(y), Number(m), 0)).getUTCDate();
+  return {
+    debut: `${y}-${m}-01`,
+    fin: `${y}-${m}-${String(dernier).padStart(2, "0")}`,
+  };
+}
+
+/** Mois civil précédent. */
+export function periodeMoisPrecedent(jour: string): PeriodeTableau {
+  const [annee, mois] = jour.split("-");
+  let y = Number(annee ?? "1970");
+  let m = Number(mois ?? "01") - 1;
+  if (m < 1) {
+    m = 12;
+    y -= 1;
+  }
+  const ym = `${String(y)}-${String(m).padStart(2, "0")}`;
+  return periodeMoisCourant(`${ym}-15`);
+}
+
 export type FactureTableau = FactureEncours & {
   montantHtCentimes: number;
   type: string;

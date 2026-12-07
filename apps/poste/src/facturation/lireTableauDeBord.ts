@@ -1,0 +1,93 @@
+import { getPowerSyncDatabase } from "@/sync/database";
+import { lireFacturesCabinet, type FactureCabinet } from "@/facturation/lireFacturesCabinet";
+import { compterAClasser } from "@/messagerie/classement";
+import {
+  synthetiserTableauDeBord,
+  type DiligenceTempsLibre,
+  type FactureTableau,
+  type PeriodeTableau,
+  type SyntheseTableau,
+} from "@/facturation/tableauDeBord";
+
+type DiligenceLue = {
+  dossier_id: string;
+  quantite_milli: number | null;
+  montant_ht_centimes: number | null;
+  code: string | null;
+};
+
+type MailLue = {
+  id: string;
+  etat_classement: string | null;
+};
+
+export type LectureTableauDeBord = SyntheseTableau & {
+  mailsAClasser: number;
+  /**
+   * Statuts PA : la table `envois_plateforme` n'est pas encore synchronisée
+   * (visibilité / jointures). Compteurs à 0 jusqu'à la sync dédiée.
+   */
+  plateformeARegarder: number;
+};
+
+function versFactureTableau(f: FactureCabinet): FactureTableau {
+  return {
+    id: f.id,
+    dateEmission: f.dateEmission,
+    montantTtcCentimes: f.montantTtcCentimes,
+    montantHtCentimes: f.montantHtCentimes,
+    encaisseCentimes: f.encaisseCentimes,
+    irrecouvrable: f.irrecouvrable,
+    clientNom: f.clientNom,
+    type: f.type,
+    statut: f.statut,
+    dossierId: f.dossierId,
+    dossierNom: f.dossierNom,
+    dossierReference: f.dossierReference,
+    dossierChemise: f.dossierChemise,
+  };
+}
+
+/**
+ * Charge les données locales et calcule la synthèse du Tableau de bord.
+ * Requêtes hors composants (`docs/tableau-de-bord.md`).
+ */
+export async function lireTableauDeBord(
+  periode: PeriodeTableau,
+  aujourdhui: string,
+): Promise<LectureTableauDeBord> {
+  const database = await getPowerSyncDatabase();
+  const [factures, diligencesLues, mails] = await Promise.all([
+    lireFacturesCabinet(),
+    database.getAll<DiligenceLue>(
+      `SELECT d.dossier_id AS dossier_id,
+              d.quantite_milli AS quantite_milli,
+              d.montant_ht_centimes AS montant_ht_centimes,
+              t.code AS code
+       FROM diligences d
+       LEFT JOIN types_diligence t ON t.id = d.type_id
+       WHERE d.etat = 'libre' AND d.facturable = 1`,
+    ),
+    database.getAll<MailLue>(`SELECT id AS id, etat_classement AS etat_classement FROM messages`),
+  ]);
+
+  const diligences: DiligenceTempsLibre[] = diligencesLues.map((d) => ({
+    dossierId: d.dossier_id,
+    quantiteMilli: d.quantite_milli ?? 0,
+    montantHtCentimes: d.montant_ht_centimes ?? 0,
+    tempsPasse: (d.code ?? "") === "temps_passe",
+  }));
+
+  const synthese = synthetiserTableauDeBord(
+    factures.map(versFactureTableau),
+    diligences,
+    periode,
+    aujourdhui,
+  );
+
+  return {
+    ...synthese,
+    mailsAClasser: compterAClasser(mails, new Set()),
+    plateformeARegarder: 0,
+  };
+}

@@ -811,3 +811,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** En cours : Tableau de bord. Prochaine action : UI KPI/rentabilité branchée sur le module ; mails à classer + PA ; recette `tableau-de-bord.mjs` ; captures. Points ouverts : xtask install défauts (avant J15) ; consigne Documents à verser en `plan:`.
 
+2026-12-07 — Tableau de bord, tranche 3 : `lireTableauDeBord` + UI KPI (facturé, encaissé, encours, diligences, mails, rentabilité) ; période mois courant/précédent ; mention d'accès. Plateforme agréée encore à 0 (sync `envois_plateforme` à venir).
+
+**État de session.** En cours : Tableau de bord. Prochaine action : sync PA / rejets ; recette `tableau-de-bord.mjs` ; captures ; `plan:` Documents. Points ouverts : xtask install défauts (avant J15).
+

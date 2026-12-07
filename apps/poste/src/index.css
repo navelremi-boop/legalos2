@@ -4750,6 +4750,63 @@
     border-right: 1px solid var(--filet);
   }
 
+  .facturation-tdb {
+    padding: 8px 8px 96px;
+  }
+
+  .facturation-tdb-tete {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 8px 14px;
+  }
+
+  .facturation-tdb-tete h3 {
+    margin: 0;
+    font-size: var(--font-size-titre);
+  }
+
+  .facturation-kpis {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0 8px 18px;
+  }
+
+  .facturation-kpi {
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+    min-width: 0;
+  }
+
+  .facturation-kpi h4 {
+    margin: 0 0 6px;
+    font-size: var(--font-size-meta);
+    font-weight: 400;
+    color: var(--graphite);
+  }
+
+  .facturation-kpi-v {
+    font-size: 1.55rem;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    line-height: 1.15;
+  }
+
+  .facturation-kpi p {
+    margin: 6px 0 0;
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-rent {
+    margin: 0 8px 16px;
+  }
+
   .facturation-liste-tete {
     display: flex;
     flex-direction: column;

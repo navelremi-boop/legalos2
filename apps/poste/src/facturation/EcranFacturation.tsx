@@ -20,15 +20,24 @@ import {
 } from "@/facturation/relancerFacture";
 import { encoursParAnciennete } from "@/facturation/encours";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
+import { lireTableauDeBord, type LectureTableauDeBord } from "@/facturation/lireTableauDeBord";
 import {
   factureCorrespondFiltre,
   factureCorrespondRecherche,
+  periodeMoisCourant,
+  periodeMoisPrecedent,
   type FiltreFactures,
 } from "@/facturation/tableauDeBord";
 import { formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
+
+function formatHeuresMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${String(h)} h ${String(m).padStart(2, "0")}`;
+}
 
 export type LigneFactureDemo = {
   id: string;
@@ -90,7 +99,16 @@ export function EcranFacturation({
   const [messageAction, setMessageAction] = useState("");
   const [filtre, setFiltre] = useState<FiltreFactures>("tous");
   const [recherche, setRecherche] = useState("");
+  const [periodeCle, setPeriodeCle] = useState<"courant" | "precedent">("courant");
+  const [rentabiliteVue, setRentabiliteVue] = useState<"dos" | "cli">("dos");
+  const [tableau, setTableau] = useState<LectureTableauDeBord | null>(null);
   const demo = lignes !== undefined;
+
+  const jour = aujourdhuiParis();
+  const periode = useMemo(
+    () => (periodeCle === "precedent" ? periodeMoisPrecedent(jour) : periodeMoisCourant(jour)),
+    [periodeCle, jour],
+  );
 
   const recharger = useCallback(() => {
     if (demo) return;
@@ -110,7 +128,12 @@ export function EcranFacturation({
       .catch(() => {
         setAFacturer([]);
       });
-  }, [demo]);
+    void lireTableauDeBord(periode, jour)
+      .then(setTableau)
+      .catch(() => {
+        setTableau(null);
+      });
+  }, [demo, periode, jour]);
 
   useEffect(() => {
     recharger();
@@ -321,52 +344,162 @@ export function EcranFacturation({
               aria-labelledby="facturation-tab-tableau"
               data-testid="facturation-panel-tableau"
             >
-              <div className="facturation-attente" data-testid="facturation-tableau-attente">
-                <b>{fr("Encours et impayés")}</b>
-                <p data-testid="facturation-encours-total">
-                  {fr(`Total encours : ${formatMontant(encours.totalCentimes)}`)}
-                </p>
-                <p className="facturation-hint">
-                  {fr("Ancienneté depuis la date d'émission.")}
-                </p>
-                <ul className="facturation-af-liste" data-testid="facturation-encours-buckets">
-                  {encours.buckets.map((bucket) => (
-                    <li key={bucket.tranche} data-testid="facturation-encours-tranche">
+              <div className="facturation-tdb" data-testid="facturation-tableau-attente">
+                <div className="facturation-tdb-tete">
+                  <h3>{fr("Tableau de bord")}</h3>
+                  <div className="seg" role="group" aria-label={fr("Période")}>
+                    <button
+                      type="button"
+                      aria-pressed={periodeCle === "precedent"}
+                      data-testid="facturation-periode-precedent"
+                      onClick={() => {
+                        setPeriodeCle("precedent");
+                      }}
+                    >
+                      {fr("Mois précédent")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={periodeCle === "courant"}
+                      data-testid="facturation-periode-courant"
+                      onClick={() => {
+                        setPeriodeCle("courant");
+                      }}
+                    >
+                      {fr("Mois en cours")}
+                    </button>
+                  </div>
+                </div>
+                <div className="facturation-kpis" data-testid="facturation-kpis">
+                  <div className="facturation-kpi" data-testid="facturation-kpi-facture">
+                    <h4>{fr("Facturé, hors taxes")}</h4>
+                    <div className="facturation-kpi-v">
+                      {formatMontant(tableau?.factureHtCentimes ?? 0)}
+                    </div>
+                    <p>
                       {fr(
-                        `${bucket.tranche} jours : ${formatMontant(bucket.montantCentimes)} (${String(bucket.nombre)})`,
+                        `${String(tableau?.nombreFacturesHorsAvoirs ?? 0)} factures, avoirs déduits`,
                       )}
-                    </li>
-                  ))}
-                </ul>
-                <b>{fr("Par client")}</b>
-                <ul className="facturation-af-liste" data-testid="facturation-encours-clients">
-                  {encours.parClient.length === 0 ? (
-                    <li data-testid="facturation-encours-clients-vide">{fr("Aucun encours")}</li>
+                    </p>
+                  </div>
+                  <div className="facturation-kpi" data-testid="facturation-kpi-encaisse">
+                    <h4>{fr("Encaissé, toutes taxes comprises")}</h4>
+                    <div className="facturation-kpi-v">
+                      {formatMontant(tableau?.encaisseCentimes ?? 0)}
+                    </div>
+                    <p>{fr("Sur les factures de la période")}</p>
+                  </div>
+                  <div className="facturation-kpi" data-testid="facturation-encours-total">
+                    <h4>{fr("Encours à ce jour, toutes taxes comprises")}</h4>
+                    <div className="facturation-kpi-v">
+                      {formatMontant((tableau?.encours ?? encours).totalCentimes)}
+                    </div>
+                    <ul className="facturation-af-liste" data-testid="facturation-encours-buckets">
+                      {(tableau?.encours ?? encours).buckets.map((bucket) => (
+                        <li key={bucket.tranche} data-testid="facturation-encours-tranche">
+                          {fr(
+                            `${bucket.tranche} jours : ${formatMontant(bucket.montantCentimes)} (${String(bucket.nombre)})`,
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="facturation-kpi" data-testid="facturation-kpi-diligences">
+                    <h4>{fr("Diligences non facturées")}</h4>
+                    <div className="facturation-kpi-v">
+                      {fr(formatHeuresMinutes(tableau?.diligences.minutesTemps ?? 0))}
+                    </div>
+                    <p>
+                      {fr(
+                        `Valeur estimée ${formatMontant(tableau?.diligences.valeurHtCentimes ?? 0)} hors taxes, sur ${String(tableau?.diligences.nombreDossiers ?? 0)} dossiers`,
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      className="lien-facturation"
+                      data-testid="facturation-voir-a-facturer"
+                      onClick={() => {
+                        setOnglet("a-facturer");
+                      }}
+                    >
+                      {fr("Voir ce qui reste à facturer")}
+                    </button>
+                  </div>
+                  <div className="facturation-kpi" data-testid="facturation-kpi-pa">
+                    <h4>{fr("Plateforme agréée")}</h4>
+                    <div className="facturation-kpi-v">
+                      {fr(`${String(tableau?.plateformeARegarder ?? 0)} à regarder`)}
+                    </div>
+                    <p>
+                      {fr(
+                        "Les statuts de dépôt seront synchronisés dans une prochaine tranche.",
+                      )}
+                    </p>
+                  </div>
+                  <div className="facturation-kpi" data-testid="facturation-kpi-mails">
+                    <h4>{fr("Mails à classer")}</h4>
+                    <div className="facturation-kpi-v">{String(tableau?.mailsAClasser ?? 0)}</div>
+                    <p>{fr("Dans la boîte de réception, avec ou sans suggestion de dossier")}</p>
+                  </div>
+                </div>
+                <div className="facturation-rent" data-testid="facturation-rentabilite">
+                  <div className="facturation-tdb-tete">
+                    <h3>{fr("Rentabilité")}</h3>
+                    <div className="seg" role="group" aria-label={fr("Regrouper par")}>
+                      <button
+                        type="button"
+                        aria-pressed={rentabiliteVue === "dos"}
+                        data-testid="facturation-rent-dossier"
+                        onClick={() => {
+                          setRentabiliteVue("dos");
+                        }}
+                      >
+                        {fr("Par dossier")}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={rentabiliteVue === "cli"}
+                        data-testid="facturation-rent-client"
+                        onClick={() => {
+                          setRentabiliteVue("cli");
+                        }}
+                      >
+                        {fr("Par client")}
+                      </button>
+                    </div>
+                  </div>
+                  {rentabiliteVue === "dos" ? (
+                    <ul className="facturation-af-liste" data-testid="facturation-rent-dossiers">
+                      {(tableau?.rentabiliteDossiers ?? []).map((ligne) => (
+                        <li key={ligne.dossierId}>
+                          {fr(
+                            `${libelleReferenceDossier(ligne.dossierReference)} — ${ligne.dossierNom} : ${formatMontant(ligne.factureHtCentimes)} / ${formatMontant(ligne.valeurTempsCentimes)} (${String(ligne.pourcentage)} %)`,
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   ) : (
-                    encours.parClient.map((ligne) => (
-                      <li key={ligne.clientNom} data-testid="facturation-encours-client">
-                        {fr(
-                          `${ligne.clientNom} : ${formatMontant(ligne.montantCentimes)} (${String(ligne.nombre)})`,
-                        )}
-                      </li>
-                    ))
+                    <ul className="facturation-af-liste" data-testid="facturation-encours-clients">
+                      {(tableau?.rentabiliteClients ?? encours.parClient.map((c) => ({
+                        clientNom: c.clientNom,
+                        factureHtCentimes: 0,
+                        encaisseCentimes: 0,
+                        encoursCentimes: c.montantCentimes,
+                      }))).map((ligne) => (
+                        <li key={ligne.clientNom} data-testid="facturation-encours-client">
+                          {fr(
+                            `${ligne.clientNom} : facturé ${formatMontant(ligne.factureHtCentimes)}, encaissé ${formatMontant(ligne.encaisseCentimes)}, encours ${formatMontant(ligne.encoursCentimes)}`,
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   )}
-                </ul>
-                <p>
+                </div>
+                <p className="facturation-hint" data-testid="facturation-tdb-mention">
                   {fr(
-                    "Les autres indicateurs (CA, rentabilité, plateforme) suivent avec le jalon Tableau de bord.",
+                    "Comment lire ces chiffres. Chiffres calculés sur les dossiers auxquels vous avez accès. Facturé : factures validées, hors taxes, avoirs déduits. Encaissé : sommes reçues sur les factures émises pendant la période. Encours : factures validées moins encaissements, ancienneté depuis l'émission. Rentabilité : facturé hors taxes rapporté à la valeur du temps passé au taux retenu.",
                   )}
                 </p>
-                <button
-                  type="button"
-                  className="lien-facturation"
-                  data-testid="facturation-voir-a-facturer"
-                  onClick={() => {
-                    setOnglet("a-facturer");
-                  }}
-                >
-                  {fr("Voir ce qui reste à facturer")}
-                </button>
               </div>
             </div>
           ) : null}
