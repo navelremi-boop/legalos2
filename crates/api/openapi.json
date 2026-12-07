@@ -190,7 +190,7 @@
             }
           },
           "400": {
-            "description": "La plateforme agréée a refusé la requête",
+            "description": "SIREN invalide (clé de Luhn) ou refus de la plateforme agréée",
             "content": {
               "application/json": {
                 "schema": {
@@ -201,6 +201,16 @@
           },
           "401": {
             "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SIREN inconnu de l'annuaire",
             "content": {
               "application/json": {
                 "schema": {

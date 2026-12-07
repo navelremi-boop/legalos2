@@ -4270,7 +4270,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
-            /** @description La plateforme agréée a refusé la requête */
+            /** @description SIREN invalide (clé de Luhn) ou refus de la plateforme agréée */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4281,6 +4281,15 @@ export interface operations {
             };
             /** @description Non authentifié */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description SIREN inconnu de l'annuaire */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
