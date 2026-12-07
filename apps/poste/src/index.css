@@ -4937,9 +4937,10 @@
     color: var(--ok);
   }
 
+  /* Statut / alerte : jetons neutres, jamais la chemise du dossier (§ 7.5). */
   .facturation-st--warn {
-    background: var(--chemise-teinte, var(--feuille-2));
-    color: var(--chemise-texte, var(--encre));
+    background: var(--neutre-teinte);
+    color: var(--neutre-encre);
     box-shadow: none;
   }
 
@@ -5126,8 +5127,8 @@
     margin: 0 8px 12px;
     padding: 11px 13px;
     border-radius: 12px;
-    background: var(--chemise-teinte, var(--feuille-2));
-    color: var(--chemise-texte, var(--encre));
+    background: var(--neutre-teinte);
+    color: var(--neutre-encre);
     font-size: var(--font-size-meta);
     line-height: 1.45;
   }

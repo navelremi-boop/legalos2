@@ -795,3 +795,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : Facturation suite (B16…F16 + captures). En cours : CI f7aa48a puis commits captures ; contrôleur. Prochaine action : commit/push captures, `gh run watch`, contrôleur. Points ouverts : xtask install défauts (avant J15).
 
+2026-12-07 — Contrôleur Facturation suite REFUSÉ ([5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82)) : chemise sur `.facturation-st--warn` / `.facturation-af-alerte` (cahier § 7.5). Correctif : jetons `--neutre-teinte` / `--neutre-encre` ; captures À facturer à régénérer.
+
+**État de session.** Fait : Facturation suite code + CI 7/7 `2d40cdf`. En cours : correctif couleurs alerte. Prochaine action : commit/push, CI, recontrôleur. Points ouverts : xtask install défauts (avant J15).
+

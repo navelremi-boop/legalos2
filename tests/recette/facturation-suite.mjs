@@ -1009,6 +1009,31 @@ async function main() {
   }
   ok("annuaire : SIREN invalide 400, SIREN valide 200");
 
+  // --- Cas 10b : encours et impayés par ancienneté (jeu fixe, hors irrécouvrable) ---
+  // Preuve côté poste : module de données + test dont les valeurs sont écrites à la main.
+  {
+    const { spawnSync } = await import("node:child_process");
+    const encours = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "./tests/recette/lib/enregistrer-alias.mjs",
+        "--test",
+        "apps/poste/src/facturation/encours.test.ts",
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    if (encours.status !== 0) {
+      fail(
+        `encours buckets : ${encours.stderr?.slice(0, 400) || encours.stdout?.slice(0, 400) || `exit ${encours.status}`}`,
+      );
+    }
+    if (!String(encours.stdout ?? "").includes("pass 3")) {
+      fail(`encours buckets : attendu 3 tests verts, reçu ${encours.stdout?.slice(0, 300)}`);
+    }
+    ok("encours : total = factures − encaissements ; buckets 0-30, 31-60, 61-90, 90+");
+  }
+
   // --- Cas 11 : F16 franchise en base ---
   const idLue = await jsonFetch(jeton, "/cabinet/identite", { method: "GET" });
   if (idLue.statut !== 200) fail(`identité lecture : ${idLue.statut}`);
