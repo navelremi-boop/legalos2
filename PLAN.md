@@ -55,6 +55,12 @@ Chaque fonctionnalité n° 1 à 14 du § 4.2, et chaque élément de sa colonne 
   - versions → J7
   - ouverture dans Word avec renvoi automatique → Documents, suite
   - recherche → Documents, suite
+  - classeur arborescent, sous-chemises libres → Classeur Documents
+  - glisser-déposer depuis l'ordinateur → Classeur Documents
+  - modèles d'arborescence par type de dossier → Classeur Documents
+  - corbeille du dossier → Classeur Documents
+  - aperçu natif (PDF, images, texte, mails) → Aperçu des documents
+  - aperçu des formats bureautiques → Aperçu des documents
 - **7 Modèles et fusion**
   - courriers, conventions et actes générés depuis les données du dossier → Modèles et fusion
 - **8 Client mail intégré**
@@ -200,7 +206,7 @@ Chaque jalon : recettes + clippy + contrôleur.
 
 ## Phase 3 — Intégration avancée
 
-Critères validés par l'architecte le 04/10/2026, complétés par la consigne du 07/10/2026 (écrans V1 d'après les maquettes). Ordre (consigne du 07/10/2026, Tenue visuelle insérée le 28/10/2026, révisé le 30/10/2026) : **Bascule vers Claude Code** → **Montée PowerSync** → **Coque claire** → **J11** → **Finition des écrans** → **Écran de connexion** → **Modèles et fusion** → **Tenue visuelle** → **Annuaire** → **J8, lot correctif Factur-X** → **Juridictions et administrations** → **Structures et capital** → **Diligences** → **Conventions d'honoraires** → **Facturation, suite** → **Tableau de bord** → **J12** → **J13** → **J14** → **J15 à J17**. Conventions d'honoraires, suspendu le 30/10/2026, reprend après Diligences (B23 levé le 07/12/2026 ; ajout de synchronisation et alerte « Préparer une facture » inscrits ci-dessous et dans `docs/consignes/criteres-diligences.md`). Les ajustements de Facturation, suite du 30/10/2026 sont inscrits dans ce plan (jalon Facturation, suite).
+Critères validés par l'architecte le 04/10/2026, complétés par la consigne du 07/10/2026 (écrans V1 d'après les maquettes). Ordre (consigne du 07/10/2026, Tenue visuelle insérée le 28/10/2026, révisé le 30/10/2026, Documents le 07/12/2026) : **Bascule vers Claude Code** → **Montée PowerSync** → **Coque claire** → **J11** → **Finition des écrans** → **Écran de connexion** → **Modèles et fusion** → **Tenue visuelle** → **Annuaire** → **J8, lot correctif Factur-X** → **Juridictions et administrations** → **Structures et capital** → **Diligences** → **Conventions d'honoraires** → **Facturation, suite** → **Tableau de bord** → **Classeur Documents** → **Aperçu des documents** → **J12** → **J13** → **J14** → **J15 à J17**. Conventions d'honoraires, suspendu le 30/10/2026, reprend après Diligences (B23 levé le 07/12/2026 ; ajout de synchronisation et alerte « Préparer une facture » inscrits ci-dessous et dans `docs/consignes/criteres-diligences.md`). Les ajustements de Facturation, suite du 30/10/2026 sont inscrits dans ce plan (jalon Facturation, suite). Classeur Documents et Aperçu des documents : consigne du 07/12/2026 (`docs/consignes/criteres-documents.md`).
 
 Décisions du commandement (06/10/2026) :
 - En mode jour : barre haute claire, barre d'actions claire, fond neutre « lin » avec grain, feuille blanche. En mode nuit : sombres. Les couleurs de chemise de dossier ne changent pas.
@@ -412,9 +418,10 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
 
 - [ ] **Tableau de bord** — § 4.2 n° 13 — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026
   - **Dettes du contrôleur Facturation, suite** (2026-12-07, [5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82)) — à solder dans ce jalon :
-    - Ancienneté de l'encours calculée depuis la date d'**émission** (maquette et légende), pas depuis l'échéance.
-    - Encours et impayés **par client** (en plus des buckets globaux déjà livrés).
-    - Composition de l'onglet Factures alignée sur la maquette : recherche ; filtres « En retard » et « Avoirs ».
+    - ~~Ancienneté de l'encours calculée depuis la date d'**émission**~~ — soldé `8eb10e4`.
+    - ~~Encours et impayés **par client**~~ — soldé `8eb10e4`.
+    - ~~Composition de l'onglet Factures : recherche ; filtres « En retard » et « Avoirs »~~ — soldé `33b7fb7`.
+    - Statuts plateforme agréée (rejet / à déposer) synchronisés sur le poste pour le KPI « à regarder ».
   - **Critères d'acceptation (commandes)** :
     - Le Tableau de bord est le premier onglet de Facturation, d'après `design/maquettes/prototype-facturation.html` (les critères du 04/10 restent) ; chiffres calculés comme défini dans le document `tableau-de-bord.md` (répertoire docs) ; preuve visuelle commune.
     - `node tests/recette/tableau-de-bord.mjs` → exit 0 (app Tauri, requêtes locales) :
@@ -425,6 +432,39 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 (consigne du 28/10/2026 : captures jour et nuit à 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440, sur le jeu de démonstration).
     - `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
+- [ ] **Classeur Documents** — § 4.2 n° 6 — critères validés par l'architecte le 07/12/2026 — après Tableau de bord, avant Aperçu des documents — détail : `docs/consignes/criteres-documents.md` ; maquette `design/maquettes/prototype-documents.html`
+  - **Critères d'acceptation (commandes)** :
+    - `node tests/recette/documents-classeur.mjs` → exit 0 (API, Postgres réel, puis app Tauri) :
+      - **Intercalaire « Documents »** : intercalaire standard (identifiant `documents`), d'après la maquette : arborescence des sous-chemises à gauche (ordre du modèle, compteur de documents, corbeille en bas), contenu de la sous-chemise ouverte au centre (sous-chemises d'abord, puis documents ; tri par nom ou par date de modification), aperçu à droite (jalon suivant ; d'ici là, nom, format, taille, auteur et versions), fil d'emplacement cliquable, recherche dans le dossier (nom de document, emplacement affiché sous le nom), barre du bas « Nouvelle sous-chemise », « Importer », « Depuis un modèle ». `data-testid` stables.
+      - **Sous-chemises** : création à tout niveau, nom saisi en place ; renommage en place (F2, double-clic dans l'arborescence) ; déplacement par glisser-déposer, vers une sous-chemise de l'arbre ou du contenu, et au clavier ; ordre conservé (colonne `ordre`, migration additive). Refus, sur le poste et par l'API, avec un message en français qui nomme la cause : nom vide ; caractères `\ / : * ? " < > |` ; nom déjà pris dans la même sous-chemise par une sous-chemise ou un document, sans tenir compte de la casse ; déplacement dans sa propre descendance, à toute profondeur (contrôle récursif dans l'API et dans le déclencheur en base, qui remplace le contrôle du seul cycle direct) ; sous-chemise d'un autre dossier.
+      - **Documents** : déplacement et renommage comme les sous-chemises ; l'extension reste celle du fichier et ne se saisit pas ; un déplacement ou un renommage ne crée pas de version et n'en perd aucune.
+      - **Import** : glisser-déposer depuis l'Explorateur de Windows et le Finder (événement de dépôt de fichiers de Tauri, fichiers lus côté Rust, jamais par un chemin transmis à l'interface) sur une sous-chemise de l'arbre, sur une ligne de sous-chemise ou sur le contenu ; sélecteur de fichiers ; un dossier glissé recrée son arborescence. Chaque fichier devient un document, version 1 scellée, avec son empreinte. Nom déjà pris : suffixe « (2) », « (3) ». Taille au-delà de la limite de l'instance : refus nommant le fichier et la limite. Hors ligne : la file d'envoi existante prend le fichier, la ligne porte « En attente d'envoi » jusqu'à l'envoi. Chaque import apparaît dans le Chrono du dossier.
+      - **Corbeille** : supprimer (touche Suppr ou action) marque l'élément `supprime_le`, `supprime_par`, `parent_avant` (migration additive) ; le contenu d'une sous-chemise supprimée la suit ; la corbeille du dossier les liste avec la date et l'auteur ; « Restaurer » remet l'élément à son emplacement d'origine, ou à la racine si cet emplacement n'existe plus ; un nom déjà pris à la restauration reçoit un suffixe. Aucune suppression physique de document, de version ni de sous-chemise : contrôlé en base (déclencheur qui refuse `DELETE` sur `documents`, `document_versions` et `repertoires`).
+      - **Modèles d'arborescence** : table par cabinet et par type de dossier (structure arborescente, ordre) ; écran Réglages, « Modèles d'arborescence », d'après l'extrait de la maquette, réservé aux administrateurs : ajouter, renommer, monter, descendre, retirer une sous-chemise. Modèles livrés : Contentieux, Conseil, Recouvrement, Procédure collective, avec les sous-chemises de la maquette. Le modèle du type est appliqué à la création d'un dossier, dans la même transaction ; une création rejouée ne double pas les sous-chemises. Modifier un modèle ne modifie aucun dossier existant (test sur un jeu de dossiers avant et après). Dans un dossier dont le classeur est vide, un bouton propose d'appliquer le modèle de son type.
+      - **Règles de destination**, réglées par modèle : sous-chemise des pièces jointes classées depuis un mail ; sous-chemise des documents produits par la fusion d'un modèle ; sous-chemise des fichiers importés sans destination (racine par défaut). Si la sous-chemise désignée a été renommée, déplacée ou supprimée dans un dossier, elle est retrouvée par son identifiant ; à défaut, le fichier va à la racine, sans erreur. Le classement d'une pièce jointe (J11) et la fusion (Modèles et fusion) suivent ces règles ; leurs recettes restent vertes.
+      - **Reprise** : les répertoires existants restent tels quels ; un document sans `repertoire_id` s'affiche à la racine ; aucun modèle n'est appliqué d'office à un dossier existant.
+      - **Droits et synchronisation** : sous-chemises synchronisées selon les droits du dossier (règles existantes) ; création, renommage, déplacement et suppression hors ligne ; conflits par champ (`nom`, `parent_id`, `ordre`) selon Conflits généralisés ; deux postes qui déplacent hors ligne deux sous-chemises l'une dans l'autre : le second déplacement est refusé à la synchronisation (pas de cycle en base) et signalé en français sur le poste concerné.
+      - **Performance** : un dossier de 2 000 documents et 200 sous-chemises s'ouvre sur l'intercalaire en moins de 500 ms sur le poste de recette ; mesure consignée dans `JOURNAL.md`.
+    - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : intercalaire Documents (sous-chemise ouverte, saisie d'un nom, refus d'un doublon, corbeille, dépôt en cours) et Réglages, modèles d'arborescence, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
+    - Non-régression : `node tests/recette/s6-documents.mjs`, `documents-arborescence.mjs`, `documents-suite.mjs`, `s7-classement.mjs` et `modeles-fusion.mjs` → exit 0.
+    - `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm --filter @legal-os/poste lint:ci`, `node tests/recette/sans-bouchon.mjs` → exit 0 ; contrôleur VALIDÉ ; CI verte.
+
+- [ ] **Aperçu des documents** — § 4.2 n° 6, aperçu — critères validés par l'architecte le 07/12/2026 — après Classeur Documents, avant J12 — détail : `docs/consignes/criteres-documents.md`
+  - **Critères d'acceptation (commandes)** :
+    - `node tests/recette/documents-apercu.mjs` → exit 0 (API, Postgres réel, puis app Tauri), sur un jeu d'essai comportant au moins un fichier de chaque format ci-dessous :
+      - **Aperçu natif dans le poste** : PDF (toutes les pages, navigation page par page ; moteur de rendu sous licence compatible, licence et version dans `docs/versions.md`, jamais d'AGPL) ; images JPEG, PNG, GIF, WebP ; HEIC converti par l'instance ; texte (TXT, Markdown affiché en texte), CSV affiché en tableau ; mails EML et MSG (en-têtes, corps, liste des pièces jointes).
+      - **Formats bureautiques** : Word, Excel, PowerPoint, OpenDocument, RTF. À l'envoi de chaque version, l'instance produit un PDF par LibreOffice en mode sans interface (licence MPL-2.0 ; version et empreinte de l'image dans `docs/versions.md`), dans un conteneur dédié, sans réseau, macros désactivées, mémoire et durée bornées (60 s). Le rendu est stocké avec la version (clé objet et empreinte propres), synchronisé et mis en cache par le poste comme le fichier. Pendant la conversion : « Aperçu en préparation ». Échec ou dépassement de durée : message qui le dit, fichier toujours ouvrable ; une nouvelle tentative est possible depuis l'aperçu. La mention « Aperçu du PDF produit par l'instance au scellement de la version n » accompagne le rendu.
+      - **Autres formats** : « Pas d'aperçu pour les fichiers [EXTENSION] » et l'action « Ouvrir avec l'application » ; le fichier reste conservé avec ses versions.
+      - **Sécurité de l'aperçu** : aucun script et aucun contenu distant n'est exécuté ni chargé. PDF : JavaScript, formulaires actifs et liens de lancement ignorés. Mails : corps HTML nettoyé par le module de J11, images distantes jamais chargées. Formats bureautiques : macros jamais exécutées (essai avec un document qui contient une macro ; la conversion réussit, la macro ne tourne pas). Essais négatifs dans la recette : un PDF avec JavaScript, un mail HTML avec script et image distante, un DOCX avec macro, un fichier dont l'extension ment sur le contenu (détecté par sa signature, aperçu refusé ou rendu selon le vrai format).
+      - **Versions** : l'aperçu montre la version courante, sa date et son état (scellée ou brouillon) ; « Toutes les versions » liste les autres ; une ancienne version s'affiche en lecture seule avec la mention « Version n du …, remplacée par la version m ».
+      - **Agrandir** : superposition sur la vue du dossier, toutes les pages, Échap ou « Fermer » rend le focus à l'aperçu ; animation supprimée si l'utilisateur a demandé moins d'animations.
+      - **Ouvrir avec l'application** : copie locale ouverte par l'application de l'ordinateur ; un fichier modifié et enregistré est proposé comme nouvelle version, jamais en écrasement de la version scellée.
+      - **Hors ligne** : ce qui est en cache s'affiche ; sinon « L'aperçu de ce document n'est pas encore sur ce poste. Il s'affichera dès la reconnexion. » ; un fichier importé hors ligne montre son aperçu natif immédiatement, et son rendu bureautique après l'envoi.
+      - **Accessibilité** : l'aperçu se manipule au clavier (ouverture, pages, agrandissement, versions) ; la page rendue a un nom accessible ; l'image d'une pièce garde le nom du fichier comme texte alternatif.
+      - **Performance** : première page d'un PDF de 50 pages affichée en moins d'une seconde sur le poste de recette ; conversion d'un DOCX de 20 pages en moins de 15 s sur l'instance de démonstration ; mesures consignées dans `JOURNAL.md`.
+    - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : aperçu d'un PDF, d'un document Word rendu, d'une feuille Excel rendue, d'une image, d'un mail, d'un format sans aperçu, d'une ancienne version, de l'agrandissement et de l'état hors ligne, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
+    - `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm --filter @legal-os/poste lint:ci`, `node tests/recette/sans-bouchon.mjs`, `cargo deny` sur les deux workspaces → exit 0 ; contrôleur VALIDÉ ; CI verte.
+
 - [ ] **J12** — Révocation postes (S10) — critères validés par l'architecte le 04/10/2026
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/s10-revocation.mjs` → exit 0 :
@@ -434,10 +474,11 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
       - révocation journalisée.
     - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **J13** — Export complet (S12) — critères validés par l'architecte le 04/10/2026
+- [ ] **J13** — Export complet (S12) — critères validés par l'architecte le 04/10/2026, ajustement classeur du 07/12/2026
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/s12-export.mjs` → exit 0 :
       - export de toutes les données du cabinet, des documents (dernière version et historique), des mails classés (`.eml`), des factures (PDF et Factur-X) et des journaux ;
+      - l'export reproduit l'arborescence du classeur de chaque dossier, sous-chemises vides comprises ; la corbeille du dossier est exportée dans un sous-dossier « Corbeille » ; les rendus PDF des formats bureautiques sont exportés à côté de leur version, marqués comme aperçus ;
       - formats ouverts ; page d'index lisible sans l'application ; manifeste SHA-256 vérifié par le test ;
       - noms de fichiers et de dossiers en forme normalisée de la référence (R0) ;
       - réservé à un administrateur et journalisé ; testé sur le jeu de 3 000 dossiers.
