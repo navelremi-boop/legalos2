@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Recette Tableau de bord (PLAN) : définitions, unitaires (jeu fixe),
- * ouverture Facturation sur l'onglet Tableau de bord, schéma PA, puis app Tauri.
+ * ouverture Facturation sur l'onglet Tableau de bord, schéma PA, puis app Tauri. /* relance CI */
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
