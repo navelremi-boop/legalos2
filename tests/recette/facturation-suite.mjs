@@ -995,6 +995,20 @@ async function main() {
   }
   ok("relances : modèle, aperçu, file d'envoi en_attente, historique");
 
+  // --- Cas 10 : GET /annuaire Luhn ---
+  const annuaireKo = await jsonFetch(jeton, "/annuaire/123456789", { method: "GET" });
+  if (annuaireKo.statut !== 400) {
+    fail(`annuaire Luhn : attendu 400, reçu ${annuaireKo.statut}`);
+  }
+  if (!String(annuaireKo.corps?.message ?? "").includes("SIREN")) {
+    fail(`annuaire Luhn message : ${annuaireKo.texte.slice(0, 200)}`);
+  }
+  const annuaireOk = await jsonFetch(jeton, "/annuaire/100000009", { method: "GET" });
+  if (annuaireOk.statut !== 200) {
+    fail(`annuaire valide : ${annuaireOk.statut} ${annuaireOk.texte.slice(0, 200)}`);
+  }
+  ok("annuaire : SIREN invalide 400, SIREN valide 200");
+
   console.log("facturation-suite: OK");
 }
 

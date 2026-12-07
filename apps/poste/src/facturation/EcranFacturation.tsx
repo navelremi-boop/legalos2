@@ -18,6 +18,7 @@ import {
   envoyerRelance,
   type ApercuRelance,
 } from "@/facturation/relancerFacture";
+import { encoursParAnciennete } from "@/facturation/encours";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 import { formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
@@ -146,6 +147,21 @@ export function EcranFacturation({
     const brouillons = factures.filter((f) => libelleStatutFacture(f) === "Brouillon").length;
     return `${String(aEncaisser)} factures à encaisser, ${String(brouillons)} brouillons, ${String(lignesAFacturer.length)} dossiers à facturer`;
   }, [demo, lignes, factures, lignesAFacturer.length]);
+
+  const encours = useMemo(
+    () =>
+      encoursParAnciennete(
+        factures.map((f) => ({
+          id: f.id,
+          dateEcheance: f.dateEcheance,
+          montantTtcCentimes: f.montantTtcCentimes,
+          encaisseCentimes: f.encaisseCentimes,
+          irrecouvrable: f.irrecouvrable,
+        })),
+        aujourdhuiParis(),
+      ),
+    [factures],
+  );
 
   async function confirmerEncaissement() {
     if (!factureChoisie || !instanceUrl) return;
@@ -306,10 +322,22 @@ export function EcranFacturation({
               data-testid="facturation-panel-tableau"
             >
               <div className="facturation-attente" data-testid="facturation-tableau-attente">
-                <b>{fr("Tableau de bord")}</b>
+                <b>{fr("Encours et impayés")}</b>
+                <p data-testid="facturation-encours-total">
+                  {fr(`Total encours : ${formatMontant(encours.totalCentimes)}`)}
+                </p>
+                <ul className="facturation-af-liste" data-testid="facturation-encours-buckets">
+                  {encours.buckets.map((bucket) => (
+                    <li key={bucket.tranche} data-testid="facturation-encours-tranche">
+                      {fr(
+                        `${bucket.tranche} jours : ${formatMontant(bucket.montantCentimes)} (${String(bucket.nombre)})`,
+                      )}
+                    </li>
+                  ))}
+                </ul>
                 <p>
                   {fr(
-                    "Chiffres du cabinet, encours et rentabilité : livrés avec le jalon Tableau de bord. Les onglets Factures et À facturer sont déjà disponibles.",
+                    "Les autres indicateurs (CA, rentabilité, plateforme) suivent avec le jalon Tableau de bord.",
                   )}
                 </p>
                 <button

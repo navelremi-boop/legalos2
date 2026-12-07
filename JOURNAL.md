@@ -778,3 +778,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Facturation, suite, tranche relances : migration `081_facture_relances.sql` ; `POST …/relances/apercu`, `GET|POST …/relances` ; file d'envoi puis historique ; UI Envoyer branché ; `facturation-suite.mjs` exit 0 (cas 9 inclus).
 
 **État de session.** Fait : B16, précédence, provisions, UI, irrécouvrable, relances. En cours : Facturation, suite. Prochaine action : push + CI ; puis encours/Luhn, F16, captures. Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche encours + Luhn : `encoursParAnciennete` (buckets 0–30…90+) dans le TDB ; `GET /annuaire/{siren}` refuse un SIREN sans clé de Luhn (400) ; `s9-factures.mjs` et `facturation-suite.mjs` exit 0.
+
+**État de session.** Fait : B16…relances, encours, Luhn. En cours : Facturation, suite. Prochaine action : push + CI verte complète ; F16 franchise TVA ; captures tenue. Points ouverts : xtask install défauts (avant J15).

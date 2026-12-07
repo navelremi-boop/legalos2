@@ -1213,8 +1213,9 @@ pub async fn lire_pdf(
     params(("siren" = String, Path, description = "Numéro SIREN à interroger dans l'annuaire de la plateforme agréée")),
     responses(
         (status = 200, description = "Fiche d'annuaire renvoyée par la plateforme agréée (objet JSON)", body = Object),
-        (status = 400, description = "La plateforme agréée a refusé la requête", body = crate::error::ApiErrorBody),
+        (status = 400, description = "SIREN invalide (clé de Luhn) ou refus de la plateforme agréée", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "SIREN inconnu de l'annuaire", body = crate::error::ApiErrorBody),
         (status = 500, description = "Plateforme agréée absente ou indisponible", body = crate::error::ApiErrorBody),
     )
 )]
@@ -1222,6 +1223,7 @@ pub async fn annuaire(
     AuthAccess(_claims): AuthAccess,
     axum::extract::Path(siren): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    crate::identifiants::verifier_siren_tva(Some(siren.trim()), None)?;
     let pa = HttpPlateformeAgreee::depuis_env().map_err(err_pa)?;
     let fiche = pa.interroger_annuaire(siren.trim()).await.map_err(err_pa)?;
     Ok(Json(fiche))

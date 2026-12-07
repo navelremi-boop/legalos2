@@ -701,9 +701,18 @@ const envoiPart = await sqlServeur(
 if (!envoiPart.out.includes("e-reporting-")) {
   fail(`e-reporting particulier absent (${envoiPart.out})`);
 }
-const annuaire = await json("/annuaire/123456789", jeton, "GET");
+{
+  const reponse = await fetch(`${api}/annuaire/123456789`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${jeton}` },
+  });
+  if (reponse.status !== 400) {
+    fail(`annuaire SIREN invalide : attendu 400, reçu ${reponse.status}`);
+  }
+}
+const annuaire = await json("/annuaire/100000009", jeton, "GET");
 if (!annuaire.adresse_facturation_electronique) fail("annuaire stub sans adresse");
-console.log("s9: e-reporting particulier + annuaire PA");
+console.log("s9: e-reporting particulier + annuaire PA (Luhn 400, SIREN valide OK)");
 
 await json(`/factures/${a}/encaissements`, jeton, "POST", {
   montant_centimes: 6_000,
