@@ -815,3 +815,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** En cours : Tableau de bord. Prochaine action : sync PA / rejets ; recette `tableau-de-bord.mjs` ; captures ; `plan:` Documents. Points ouverts : xtask install défauts (avant J15).
 
+2026-12-07 — `plan:` Classeur Documents + Aperçu inscrits ; maquette et consigne versées. Recette `tableau-de-bord.mjs` (définitions + unitaires) exit 0.
+
+**État de session.** En cours : Tableau de bord. Prochaine action : sync PA dépôts ; captures tenue TDB ; CI verte sur HEAD code ; contrôleur. Points ouverts : xtask install défauts (avant J15).
+
