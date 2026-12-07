@@ -153,10 +153,11 @@ export function EcranFacturation({
       encoursParAnciennete(
         factures.map((f) => ({
           id: f.id,
-          dateEcheance: f.dateEcheance,
+          dateEmission: f.dateEmission,
           montantTtcCentimes: f.montantTtcCentimes,
           encaisseCentimes: f.encaisseCentimes,
           irrecouvrable: f.irrecouvrable,
+          clientNom: f.clientNom,
         })),
         aujourdhuiParis(),
       ),
@@ -326,6 +327,9 @@ export function EcranFacturation({
                 <p data-testid="facturation-encours-total">
                   {fr(`Total encours : ${formatMontant(encours.totalCentimes)}`)}
                 </p>
+                <p className="facturation-hint">
+                  {fr("Ancienneté depuis la date d'émission.")}
+                </p>
                 <ul className="facturation-af-liste" data-testid="facturation-encours-buckets">
                   {encours.buckets.map((bucket) => (
                     <li key={bucket.tranche} data-testid="facturation-encours-tranche">
@@ -334,6 +338,20 @@ export function EcranFacturation({
                       )}
                     </li>
                   ))}
+                </ul>
+                <b>{fr("Par client")}</b>
+                <ul className="facturation-af-liste" data-testid="facturation-encours-clients">
+                  {encours.parClient.length === 0 ? (
+                    <li data-testid="facturation-encours-clients-vide">{fr("Aucun encours")}</li>
+                  ) : (
+                    encours.parClient.map((ligne) => (
+                      <li key={ligne.clientNom} data-testid="facturation-encours-client">
+                        {fr(
+                          `${ligne.clientNom} : ${formatMontant(ligne.montantCentimes)} (${String(ligne.nombre)})`,
+                        )}
+                      </li>
+                    ))
+                  )}
                 </ul>
                 <p>
                   {fr(

@@ -803,3 +803,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : Facturation, suite VALIDÉ. En cours : Tableau de bord. Prochaine action : inventaire vs `docs/tableau-de-bord.md` + critères PLAN. Points ouverts : xtask install défauts (avant J15).
 
+2026-12-07 — Tableau de bord, tranche 1 : définitions figées dans `docs/tableau-de-bord.md` ; encours depuis l'**émission** + ventilation **par client** (`encours.ts`, UI TDB) ; tests 3/3.
+
+**État de session.** Fait : Facturation suite VALIDÉ. En cours : Tableau de bord. Prochaine action : sync `montant_ht` + module indicateurs + UI KPI / rentabilité ; filtres Factures ; recette `tableau-de-bord.mjs`. Points ouverts : xtask install défauts (avant J15) ; consigne Documents (07/12) à verser en `plan:`.
+

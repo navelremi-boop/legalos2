@@ -8,30 +8,35 @@ describe("encoursParAnciennete", () => {
       [
         {
           id: "a",
-          dateEcheance: "2026-11-01",
+          dateEmission: "2026-11-01",
           montantTtcCentimes: 100_000,
           encaisseCentimes: 20_000,
+          clientNom: "Martin",
         },
         {
           id: "b",
-          dateEcheance: "2026-10-01",
+          dateEmission: "2026-10-01",
           montantTtcCentimes: 50_000,
           encaisseCentimes: 0,
           irrecouvrable: true,
+          clientNom: "Martin",
         },
       ],
       "2026-12-07",
     );
     assert.equal(synthese.totalCentimes, 80_000);
+    assert.deepEqual(synthese.parClient, [
+      { clientNom: "Martin", montantCentimes: 80_000, nombre: 1 },
+    ]);
   });
 
-  it("répartit par tranches d'âge depuis l'échéance", () => {
+  it("répartit par tranches d'âge depuis l'émission", () => {
     const synthese = encoursParAnciennete(
       [
-        { id: "1", dateEcheance: "2026-11-20", montantTtcCentimes: 10_000, encaisseCentimes: 0 },
-        { id: "2", dateEcheance: "2026-10-20", montantTtcCentimes: 20_000, encaisseCentimes: 0 },
-        { id: "3", dateEcheance: "2026-09-20", montantTtcCentimes: 30_000, encaisseCentimes: 0 },
-        { id: "4", dateEcheance: "2026-08-01", montantTtcCentimes: 40_000, encaisseCentimes: 0 },
+        { id: "1", dateEmission: "2026-11-20", montantTtcCentimes: 10_000, encaisseCentimes: 0 },
+        { id: "2", dateEmission: "2026-10-20", montantTtcCentimes: 20_000, encaisseCentimes: 0 },
+        { id: "3", dateEmission: "2026-09-20", montantTtcCentimes: 30_000, encaisseCentimes: 0 },
+        { id: "4", dateEmission: "2026-08-01", montantTtcCentimes: 40_000, encaisseCentimes: 0 },
       ],
       "2026-12-07",
     );
@@ -47,22 +52,37 @@ describe("encoursParAnciennete", () => {
     );
   });
 
-  it("ignore les factures non échues dans les buckets", () => {
+  it("ignore les factures sans émission dans les buckets ; ventile par client", () => {
     const synthese = encoursParAnciennete(
       [
         {
-          id: "futur",
-          dateEcheance: "2027-01-15",
+          id: "sans",
+          dateEmission: null,
           montantTtcCentimes: 12_000,
           encaisseCentimes: 0,
+          clientNom: "Bernard",
+        },
+        {
+          id: "autre",
+          dateEmission: "2026-12-01",
+          montantTtcCentimes: 5_000,
+          encaisseCentimes: 0,
+          clientNom: "Martin",
         },
       ],
       "2026-12-07",
     );
-    assert.equal(synthese.totalCentimes, 12_000);
+    assert.equal(synthese.totalCentimes, 17_000);
     assert.equal(
       synthese.buckets.reduce((s, b) => s + b.montantCentimes, 0),
-      0,
+      5_000,
+    );
+    assert.deepEqual(
+      synthese.parClient.map((c) => [c.clientNom, c.montantCentimes, c.nombre]),
+      [
+        ["Bernard", 12_000, 1],
+        ["Martin", 5_000, 1],
+      ],
     );
   });
 });
