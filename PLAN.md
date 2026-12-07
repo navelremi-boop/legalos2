@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-07 (**Conventions d'honoraires** validé ; jalon en cours : **Facturation, suite** ; **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-07 (**Facturation, suite** validé ; jalon en cours : **Tableau de bord** ; **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -387,7 +387,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
       - **Diligences** : l'alerte de convention manquante s'affiche aussi dans le panneau « Préparer une facture » de l'intercalaire Diligences.
     - `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Facturation, suite** — § 4.2 n° 10, ce que J8 n'a pas livré — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026, ajustements du 30/10/2026
+- [x] **Facturation, suite** — VALIDÉ `3a21da6` (contrôleur [5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82) après refus design § 7.5, CI [47885322754](https://github.com/navelremi-boop/legalos2/actions/runs/47885322754)) — § 4.2 n° 10, ce que J8 n'a pas livré — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026, ajustements du 30/10/2026 — après Conventions d'honoraires, avant Tableau de bord
   - **Ajustements du 30/10/2026** (les critères du 04/10 et du 07/10 restent, sauf ce qui suit) :
     - **Forfait et résultat** : types de diligence (catégorie honoraires), facturés par le chemin du jalon Diligences ; plus de chemin de saisie propre.
     - **Honoraire de résultat** : le contrôle B16 (art. 10 de la loi du 31 décembre 1971 : seulement en complément d'un honoraire principal et si la convention du dossier le prévoit) s'applique à la création du brouillon qui contient une diligence « résultat » ; refus avec message sinon.
@@ -411,6 +411,10 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
 - [ ] **Tableau de bord** — § 4.2 n° 13 — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026
+  - **Dettes du contrôleur Facturation, suite** (2026-12-07, [5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82)) — à solder dans ce jalon :
+    - Ancienneté de l'encours calculée depuis la date d'**émission** (maquette et légende), pas depuis l'échéance.
+    - Encours et impayés **par client** (en plus des buckets globaux déjà livrés).
+    - Composition de l'onglet Factures alignée sur la maquette : recherche ; filtres « En retard » et « Avoirs ».
   - **Critères d'acceptation (commandes)** :
     - Le Tableau de bord est le premier onglet de Facturation, d'après `design/maquettes/prototype-facturation.html` (les critères du 04/10 restent) ; chiffres calculés comme défini dans le document `tableau-de-bord.md` (répertoire docs) ; preuve visuelle commune.
     - `node tests/recette/tableau-de-bord.mjs` → exit 0 (app Tauri, requêtes locales) :
