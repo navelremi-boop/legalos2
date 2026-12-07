@@ -430,11 +430,7 @@ export function EcranFacturation({
                     <div className="facturation-kpi-v">
                       {fr(`${String(tableau?.plateformeARegarder ?? 0)} à regarder`)}
                     </div>
-                    <p>
-                      {fr(
-                        "Les statuts de dépôt seront synchronisés dans une prochaine tranche.",
-                      )}
-                    </p>
+                    <p>{fr("Factures validées sans dépôt enregistré sur la plateforme")}</p>
                   </div>
                   <div className="facturation-kpi" data-testid="facturation-kpi-mails">
                     <h4>{fr("Mails à classer")}</h4>

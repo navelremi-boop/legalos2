@@ -310,6 +310,18 @@ streams:
       INNER JOIN groupe_acces_membres ON facture_encaissements.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
 
+  envois_plateforme_publics:
+    auto_subscribe: true
+    query: SELECT cle_idempotence AS id, facture_id, identifiant_pa FROM envois_plateforme WHERE visibilite = 'public' AND cabinet_id::text = auth.parameter('cabinet_id')
+
+  envois_plateforme_restreints:
+    auto_subscribe: true
+    query: |
+      SELECT envois_plateforme.cle_idempotence AS id, envois_plateforme.facture_id, envois_plateforme.identifiant_pa
+      FROM envois_plateforme
+      INNER JOIN groupe_acces_membres ON envois_plateforme.groupe_acces = groupe_acces_membres.groupe_id
+      WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
+
   identite_cabinet_cabinet:
     auto_subscribe: true
     query: SELECT cabinet_id AS id, cabinet_id, denomination, CAST(complete AS INTEGER) AS complete, revision FROM identite_cabinet WHERE cabinet_id::text = auth.parameter('cabinet_id')

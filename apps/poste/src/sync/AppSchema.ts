@@ -580,6 +580,15 @@ const factureEncaissements = new Table(
   { indexes: { facture: ["facture_id"] } },
 );
 
+/** Dépôts PA (lecture seule) — KPI « à regarder » du Tableau de bord. */
+const envoisPlateforme = new Table(
+  {
+    facture_id: column.text,
+    identifiant_pa: column.text,
+  },
+  { indexes: { facture: ["facture_id"] } },
+);
+
 /**
  * Identité des membres du cabinet (flux `utilisateurs_cabinet`) : lecture seule côté poste, écrite en ligne par
  * l'API. Jamais un secret ; le rôle n'est pas synchronisé. Libellés composés par le module unique de libellé.
@@ -807,6 +816,7 @@ export const AppSchema = new Schema({
   factures,
   identite_cabinet: identiteCabinet,
   facture_encaissements: factureEncaissements,
+  envois_plateforme: envoisPlateforme,
   contact_notes: contactNotes,
   utilisateurs,
   dossier_intervenants: dossierIntervenants,

@@ -25,10 +25,7 @@ type MailLue = {
 
 export type LectureTableauDeBord = SyntheseTableau & {
   mailsAClasser: number;
-  /**
-   * Statuts PA : la table `envois_plateforme` n'est pas encore synchronisée
-   * (visibilité / jointures). Compteurs à 0 jusqu'à la sync dédiée.
-   */
+  /** Factures validées sans dépôt PA synchronisé (hors avoirs / irrécouvrables). */
   plateformeARegarder: number;
 };
 
@@ -59,7 +56,7 @@ export async function lireTableauDeBord(
   aujourdhui: string,
 ): Promise<LectureTableauDeBord> {
   const database = await getPowerSyncDatabase();
-  const [factures, diligencesLues, mails] = await Promise.all([
+  const [factures, diligencesLues, mails, envois] = await Promise.all([
     lireFacturesCabinet(),
     database.getAll<DiligenceLue>(
       `SELECT d.dossier_id AS dossier_id,
@@ -74,6 +71,9 @@ export async function lireTableauDeBord(
        WHERE d.etat = 'libre' AND d.facturable = 1`,
     ),
     database.getAll<MailLue>(`SELECT id AS id, etat_classement AS etat_classement FROM messages`),
+    database.getAll<{ facture_id: string }>(
+      `SELECT facture_id AS facture_id FROM envois_plateforme`,
+    ),
   ]);
 
   const diligences: DiligenceTempsLibre[] = diligencesLues.map((d) => ({
@@ -92,9 +92,19 @@ export async function lireTableauDeBord(
     aujourdhui,
   );
 
+  const deposes = new Set(envois.map((e) => e.facture_id));
+  const plateformeARegarder = factures.filter(
+    (f) =>
+      f.statut === "validee" &&
+      f.type !== "avoir" &&
+      f.numero !== null &&
+      !f.irrecouvrable &&
+      !deposes.has(f.id),
+  ).length;
+
   return {
     ...synthese,
     mailsAClasser: compterAClasser(mails, new Set()),
-    plateformeARegarder: 0,
+    plateformeARegarder,
   };
 }

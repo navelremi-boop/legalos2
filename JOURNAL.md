@@ -819,3 +819,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** En cours : Tableau de bord. Prochaine action : sync PA dépôts ; captures tenue TDB ; CI verte sur HEAD code ; contrôleur. Points ouverts : xtask install défauts (avant J15).
 
+2026-12-07 — Tableau de bord : sync `envois_plateforme` (migration 083 visibilité) ; KPI « à regarder » = validées sans dépôt.
+
+**État de session.** En cours : Tableau de bord. Prochaine action : CI `fe2534a` / push PA ; captures ; contrôleur. Points ouverts : xtask install défauts (avant J15).
+
