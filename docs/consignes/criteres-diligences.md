@@ -40,6 +40,11 @@
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : intercalaire Diligences (à facturer, sélection, panneau du brouillon avec relevé, facturées) et écran Temps, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
+## Conventions d'honoraires — ajout (les critères du 04/10 restent)
+
+- **Synchronisation** : la convention n'est pas une donnée locale du poste. Table `conventions_honoraires` sur l'instance, synchronisée selon les droits du dossier, modifiable hors ligne avec conflits par champ ; un deuxième poste voit la convention et son alerte ; la facturation la lit par la synchronisation. La recette `conventions-honoraires.mjs` le prouve sur deux postes. Le travail déjà fait (motifs de levée, production par la fusion) est repris tel quel à la reprise du jalon.
+- **Diligences** : l'alerte de convention manquante s'affiche aussi dans le panneau « Préparer une facture » de l'intercalaire Diligences.
+
 ## Facturation, suite — ajustements (les critères du 04/10 et du 07/10 restent, sauf ce qui suit)
 
 - **Forfait et résultat** : types de diligence (catégorie honoraires), facturés par le chemin du jalon Diligences ; plus de chemin de saisie propre.
