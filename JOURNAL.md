@@ -830,4 +830,10 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 2026-12-07 — Tableau de bord : commits poussés (3f94127 statut_pa + recette Tauri, f42ea70 plan dette PA, a52dc0d relance CI). GitHub Actions en major outage (incident investigating, githubstatus) : aucun workflow créé après 19:28 UTC. Attente du rétablissement puis gh run watch 7/7 et recontrôleur.
 
-**État de session.** Fait : corrections refus TDB poussées, recette Tauri OK localement. En cours : attente Actions. Prochaine action : dès qu'un run apparaît sur HEAD, gh run watch --exit-status, puis contrôleur Tableau de bord.
+2026-12-07 — Après outage Actions : CI 7/7 verte sur `506333e` ([47904436406](https://github.com/navelremi-boop/legalos2/actions/runs/47904436406)). Recontrôleur Tableau de bord lancé ([3324bdf0](3324bdf0-01a6-4a84-9849-7ad1db20c6a7)), interrompu sans verdict. STOP § 4.7 — session arrêtée.
+
+**État de session.** Fait : corrections refus TDB (onglet tableau, statut_pa, recette Tauri) ; CI 7/7 `506333e`. En cours : Tableau de bord (recontrôleur inachevé). Prochaine action : retirer `.mission/STOP`, reprendre le contrôleur TDB sur `506333e`, puis `plan:` coche si VALIDÉ ; sinon corriger. Ensuite Classeur Documents. Points ouverts : xtask install défauts (avant J15) ; B22.
+
+## Incident — relances sans travail
+
+07/12/2026 21:15 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. .mission/STOP créé (ordre d'opération § 4.7).
