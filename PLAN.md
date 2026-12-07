@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-07 (**Diligences** validé ; jalon en cours : **Conventions d'honoraires** — B23 levé le 07/12/2026 ; **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-07 (**Conventions d'honoraires** validé ; jalon en cours : **Facturation, suite** ; **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -375,7 +375,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 : intercalaire Diligences (à facturer, sélection, panneau du brouillon avec relevé, facturées) et écran Temps, jour et nuit, trois résolutions. Preuve visuelle commune ; B9.
     - `cargo clippy --workspace --all-targets -- -D warnings` et `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Conventions d'honoraires** — § 4.2 n° 12 — critères validés par l'architecte le 04/10/2026 — reprise après Diligences (B23 levé le 07/12/2026), avant Facturation, suite
+- [x] **Conventions d'honoraires** — VALIDÉ `512c90a` (contrôleur [c8fa0505](c8fa0505-fc1c-4199-8903-c126438c3342), CI [47852246448](https://github.com/navelremi-boop/legalos2/actions/runs/47852246448)) — § 4.2 n° 12 — critères validés par l'architecte le 04/10/2026 — reprise après Diligences (B23 levé le 07/12/2026), avant Facturation, suite
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/conventions-honoraires.mjs` → exit 0 (app Tauri) :
       - une convention est produite par Modèles et fusion, rattachée au dossier ;
