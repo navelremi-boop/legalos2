@@ -421,7 +421,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - ~~Ancienneté de l'encours calculée depuis la date d'**émission**~~ — soldé `8eb10e4`.
     - ~~Encours et impayés **par client**~~ — soldé `8eb10e4`.
     - ~~Composition de l'onglet Factures : recherche ; filtres « En retard » et « Avoirs »~~ — soldé `33b7fb7`.
-    - Statuts plateforme agréée (rejet / à déposer) synchronisés sur le poste pour le KPI « à regarder ».
+    - Statuts plateforme agréée : dépôts synchronisés (`envois_plateforme`) pour le KPI « à regarder » (rejets PA : toujours sans colonne dédiée).
   - **Critères d'acceptation (commandes)** :
     - Le Tableau de bord est le premier onglet de Facturation, d'après `design/maquettes/prototype-facturation.html` (les critères du 04/10 restent) ; chiffres calculés comme défini dans le document `tableau-de-bord.md` (répertoire docs) ; preuve visuelle commune.
     - `node tests/recette/tableau-de-bord.mjs` → exit 0 (app Tauri, requêtes locales) :
