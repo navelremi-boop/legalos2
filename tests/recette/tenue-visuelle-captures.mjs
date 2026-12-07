@@ -3,7 +3,7 @@
  * Captures Tenue visuelle : jour et nuit, 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440,
  * pour Dossiers, un dossier, Mails, Agenda, La journée, Temps, Réglages, Réglages (section « Identité du cabinet »,
  * J8), Contacts (liste, société, personne, SIREN), fiche juridiction (Général, Chambres), fiche administration,
- * et bloc Instances (sélecteur ouvert), Structure/Participations — 20 écrans × 2 thèmes × 3 tailles = 120 captures sous design/captures/tenue/.
+ * et bloc Instances (sélecteur ouvert), Structure/Participations, Facturation (Factures, À facturer, Tableau) — 23 écrans × 2 thèmes × 3 tailles = 138 captures sous design/captures/tenue/.
  * Usage : node tests/recette/tenue-visuelle-captures.mjs
  * Prérequis : l'instance de démonstration (port 8188) chargée par `node tests/recette/tenue-demo.mjs`.
  * Création par SIREN : le registre n'est jamais le service public. Un petit serveur local répond avec une société
@@ -101,6 +101,24 @@ const ECRANS = [
     nav: "nav-dossiers",
     testid: "ecran-dossiers",
     diligences: "facturees",
+  },
+  {
+    id: "facturation-factures",
+    nav: "nav-facturation",
+    testid: "ecran-facturation",
+    facturation: "factures",
+  },
+  {
+    id: "facturation-a-facturer",
+    nav: "nav-facturation",
+    testid: "ecran-facturation",
+    facturation: "a-facturer",
+  },
+  {
+    id: "facturation-tableau",
+    nav: "nav-facturation",
+    testid: "ecran-facturation",
+    facturation: "tableau",
   },
 ];
 
@@ -289,7 +307,26 @@ async function aller(ecran) {
   if (ecran.organismes) await etapeOrganismes(ecran.organismes);
   if (ecran.instances) await etapeInstances();
   if (ecran.diligences) await etapeDiligences(ecran.diligences);
+  if (ecran.facturation) await etapeFacturation(ecran.facturation);
   await sleep(300);
+}
+
+async function etapeFacturation(onglet) {
+  await attendre(
+    "écran facturation",
+    `Boolean(document.querySelector("[data-testid=ecran-facturation]"))`,
+  );
+  const testid =
+    onglet === "a-facturer"
+      ? "facturation-onglet-a-facturer"
+      : onglet === "tableau"
+        ? "facturation-onglet-tableau"
+        : "facturation-onglet-factures";
+  await evaluate(send, `document.querySelector("[data-testid=${testid}]")?.click(); true`);
+  await attendre(
+    `onglet ${onglet}`,
+    `document.querySelector("[data-testid=ecran-facturation]")?.dataset?.onglet === ${JSON.stringify(onglet)}`,
+  );
 }
 
 /** Texte d'une ligne de la liste des contacts, espaces insécables compris. */

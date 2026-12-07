@@ -790,3 +790,8 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Facturation, suite, tranche F16 : migration `082_regime_tva_franchise.sql` ; `regime_tva` sur l'identité ; taux 0 + CII CategoryCode Z ; UI Réglages ; `facturation-suite.mjs` exit 0 (cas franchise) ; s9 OK.
 
 **État de session.** Fait : Facturation suite (B16…F16, encours, Luhn, relances, irrécouvrable). En cours : push + CI ; captures tenue. Prochaine action : commit/push F16, `gh run watch` ; captures ; contrôleur. Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche captures tenue : ECRANS Factures / À facturer / Tableau dans `tenue-visuelle-captures.mjs` ; 18 PNG sous design/captures/tenue/ ; script exit 0.
+
+**État de session.** Fait : Facturation suite (B16…F16 + captures). En cours : CI f7aa48a puis commits captures ; contrôleur. Prochaine action : commit/push captures, `gh run watch`, contrôleur. Points ouverts : xtask install défauts (avant J15).
+
