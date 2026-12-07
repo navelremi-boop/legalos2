@@ -1108,6 +1108,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/factures/{id}/relances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lister_relances"];
+        put?: never;
+        post: operations["enregistrer_relance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/factures/{id}/relances/apercu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apercu_relance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/factures/{id}/valider": {
         parameters: {
             query?: never;
@@ -3043,6 +3075,11 @@ export interface components {
             /** Format: int64 */
             montant_centimes: number;
         };
+        EnregistrerRelanceRequest: {
+            /** Format: uuid */
+            envoi_id: string;
+            idempotence_cle: string;
+        };
         EtatCapitalResponse: {
             capital_variable: boolean;
             date_effet: string;
@@ -3853,6 +3890,38 @@ export interface components {
             /** Format: int32 */
             smtp_port?: number | null;
             smtp_utilisateur?: string | null;
+        };
+        RelanceApercuResponse: {
+            corps_html: string;
+            destinataire: string;
+            /** Format: uuid */
+            modele_id: string;
+            modele_nom: string;
+            /** Format: int32 */
+            niveau: number;
+            objet: string;
+        };
+        RelanceLigne: {
+            cree_le: string;
+            destinataire: string;
+            /** Format: uuid */
+            envoi_id: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            niveau: number;
+            objet: string;
+        };
+        RelanceResponse: {
+            destinataire: string;
+            /** Format: uuid */
+            envoi_id: string;
+            etat_envoi: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            niveau: number;
+            objet: string;
         };
         ReleverResponse: {
             /** Format: int64 */
@@ -7502,6 +7571,178 @@ export interface operations {
             };
             /** @description Artefact absent ou erreur interne */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    lister_relances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Facture */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Historique des relances */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelanceLigne"][];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture non validée */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    enregistrer_relance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Facture validée */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnregistrerRelanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Relance enregistrée (historique) ; rejeu idempotent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelanceResponse"];
+                };
+            };
+            /** @description Envoi invalide, soldée, sans e-mail ou modèle */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture ou envoi introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non validée ou irrécouvrable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    apercu_relance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Facture validée à relancer */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aperçu du prochain rappel (sans écriture) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelanceApercuResponse"];
+                };
+            };
+            /** @description Avoir, soldée, sans e-mail ou modèle absent */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Facture introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non validée ou irrécouvrable */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

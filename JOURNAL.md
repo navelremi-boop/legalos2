@@ -774,3 +774,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Facturation, suite, tranche créance irrécouvrable : migration `080_creance_irrecouvrable.sql` ; `POST /factures/{id}/irrecouvrable` et `/lever` ; journal ; sync + AppSchema ; encours hors irrécouvrable ; UI pose/levée ; `sans-bouchon` OK (renommage attente TDB) ; `facturation-suite.mjs` exit 0 (cas irrécouvrable inclus) ; `s9-factures.mjs` exit 0.
 
 **État de session.** Fait : B16, précédence, provisions, UI, créance irrécouvrable. En cours : Facturation, suite. Prochaine action : commit/push + CI ; puis relances SMTP, encours/Luhn, F16, captures. Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche relances : migration `081_facture_relances.sql` ; `POST …/relances/apercu`, `GET|POST …/relances` ; file d'envoi puis historique ; UI Envoyer branché ; `facturation-suite.mjs` exit 0 (cas 9 inclus).
+
+**État de session.** Fait : B16, précédence, provisions, UI, irrécouvrable, relances. En cours : Facturation, suite. Prochaine action : push + CI ; puis encours/Luhn, F16, captures. Points ouverts : xtask install défauts (avant J15).

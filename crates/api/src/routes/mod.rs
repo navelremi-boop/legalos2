@@ -29,6 +29,7 @@ pub mod qualites;
 pub mod recherche_messages;
 pub mod redaction;
 pub mod referentiel;
+pub mod relances;
 pub mod temps;
 
 use std::sync::Arc;
@@ -259,6 +260,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/factures/{id}/irrecouvrable/lever",
             post(factures::lever_irrecouvrable),
+        )
+        .route(
+            "/factures/{id}/relances/apercu",
+            post(relances::apercu_relance),
+        )
+        .route(
+            "/factures/{id}/relances",
+            get(relances::lister_relances).post(relances::enregistrer_relance),
         )
         .route("/factures/{id}/cii", get(factures::lire_cii))
         .route("/factures/{id}/pdf", get(factures::lire_pdf))

@@ -4774,6 +4774,238 @@
         ]
       }
     },
+    "/factures/{id}/relances": {
+      "get": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "lister_relances",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Facture",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Historique des relances",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RelanceLigne"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Facture introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Facture non validée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "enregistrer_relance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Facture validée",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnregistrerRelanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Relance enregistrée (historique) ; rejeu idempotent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Envoi invalide, soldée, sans e-mail ou modèle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Facture ou envoi introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Non validée ou irrécouvrable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/factures/{id}/relances/apercu": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "apercu_relance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Facture validée à relancer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aperçu du prochain rappel (sans écriture)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelanceApercuResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Avoir, soldée, sans e-mail ou modèle absent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Facture introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Non validée ou irrécouvrable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/factures/{id}/valider": {
       "post": {
         "tags": [
@@ -12098,6 +12330,22 @@
           }
         }
       },
+      "EnregistrerRelanceRequest": {
+        "type": "object",
+        "required": [
+          "idempotence_cle",
+          "envoi_id"
+        ],
+        "properties": {
+          "envoi_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          }
+        }
+      },
       "EtatCapitalResponse": {
         "type": "object",
         "required": [
@@ -14939,6 +15187,107 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "RelanceApercuResponse": {
+        "type": "object",
+        "required": [
+          "niveau",
+          "destinataire",
+          "objet",
+          "corps_html",
+          "modele_id",
+          "modele_nom"
+        ],
+        "properties": {
+          "corps_html": {
+            "type": "string"
+          },
+          "destinataire": {
+            "type": "string"
+          },
+          "modele_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "modele_nom": {
+            "type": "string"
+          },
+          "niveau": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "objet": {
+            "type": "string"
+          }
+        }
+      },
+      "RelanceLigne": {
+        "type": "object",
+        "required": [
+          "id",
+          "niveau",
+          "destinataire",
+          "objet",
+          "envoi_id",
+          "cree_le"
+        ],
+        "properties": {
+          "cree_le": {
+            "type": "string"
+          },
+          "destinataire": {
+            "type": "string"
+          },
+          "envoi_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "niveau": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "objet": {
+            "type": "string"
+          }
+        }
+      },
+      "RelanceResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "niveau",
+          "destinataire",
+          "objet",
+          "envoi_id",
+          "etat_envoi"
+        ],
+        "properties": {
+          "destinataire": {
+            "type": "string"
+          },
+          "envoi_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "etat_envoi": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "niveau": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "objet": {
+            "type": "string"
           }
         }
       },

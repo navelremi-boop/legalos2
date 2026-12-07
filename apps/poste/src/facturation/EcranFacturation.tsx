@@ -13,6 +13,11 @@ import {
   type FactureCabinet,
 } from "@/facturation/lireFacturesCabinet";
 import { leverIrrecouvrable, poserIrrecouvrable } from "@/facturation/irrecouvrableFacture";
+import {
+  apercuRelance,
+  envoyerRelance,
+  type ApercuRelance,
+} from "@/facturation/relancerFacture";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 import { formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
@@ -74,6 +79,7 @@ export function EcranFacturation({
   const [modeRelance, setModeRelance] = useState(false);
   const [modeIrrec, setModeIrrec] = useState(false);
   const [motifIrrec, setMotifIrrec] = useState("");
+  const [apercuRelanceEtat, setApercuRelanceEtat] = useState<ApercuRelance | null>(null);
   const [montantEncais, setMontantEncais] = useState("");
   const [messageAction, setMessageAction] = useState("");
   const [filtre, setFiltre] = useState<"tous" | "brouillons" | "a-encaisser" | "encaissees">("tous");
@@ -197,6 +203,44 @@ export function EcranFacturation({
     }
     setMessageAction(fr("Créance irrécouvrable levée."));
     recharger();
+  }
+
+  async function ouvrirRelance() {
+    if (!factureChoisie || !instanceUrl) return;
+    setModeEncais(false);
+    setModeIrrec(false);
+    setModeRelance(true);
+    setApercuRelanceEtat(null);
+    setMessageAction(fr("Préparation de la relance…"));
+    const resultat = await apercuRelance({
+      instanceUrl,
+      factureId: factureChoisie.id,
+    });
+    if (!resultat.ok) {
+      setMessageAction(fr(resultat.message));
+      setModeRelance(false);
+      return;
+    }
+    setApercuRelanceEtat(resultat.apercu);
+    setMessageAction("");
+  }
+
+  async function confirmerRelance() {
+    if (!factureChoisie || !instanceUrl || !apercuRelanceEtat) return;
+    setMessageAction(fr("Mise en file d'envoi…"));
+    const resultat = await envoyerRelance({
+      instanceUrl,
+      factureId: factureChoisie.id,
+      dossierId: factureChoisie.dossierId,
+      apercu: apercuRelanceEtat,
+    });
+    if (!resultat.ok) {
+      setMessageAction(fr(resultat.message));
+      return;
+    }
+    setModeRelance(false);
+    setApercuRelanceEtat(null);
+    setMessageAction(fr(`Relance de niveau ${String(resultat.niveau)} mise en file d'envoi.`));
   }
 
   return (
@@ -411,14 +455,16 @@ export function EcranFacturation({
                     onConfirmerEncais={() => {
                       void confirmerEncaissement();
                     }}
+                    apercuRelance={apercuRelanceEtat}
                     onOuvrirRelance={() => {
-                      setModeEncais(false);
-                      setModeIrrec(false);
-                      setModeRelance(true);
-                      setMessageAction("");
+                      void ouvrirRelance();
                     }}
                     onAnnulerRelance={() => {
                       setModeRelance(false);
+                      setApercuRelanceEtat(null);
+                    }}
+                    onConfirmerRelance={() => {
+                      void confirmerRelance();
                     }}
                     onOuvrirIrrec={() => {
                       setModeEncais(false);
@@ -542,6 +588,7 @@ function ApercuFacture({
   modeRelance,
   modeIrrec,
   motifIrrec,
+  apercuRelance,
   montantEncais,
   messageAction,
   peutAgir,
@@ -552,6 +599,7 @@ function ApercuFacture({
   onConfirmerEncais,
   onOuvrirRelance,
   onAnnulerRelance,
+  onConfirmerRelance,
   onOuvrirIrrec,
   onAnnulerIrrec,
   onConfirmerIrrec,
@@ -562,6 +610,7 @@ function ApercuFacture({
   modeRelance: boolean;
   modeIrrec: boolean;
   motifIrrec: string;
+  apercuRelance: ApercuRelance | null;
   montantEncais: string;
   messageAction: string;
   peutAgir: boolean;
@@ -572,6 +621,7 @@ function ApercuFacture({
   onConfirmerEncais: () => void;
   onOuvrirRelance: () => void;
   onAnnulerRelance: () => void;
+  onConfirmerRelance: () => void;
   onOuvrirIrrec: () => void;
   onAnnulerIrrec: () => void;
   onConfirmerIrrec: () => void;
@@ -645,21 +695,35 @@ function ApercuFacture({
 
       {modeRelance ? (
         <div className="facturation-carte" data-testid="facturation-relance" id="facturation-relance">
-          <b>{fr("Premier rappel, à valider avant l'envoi")}</b>
+          <b>
+            {fr(
+              apercuRelance
+                ? `${apercuRelance.modele_nom}, à valider avant l'envoi`
+                : "Relance, à valider avant l'envoi",
+            )}
+          </b>
           <p>
             {fr(
-              "Rien ne part sans votre accord. L'envoi SMTP des relances n'est pas branché dans cette tranche : la structure de validation est en place pour le jalon suivant.",
+              apercuRelance
+                ? `Destinataire : ${apercuRelance.destinataire}. Rien ne part sans votre accord ; le message est mis en file d'envoi.`
+                : "Préparation de l'aperçu…",
             )}
           </p>
           <div className="facturation-msg" data-testid="facturation-relance-apercu">
             {fr(
-              facture.numero
-                ? `Sauf erreur de notre part, la facture ${facture.numero}, d'un montant de ${formatMontant(reste)} toutes taxes comprises, reste impayée.`
-                : "Facture sans numéro : relance impossible.",
+              apercuRelance
+                ? `${apercuRelance.objet}\n\n${apercuRelance.corps_html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()}`
+                : "Chargement…",
             )}
           </div>
           <div className="facturation-actions">
-            <button type="button" className="btn-facturation btn-facturation--fort" disabled data-testid="facturation-relance-envoyer">
+            <button
+              type="button"
+              className="btn-facturation btn-facturation--fort"
+              disabled={!peutAgir || !apercuRelance}
+              data-testid="facturation-relance-envoyer"
+              onClick={onConfirmerRelance}
+            >
               {fr("Envoyer la relance")}
             </button>
             <button

@@ -847,6 +847,154 @@ async function main() {
   if (journalLevee !== "leve") fail(`journal levée : ${journalLevee}`);
   ok("créance irrécouvrable : pose, journal, refus encaissement, levée");
 
+  // --- Cas 9 : relances (modèle, aperçu, file d'envoi, historique) ---
+  async function assurerModeleRelance(nom, objet, corps) {
+    const id = randomUUID();
+    const r = await jsonFetch(jeton, "/messagerie/modeles", {
+      method: "POST",
+      body: JSON.stringify({
+        id,
+        nom,
+        objet,
+        corps_html: corps,
+        ordre: nom.startsWith("Premier") ? 10 : 20,
+      }),
+    });
+    if (r.statut !== 200 && r.statut !== 201) {
+      // Déjà présent : on continue (cabinet de démo partagé).
+      if (r.statut !== 409) {
+        fail(`modèle ${nom} : ${r.statut} ${r.texte.slice(0, 200)}`);
+      }
+    }
+  }
+  await assurerModeleRelance(
+    "Premier rappel",
+    "Rappel facture {{numero}}",
+    "<p>Sauf erreur de notre part, la facture {{numero}} d'un montant de {{montant_ttc}} (reste {{reste}}) reste impayée.</p>",
+  );
+  await assurerModeleRelance(
+    "Second rappel",
+    "Second rappel facture {{numero}}",
+    "<p>Second rappel : facture {{numero}}, reste {{reste}}.</p>",
+  );
+
+  const dossierRel = await creerDossier(jeton, `FS relance ${suffixe}`);
+  const contactRel = randomUUID();
+  const sirenRel = sirenDepuis(`53${suffixe.replace(/\D/g, "").slice(0, 6).padEnd(6, "0")}`);
+  const contactRelResp = await jsonFetch(jeton, "/contacts", {
+    method: "POST",
+    body: JSON.stringify({
+      id: contactRel,
+      idempotence_cle: `fs-c-rel-${contactRel}`,
+      nature: "morale",
+      nom: `Client Relance ${suffixe}`,
+      siren: sirenRel,
+      numero_tva: tvaFr(sirenRel),
+      type_client: "professionnel",
+      email: `client.relance.${suffixe}@example.test`,
+    }),
+  });
+  if (contactRelResp.statut !== 200 && contactRelResp.statut !== 201) {
+    fail(`contact relance : ${contactRelResp.statut} ${contactRelResp.texte.slice(0, 200)}`);
+  }
+  const addrRel = await jsonFetch(jeton, `/contacts/${contactRel}/coordonnees`, {
+    method: "POST",
+    body: JSON.stringify({
+      id: randomUUID(),
+      idempotence_cle: `fs-addr-rel-${suffixe}`,
+      genre: "adresse",
+      usage: "facturation",
+      valeur: "1 rue fictive\n75001 Paris",
+      principale: true,
+    }),
+  });
+  if (addrRel.statut !== 200 && addrRel.statut !== 201) {
+    fail(`adresse relance : ${addrRel.statut} ${addrRel.texte.slice(0, 200)}`);
+  }
+  const qualiteClientRel = await sql(
+    `SELECT id FROM qualites WHERE code = 'client' AND cabinet_id = (SELECT cabinet_id FROM dossiers WHERE id = '${dossierRel}')`,
+  );
+  const intervenantRel = await jsonFetch(jeton, `/dossiers/${dossierRel}/intervenants`, {
+    method: "POST",
+    body: JSON.stringify({
+      id: randomUUID(),
+      idempotence_cle: `fs-int-rel-${suffixe}`,
+      contact_id: contactRel,
+      qualite_id: qualiteClientRel,
+    }),
+  });
+  if (intervenantRel.statut !== 200 && intervenantRel.statut !== 201) {
+    fail(`intervenant relance : ${intervenantRel.statut}`);
+  }
+  const idDilRel = await creerDiligence(jeton, {
+    dossierId: dossierRel,
+    typeId: typeTemps,
+    quantiteMilli: 60_000,
+    prix: 80_000,
+    description: "Temps pour relance",
+  });
+  const prepRel = await preparer(jeton, dossierRel, [idDilRel], `fs-prep-rel-${suffixe}`);
+  if (prepRel.statut !== 200) fail(`preparer relance : ${prepRel.statut}`);
+  await validerFacture(jeton, prepRel.factureId);
+
+  const apercu1 = await jsonFetch(jeton, `/factures/${prepRel.factureId}/relances/apercu`, {
+    method: "POST",
+  });
+  if (apercu1.statut !== 200) {
+    fail(`apercu relance 1 : ${apercu1.statut} ${apercu1.texte.slice(0, 300)}`);
+  }
+  if (apercu1.corps?.niveau !== 1) fail(`niveau apercu 1 : ${apercu1.corps?.niveau}`);
+  if (apercu1.corps?.destinataire !== `client.relance.${suffixe}@example.test`) {
+    fail(`destinataire : ${apercu1.corps?.destinataire}`);
+  }
+  const envoiId = randomUUID();
+  const cleRel = `fs-rel-1-${suffixe}`;
+  const creerEnvoi = await jsonFetch(jeton, "/messagerie/file-envoi", {
+    method: "POST",
+    body: JSON.stringify({
+      id: envoiId,
+      idempotence_cle: cleRel,
+      dossier_id: dossierRel,
+      a: [apercu1.corps.destinataire],
+      objet: apercu1.corps.objet,
+      corps_html: apercu1.corps.corps_html,
+      genre: "nouveau",
+    }),
+  });
+  if (creerEnvoi.statut !== 200) {
+    fail(`creer envoi relance : ${creerEnvoi.statut} ${creerEnvoi.texte.slice(0, 300)}`);
+  }
+  const attente = await jsonFetch(jeton, `/messagerie/file-envoi/${envoiId}/mettre-en-attente`, {
+    method: "POST",
+  });
+  if (attente.statut !== 200) {
+    fail(`mettre en attente : ${attente.statut} ${attente.texte.slice(0, 200)}`);
+  }
+  if (attente.corps?.etat !== "en_attente") fail(`etat envoi : ${attente.corps?.etat}`);
+  const histo = await jsonFetch(jeton, `/factures/${prepRel.factureId}/relances`, {
+    method: "POST",
+    body: JSON.stringify({ idempotence_cle: cleRel, envoi_id: envoiId }),
+  });
+  if (histo.statut !== 200) {
+    fail(`enregistrer relance : ${histo.statut} ${histo.texte.slice(0, 300)}`);
+  }
+  if (histo.corps?.niveau !== 1) fail(`niveau histo : ${histo.corps?.niveau}`);
+  const rowRel = await sql(
+    `SELECT niveau::text || '|' || destinataire FROM facture_relances WHERE facture_id = '${prepRel.factureId}' AND niveau = 1`,
+  );
+  if (!rowRel.startsWith("1|client.relance.")) fail(`table relances : ${rowRel}`);
+  const apercu2 = await jsonFetch(jeton, `/factures/${prepRel.factureId}/relances/apercu`, {
+    method: "POST",
+  });
+  if (apercu2.statut !== 200 || apercu2.corps?.niveau !== 2) {
+    fail(`apercu niveau 2 : ${apercu2.statut} ${apercu2.corps?.niveau}`);
+  }
+  const liste = await jsonFetch(jeton, `/factures/${prepRel.factureId}/relances`, { method: "GET" });
+  if (liste.statut !== 200 || !Array.isArray(liste.corps) || liste.corps.length !== 1) {
+    fail(`liste relances : ${liste.statut} len=${liste.corps?.length}`);
+  }
+  ok("relances : modèle, aperçu, file d'envoi en_attente, historique");
+
   console.log("facturation-suite: OK");
 }
 
