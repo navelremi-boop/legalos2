@@ -750,3 +750,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Poussé `5a82cf0` (sync Conventions) ; CI KO cargo-deny (`serde_json` RUSTSEC-2026-0649/0650). Correctif `512c90a` (1.0.157). CI [47852246448](https://github.com/navelremi-boop/legalos2/actions/runs/47852246448) success 7/7. Contrôleur Conventions lancé.
 
 **État de session.** Fait : sync Conventions, recette, CI verte `512c90a`. En cours : contrôleur. Prochaine action : verdict contrôleur ; si VALIDÉ, `plan:` coche. Points ouverts : xtask install défauts (avant J15) ; F16 dans Facturation, suite.
+
+2026-12-07 — Contrôleur Conventions VALIDÉ ([c8fa0505](c8fa0505-fc1c-4199-8903-c126438c3342)) : `conventions-honoraires.mjs` exit 0 (deux postes, alerte préparateur), lint:ci exit 0, CI [47852246448](https://github.com/navelremi-boop/legalos2/actions/runs/47852246448) 7/7, critères PLAN non affaiblis. `plan:` coche `2c393d7`.
+
+**État de session.** Fait : Conventions VALIDÉ. En cours : Facturation, suite. Prochaine action : inventaire vs critères PLAN (B16 résultat, provisions, À facturer, F16 franchise TVA). Points ouverts : xtask install défauts (avant J15).
