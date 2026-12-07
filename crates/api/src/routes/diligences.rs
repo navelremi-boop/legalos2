@@ -457,6 +457,36 @@ pub struct PreparerFactureResponse {
     pub montant_ttc_centimes: i64,
 }
 
+/// B16 — art. 10 de la loi du 31 décembre 1971 : honoraire de résultat seulement
+/// en complément d'un honoraire principal (temps passé ou forfait).
+pub fn message_resultat_sans_principal() -> &'static str {
+    "Un honoraire de résultat n'est accepté qu'en complément d'un honoraire principal (temps passé ou forfait)."
+}
+
+/// B16 — la convention du dossier doit le prévoir (mode résultat, signée).
+pub fn message_resultat_sans_convention() -> &'static str {
+    "Un honoraire de résultat n'est accepté que si une convention d'honoraires du dossier le prévoit en mode résultat et est signée."
+}
+
+/// Contrôle B16 sur les codes des diligences retenues (libres facturables).
+/// `convention_resultat_signee` : existence d'une convention `mode = resultat` et `statut = signee`.
+pub fn controler_honoraire_resultat(
+    codes_retenus: &[&str],
+    convention_resultat_signee: bool,
+) -> Result<(), &'static str> {
+    if !codes_retenus.contains(&"resultat") {
+        return Ok(());
+    }
+    let a_principal = codes_retenus.contains(&"temps_passe") || codes_retenus.contains(&"forfait");
+    if !a_principal {
+        return Err(message_resultat_sans_principal());
+    }
+    if !convention_resultat_signee {
+        return Err(message_resultat_sans_convention());
+    }
+    Ok(())
+}
+
 #[utoipa::path(
     post,
     path = "/diligences/preparer-facture",
@@ -465,7 +495,7 @@ pub struct PreparerFactureResponse {
     request_body = PreparerFactureRequest,
     responses(
         (status = 200, description = "Brouillon préparé ; diligences réservées", body = PreparerFactureResponse),
-        (status = 400, description = "Aucune diligence facturable ou taux TVA absent", body = crate::error::ApiErrorBody),
+        (status = 400, description = "Aucune diligence facturable, taux TVA absent, ou honoraire de résultat refusé (B16)", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable", body = crate::error::ApiErrorBody),
         (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
@@ -587,6 +617,7 @@ pub async fn preparer_facture(
 
     let mut non_facturables = 0_i64;
     let mut a_reserver: Vec<Uuid> = Vec::new();
+    let mut codes_retenus: Vec<&str> = Vec::new();
     // Accumulators: (cle → (nature, libelle builder state, montant))
     let mut groupes_temps: std::collections::BTreeMap<(String, i64), (i64, i64, String)> =
         std::collections::BTreeMap::new();
@@ -617,6 +648,7 @@ pub async fn preparer_facture(
             continue;
         }
         a_reserver.push(*id);
+        codes_retenus.push(code.as_str());
         if code == "temps_passe" {
             let minutes = quantite / 1_000;
             let cle = (intervenant.clone(), *prix);
@@ -642,6 +674,33 @@ pub async fn preparer_facture(
         return Err(ApiError::bad_request(
             "Aucune diligence libre et facturable à facturer.",
         ));
+    }
+
+    // B16 — honoraire de résultat : complément d'un principal + convention mode résultat signée.
+    if codes_retenus.contains(&"resultat") {
+        let convention_resultat_signee = sqlx::query_scalar::<_, bool>(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM conventions_honoraires
+                WHERE cabinet_id = $1 AND dossier_id = $2
+                  AND mode = 'resultat' AND statut = 'signee'
+            )
+            "#,
+        )
+        .bind(claims.cabinet_id)
+        .bind(body.dossier_id)
+        .fetch_one(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("lecture convention"))?;
+        if let Err(message) =
+            controler_honoraire_resultat(&codes_retenus, convention_resultat_signee)
+        {
+            return Err(ApiError::bad_request(message));
+        }
     }
 
     fn euros(centimes: i64) -> String {
@@ -1240,4 +1299,52 @@ pub async fn supprimer_brouillon_facture(
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        controler_honoraire_resultat, message_resultat_sans_convention,
+        message_resultat_sans_principal,
+    };
+
+    #[test]
+    fn sans_resultat_accepte() {
+        assert!(controler_honoraire_resultat(&["temps_passe", "copies"], false).is_ok());
+        assert!(controler_honoraire_resultat(&["forfait"], false).is_ok());
+    }
+
+    #[test]
+    fn resultat_seul_refuse() {
+        assert_eq!(
+            controler_honoraire_resultat(&["resultat"], true),
+            Err(message_resultat_sans_principal())
+        );
+    }
+
+    #[test]
+    fn resultat_avec_frais_seulement_refuse() {
+        assert_eq!(
+            controler_honoraire_resultat(&["resultat", "copies", "remise"], true),
+            Err(message_resultat_sans_principal())
+        );
+    }
+
+    #[test]
+    fn resultat_et_temps_sans_convention_refuse() {
+        assert_eq!(
+            controler_honoraire_resultat(&["resultat", "temps_passe"], false),
+            Err(message_resultat_sans_convention())
+        );
+    }
+
+    #[test]
+    fn resultat_et_forfait_avec_convention_accepte() {
+        assert!(controler_honoraire_resultat(&["resultat", "forfait"], true).is_ok());
+    }
+
+    #[test]
+    fn resultat_et_temps_avec_convention_accepte() {
+        assert!(controler_honoraire_resultat(&["temps_passe", "resultat"], true).is_ok());
+    }
 }

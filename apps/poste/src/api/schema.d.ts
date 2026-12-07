@@ -6050,7 +6050,7 @@ export interface operations {
                     "application/json": components["schemas"]["PreparerFactureResponse"];
                 };
             };
-            /** @description Aucune diligence facturable ou taux TVA absent */
+            /** @description Aucune diligence facturable, taux TVA absent, ou honoraire de résultat refusé (B16) */
             400: {
                 headers: {
                     [name: string]: unknown;
