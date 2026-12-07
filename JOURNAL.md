@@ -799,3 +799,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : Facturation suite code + CI 7/7 `2d40cdf`. En cours : correctif couleurs alerte. Prochaine action : commit/push, CI, recontrôleur. Points ouverts : xtask install défauts (avant J15).
 
+2026-12-07 — Contrôleur Facturation suite VALIDÉ ([5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82)) sur `3a21da6` : CI [47885322754](https://github.com/navelremi-boop/legalos2/actions/runs/47885322754) 7/7 ; bloquant § 7.5 levé. Dettes (ancienneté depuis émission, encours par client, filtres Factures) rattachées à Tableau de bord. `plan:` coche.
+
+**État de session.** Fait : Facturation, suite VALIDÉ. En cours : Tableau de bord. Prochaine action : inventaire vs `docs/tableau-de-bord.md` + critères PLAN. Points ouverts : xtask install défauts (avant J15).
+
