@@ -1,8 +1,22 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarreActions } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
 import { TexteReferences } from "@/coque/TexteReferences";
 import { IconeCadenas } from "@/coque/chrono/icones";
+import { totalHtAFacturer, type LigneAFacturer } from "@/facturation/aFacturer";
+import { encaisserFacture } from "@/facturation/encaisserFacture";
+import { lireAFacturerLocal } from "@/facturation/lireAFacturer";
+import {
+  libelleStatutFacture,
+  lireFacturesCabinet,
+  resteDuCentimes,
+  type FactureCabinet,
+} from "@/facturation/lireFacturesCabinet";
+import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
+import { formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
+import { aujourdhuiParis } from "@/lib/jourParis";
+import { libelleReferenceDossier } from "@/lib/referenceDossier";
 
 export type LigneFactureDemo = {
   id: string;
@@ -11,71 +25,378 @@ export type LigneFactureDemo = {
   montant: string;
 };
 
+export type OngletFacturation = "tableau" | "factures" | "a-facturer";
+
 type EcranFacturationProps = {
   onNouveauDossier: () => void;
   onNouveauMail: () => void;
   onSaisirTemps: () => void;
-  /** Galerie : jeu de démonstration, pas d'appel API. */
+  /** URL de l'instance pour l'encaissement en ligne ; absente en galerie. */
+  instanceUrl?: string;
+  /** Ouvre le dossier sur l'intercalaire Diligences. */
+  onOuvrirDossierDiligences?: (
+    id: string,
+    nom: string,
+    chemise: string,
+    reference?: string | null,
+  ) => void;
+  /** Galerie : jeu de démonstration Factures, pas d'appel API. */
   lignes?: LigneFactureDemo[];
+  /** Galerie : lignes « À facturer » figées. */
+  aFacturerDemo?: readonly LigneAFacturer[];
+  /** Galerie : onglet initial. */
+  ongletInitial?: OngletFacturation;
 };
 
-/** Feuille unique hors dossier (§ 7.6). Le formulaire de temps s'ouvre depuis la barre. */
+const ONGLETS: { id: OngletFacturation; label: string }[] = [
+  { id: "tableau", label: "Tableau de bord" },
+  { id: "factures", label: "Factures" },
+  { id: "a-facturer", label: "À facturer" },
+];
+
+/** Feuille unique hors dossier (§ 7.6). Onglets d'après la maquette prototype-facturation. */
 export function EcranFacturation({
   onNouveauDossier,
   onNouveauMail,
   onSaisirTemps,
-  lignes = [],
+  instanceUrl,
+  onOuvrirDossierDiligences,
+  lignes,
+  aFacturerDemo,
+  ongletInitial = "factures",
 }: EcranFacturationProps) {
+  const [onglet, setOnglet] = useState<OngletFacturation>(ongletInitial);
+  const [factures, setFactures] = useState<FactureCabinet[]>([]);
+  const [aFacturer, setAFacturer] = useState<LigneAFacturer[]>([]);
+  const [factureId, setFactureId] = useState<string | null>(null);
+  const [modeEncais, setModeEncais] = useState(false);
+  const [modeRelance, setModeRelance] = useState(false);
+  const [montantEncais, setMontantEncais] = useState("");
+  const [messageAction, setMessageAction] = useState("");
+  const [filtre, setFiltre] = useState<"tous" | "brouillons" | "a-encaisser" | "encaissees">("tous");
+  const demo = lignes !== undefined;
+
+  const recharger = useCallback(() => {
+    if (demo) return;
+    void lireFacturesCabinet()
+      .then((liste) => {
+        setFactures(liste);
+        setFactureId((actuel) => {
+          if (actuel && liste.some((f) => f.id === actuel)) return actuel;
+          return liste[0]?.id ?? null;
+        });
+      })
+      .catch(() => {
+        setFactures([]);
+      });
+    void lireAFacturerLocal()
+      .then(setAFacturer)
+      .catch(() => {
+        setAFacturer([]);
+      });
+  }, [demo]);
+
+  useEffect(() => {
+    recharger();
+    if (demo) return;
+    const timer = window.setInterval(recharger, 4_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [demo, recharger]);
+
+  const lignesAFacturer = aFacturerDemo ?? aFacturer;
+  const factureChoisie = useMemo(
+    () => factures.find((f) => f.id === factureId) ?? null,
+    [factures, factureId],
+  );
+
+  const facturesFiltrees = useMemo(() => {
+    if (filtre === "brouillons") {
+      return factures.filter((f) => libelleStatutFacture(f) === "Brouillon");
+    }
+    if (filtre === "a-encaisser") {
+      return factures.filter((f) => {
+        const libelle = libelleStatutFacture(f);
+        return libelle === "À encaisser" || libelle === "Payée en partie";
+      });
+    }
+    if (filtre === "encaissees") {
+      return factures.filter((f) => libelleStatutFacture(f) === "Encaissée");
+    }
+    return factures;
+  }, [factures, filtre]);
+
+  const sousTitre = useMemo(() => {
+    if (demo) {
+      return lignes.length === 0
+        ? "Aucune facture pour l'instant"
+        : `${String(lignes.length)} pièces de facturation`;
+    }
+    const aEncaisser = factures.filter((f) => resteDuCentimes(f) > 0).length;
+    const brouillons = factures.filter((f) => libelleStatutFacture(f) === "Brouillon").length;
+    return `${String(aEncaisser)} factures à encaisser, ${String(brouillons)} brouillons, ${String(lignesAFacturer.length)} dossiers à facturer`;
+  }, [demo, lignes, factures, lignesAFacturer.length]);
+
+  async function confirmerEncaissement() {
+    if (!factureChoisie || !instanceUrl) return;
+    const centimes = centimesDepuisEuros(montantEncais);
+    if (centimes === null) {
+      setMessageAction(fr("Indiquez un montant reçu valide."));
+      return;
+    }
+    const reste = resteDuCentimes(factureChoisie);
+    const montant = Math.min(centimes, reste);
+    setMessageAction(fr("Enregistrement de l'encaissement…"));
+    const resultat = await encaisserFacture({
+      instanceUrl,
+      factureId: factureChoisie.id,
+      montantCentimes: montant,
+    });
+    if (!resultat.ok) {
+      setMessageAction(fr(resultat.message));
+      return;
+    }
+    setModeEncais(false);
+    setMessageAction(fr("Encaissement enregistré."));
+    recharger();
+  }
+
   return (
     <div
       className="fond-neutre relative flex h-full min-h-0 flex-col ecran"
       data-testid="ecran-facturation"
       data-fond="neutre"
+      data-onglet={onglet}
     >
       <header className="ecran-tete">
         <div>
           <h1 className="ecran-tete__titre">{fr("Facturation")}</h1>
-          <p className="ecran-tete__sous-titre">
-            {fr(lignes.length === 0 ? "Aucune facture pour l'instant" : `${String(lignes.length)} pièces de facturation`)}
-          </p>
+          <p className="ecran-tete__sous-titre">{fr(sousTitre)}</p>
         </div>
       </header>
       <Feuille uneColonne className="min-h-[360px]">
-        <div className="p-[22px] pb-24">
-          <h2 className="feuille-titre mb-3">{fr("Factures")}</h2>
-          {lignes.length === 0 ? (
-            <p className="etat-vide" data-testid="facturation-vide">
-              {fr("Aucune facture à afficher pour l'instant. Saisissez du temps pour préparer un brouillon.")}
-            </p>
-          ) : (
-            <div className="factures">
-              <p className="factures__entete" aria-hidden="true">
-                <span>{fr("État")}</span>
-                <span>{fr("Pièce")}</span>
-                <span className="montant">{fr("Montant")}</span>
-              </p>
-              <ul data-testid="facturation-liste">
-                {lignes.map((ligne) => (
-                  <li key={ligne.id} className="factures__ligne" data-testid="facture-ligne" data-statut={ligne.statut}>
-                    <span>
-                      {ligne.statut === "Brouillon" ? (
-                        <span className="etat-brouillon">{fr(ligne.statut)}</span>
-                      ) : (
-                        <span className="badge-definitif">
-                          <IconeCadenas />
-                          {fr(ligne.statut)}
-                        </span>
-                      )}
-                    </span>
-                    <span className="min-w-0 truncate">
-                      <TexteReferences texte={ligne.libelle} />
-                    </span>
-                    <span className="montant font-bold">{fr(ligne.montant)}</span>
-                  </li>
-                ))}
-              </ul>
+        <div className="facturation-feuille">
+          <div
+            className="facturation-onglets"
+            role="tablist"
+            aria-label={fr("Sections de la facturation")}
+            data-testid="facturation-onglets"
+          >
+            {ONGLETS.map((entree) => {
+              const compteur =
+                entree.id === "factures"
+                  ? demo
+                    ? lignes.length
+                    : factures.length
+                  : entree.id === "a-facturer"
+                    ? lignesAFacturer.length
+                    : null;
+              return (
+                <button
+                  key={entree.id}
+                  type="button"
+                  role="tab"
+                  id={`facturation-tab-${entree.id}`}
+                  aria-selected={onglet === entree.id}
+                  aria-controls={`facturation-panel-${entree.id}`}
+                  data-testid={`facturation-onglet-${entree.id}`}
+                  className="facturation-onglet"
+                  onClick={() => {
+                    setOnglet(entree.id);
+                    setModeEncais(false);
+                    setModeRelance(false);
+                    setMessageAction("");
+                  }}
+                >
+                  {fr(entree.label)}
+                  {compteur !== null ? <b>{String(compteur)}</b> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {onglet === "tableau" ? (
+            <div
+              className="facturation-corps facturation-scroll"
+              role="tabpanel"
+              id="facturation-panel-tableau"
+              aria-labelledby="facturation-tab-tableau"
+              data-testid="facturation-panel-tableau"
+            >
+              <div className="facturation-stub" data-testid="facturation-tableau-stub">
+                <b>{fr("Tableau de bord")}</b>
+                <p>
+                  {fr(
+                    "Chiffres du cabinet, encours et rentabilité : livrés avec le jalon Tableau de bord. Les onglets Factures et À facturer sont déjà disponibles.",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className="lien-facturation"
+                  data-testid="facturation-voir-a-facturer"
+                  onClick={() => {
+                    setOnglet("a-facturer");
+                  }}
+                >
+                  {fr("Voir ce qui reste à facturer")}
+                </button>
+              </div>
             </div>
-          )}
+          ) : null}
+
+          {onglet === "factures" ? (
+            <div
+              className="facturation-corps facturation-factures"
+              role="tabpanel"
+              id="facturation-panel-factures"
+              aria-labelledby="facturation-tab-factures"
+              data-testid="facturation-panel-factures"
+            >
+              {demo ? (
+                <ListeFacturesDemo lignes={lignes} />
+              ) : (
+                <>
+                  <div className="facturation-liste-col">
+                    <div className="facturation-liste-tete">
+                      <div className="seg" role="group" aria-label={fr("Filtrer les factures")}>
+                        {(
+                          [
+                            ["tous", "Toutes"],
+                            ["brouillons", "Brouillons"],
+                            ["a-encaisser", "À encaisser"],
+                            ["encaissees", "Encaissées"],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={filtre === id}
+                            data-testid={`facturation-filtre-${id}`}
+                            onClick={() => {
+                              setFiltre(id);
+                              setModeEncais(false);
+                              setModeRelance(false);
+                            }}
+                          >
+                            {fr(label)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="facturation-liste-corps">
+                      {facturesFiltrees.length === 0 ? (
+                        <p className="etat-vide" data-testid="facturation-vide">
+                          {fr("Aucune facture à afficher pour l'instant.")}
+                        </p>
+                      ) : (
+                        <ul data-testid="facturation-liste">
+                          {facturesFiltrees.map((facture) => {
+                            const libelle = libelleStatutFacture(facture);
+                            const selectionnee = facture.id === factureId;
+                            return (
+                              <li key={facture.id}>
+                                <button
+                                  type="button"
+                                  className={`facturation-fl${selectionnee ? " facturation-fl--sel" : ""}`}
+                                  data-testid="facture-ligne"
+                                  data-statut={libelle}
+                                  data-chemise={facture.dossierChemise ?? undefined}
+                                  aria-pressed={selectionnee}
+                                  onClick={() => {
+                                    setFactureId(facture.id);
+                                    setModeEncais(false);
+                                    setModeRelance(false);
+                                    setMessageAction("");
+                                  }}
+                                >
+                                  <span className="facturation-fl__num">
+                                    {facture.dossierReference ? (
+                                      <span className="mails-dos" data-chemise={facture.dossierChemise ?? undefined}>
+                                        <i aria-hidden />
+                                        {fr(libelleReferenceDossier(facture.dossierReference))}
+                                      </span>
+                                    ) : null}
+                                    <span>
+                                      {facture.numero ? (
+                                        fr(facture.numero)
+                                      ) : (
+                                        <span className="facturation-fl__sn">{fr("Sans numéro")}</span>
+                                      )}
+                                    </span>
+                                  </span>
+                                  <span className="facturation-fl__tx">
+                                    <b>{fr(facture.clientNom ?? facture.dossierNom ?? "Client inconnu")}</b>
+                                    <span>
+                                      <TexteReferences texte={facture.objet ?? "Sans objet"} />
+                                    </span>
+                                  </span>
+                                  <span className="facturation-fl__mt">
+                                    {formatMontant(facture.montantTtcCentimes)}
+                                    {resteDuCentimes(facture) > 0 && facture.encaisseCentimes > 0 ? (
+                                      <small>{fr(`reste ${formatMontant(resteDuCentimes(facture))}`)}</small>
+                                    ) : null}
+                                  </span>
+                                  <span className="facturation-fl__st">
+                                    <StatutBadge libelle={libelle} />
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                  <ApercuFacture
+                    facture={factureChoisie}
+                    modeEncais={modeEncais}
+                    modeRelance={modeRelance}
+                    montantEncais={montantEncais}
+                    messageAction={messageAction}
+                    peutEncaisser={Boolean(instanceUrl)}
+                    onMontantEncais={setMontantEncais}
+                    onOuvrirEncais={() => {
+                      if (!factureChoisie) return;
+                      setModeRelance(false);
+                      setModeEncais(true);
+                      setMontantEncais(eurosDepuisCentimes(resteDuCentimes(factureChoisie)));
+                      setMessageAction("");
+                    }}
+                    onAnnulerEncais={() => {
+                      setModeEncais(false);
+                    }}
+                    onConfirmerEncais={() => {
+                      void confirmerEncaissement();
+                    }}
+                    onOuvrirRelance={() => {
+                      setModeEncais(false);
+                      setModeRelance(true);
+                      setMessageAction("");
+                    }}
+                    onAnnulerRelance={() => {
+                      setModeRelance(false);
+                    }}
+                  />
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {onglet === "a-facturer" ? (
+            <div
+              className="facturation-corps facturation-scroll"
+              role="tabpanel"
+              id="facturation-panel-a-facturer"
+              aria-labelledby="facturation-tab-a-facturer"
+              data-testid="facturation-panel-a-facturer"
+            >
+              <OngletAFacturer
+                lignes={lignesAFacturer}
+                onOuvrir={onOuvrirDossierDiligences}
+              />
+            </div>
+          ) : null}
         </div>
       </Feuille>
       <BarreActions
@@ -85,6 +406,352 @@ export function EcranFacturation({
           { id: "saisir-temps", label: "Saisir du temps", onClick: onSaisirTemps },
         ]}
       />
+    </div>
+  );
+}
+
+function ListeFacturesDemo({ lignes }: { lignes: readonly LigneFactureDemo[] }) {
+  if (lignes.length === 0) {
+    return (
+      <div className="p-[22px] pb-24">
+        <p className="etat-vide" data-testid="facturation-vide">
+          {fr("Aucune facture à afficher pour l'instant. Saisissez du temps pour préparer un brouillon.")}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="p-[22px] pb-24" data-testid="facturation-liste-demo">
+      <div className="factures">
+        <p className="factures__entete" aria-hidden="true">
+          <span>{fr("État")}</span>
+          <span>{fr("Pièce")}</span>
+          <span className="montant">{fr("Montant")}</span>
+        </p>
+        <ul data-testid="facturation-liste">
+          {lignes.map((ligne) => (
+            <li key={ligne.id} className="factures__ligne" data-testid="facture-ligne" data-statut={ligne.statut}>
+              <span>
+                {ligne.statut === "Brouillon" ? (
+                  <span className="etat-brouillon">{fr(ligne.statut)}</span>
+                ) : (
+                  <span className="badge-definitif">
+                    <IconeCadenas />
+                    {fr(ligne.statut)}
+                  </span>
+                )}
+              </span>
+              <span className="min-w-0 truncate">
+                <TexteReferences texte={ligne.libelle} />
+              </span>
+              <span className="montant font-bold">{fr(ligne.montant)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function StatutBadge({ libelle }: { libelle: string }) {
+  if (libelle === "Brouillon") {
+    return <span className="etat-brouillon">{fr(libelle)}</span>;
+  }
+  if (libelle === "Encaissée") {
+    return <span className="facturation-st facturation-st--ok">{fr(libelle)}</span>;
+  }
+  if (libelle === "Avoir") {
+    return (
+      <span className="badge-definitif">
+        <IconeCadenas />
+        {fr(libelle)}
+      </span>
+    );
+  }
+  if (libelle === "Payée en partie" || libelle === "À encaisser") {
+    return <span className="facturation-st facturation-st--warn">{fr(libelle)}</span>;
+  }
+  return <span className="facturation-st">{fr(libelle)}</span>;
+}
+
+function ApercuFacture({
+  facture,
+  modeEncais,
+  modeRelance,
+  montantEncais,
+  messageAction,
+  peutEncaisser,
+  onMontantEncais,
+  onOuvrirEncais,
+  onAnnulerEncais,
+  onConfirmerEncais,
+  onOuvrirRelance,
+  onAnnulerRelance,
+}: {
+  facture: FactureCabinet | null;
+  modeEncais: boolean;
+  modeRelance: boolean;
+  montantEncais: string;
+  messageAction: string;
+  peutEncaisser: boolean;
+  onMontantEncais: (valeur: string) => void;
+  onOuvrirEncais: () => void;
+  onAnnulerEncais: () => void;
+  onConfirmerEncais: () => void;
+  onOuvrirRelance: () => void;
+  onAnnulerRelance: () => void;
+}) {
+  if (!facture) {
+    return (
+      <section className="facturation-apercu" data-testid="facturation-apercu-vide">
+        <div className="vide-facturation">
+          <b>{fr("Aucune facture sélectionnée")}</b>
+          <span>{fr("Choisissez une facture dans la liste.")}</span>
+        </div>
+      </section>
+    );
+  }
+  const libelle = libelleStatutFacture(facture);
+  const reste = resteDuCentimes(facture);
+  const enRetard =
+    reste > 0 && facture.dateEcheance !== null && facture.dateEcheance < aujourdhuiParis();
+
+  return (
+    <section
+      className="facturation-apercu"
+      data-testid="facturation-apercu"
+      data-chemise={facture.dossierChemise ?? undefined}
+    >
+      <div className="facturation-apercu__h">
+        {facture.dossierReference ? (
+          <span className="mails-dos" data-chemise={facture.dossierChemise ?? undefined}>
+            <i aria-hidden />
+            {fr(libelleReferenceDossier(facture.dossierReference))}
+          </span>
+        ) : null}
+        <StatutBadge libelle={libelle} />
+      </div>
+      <h3>{fr(facture.numero ? `Facture ${facture.numero}` : "Brouillon de facture")}</h3>
+      <p className="facturation-apercu__sous">
+        {fr(
+          [facture.clientNom, facture.objet].filter((part) => part && part.trim() !== "").join(", ") ||
+            "Sans objet",
+        )}
+      </p>
+      <div className="facturation-mt">
+        <div>
+          <span>{fr("Total TTC")}</span>
+          <span>{formatMontant(facture.montantTtcCentimes)}</span>
+        </div>
+        {libelle !== "Brouillon" && libelle !== "Avoir" ? (
+          <>
+            <div>
+              <span>{fr("Encaissé")}</span>
+              <span>{formatMontant(facture.encaisseCentimes)}</span>
+            </div>
+            <div className="facturation-mt__tot">
+              <span>{fr("Reste dû")}</span>
+              <span>{formatMontant(reste)}</span>
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {modeRelance ? (
+        <div className="facturation-carte" data-testid="facturation-relance" id="facturation-relance">
+          <b>{fr("Premier rappel, à valider avant l'envoi")}</b>
+          <p>
+            {fr(
+              "Rien ne part sans votre accord. L'envoi SMTP des relances n'est pas branché dans cette tranche : la structure de validation est en place pour le jalon suivant.",
+            )}
+          </p>
+          <div className="facturation-msg" data-testid="facturation-relance-apercu">
+            {fr(
+              facture.numero
+                ? `Sauf erreur de notre part, la facture ${facture.numero}, d'un montant de ${formatMontant(reste)} toutes taxes comprises, reste impayée.`
+                : "Facture sans numéro : relance impossible.",
+            )}
+          </div>
+          <div className="facturation-actions">
+            <button type="button" className="btn-facturation btn-facturation--fort" disabled data-testid="facturation-relance-envoyer">
+              {fr("Envoyer la relance")}
+            </button>
+            <button
+              type="button"
+              className="btn-facturation"
+              data-testid="facturation-relance-annuler"
+              onClick={onAnnulerRelance}
+            >
+              {fr("Annuler")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {modeEncais ? (
+        <div className="facturation-encais" data-testid="facturation-encaissement">
+          <p className="sec-t">{fr("Enregistrer un encaissement")}</p>
+          <label className="etiquette-champ" htmlFor="facturation-encais-montant">
+            {fr("Montant reçu")}
+          </label>
+          <input
+            id="facturation-encais-montant"
+            data-testid="facturation-encais-montant"
+            type="text"
+            inputMode="decimal"
+            value={montantEncais}
+            onChange={(e) => {
+              onMontantEncais(e.target.value);
+            }}
+          />
+          <div className="facturation-actions">
+            <button
+              type="button"
+              className="btn-facturation btn-facturation--fort"
+              data-testid="facturation-encais-confirmer"
+              disabled={!peutEncaisser}
+              onClick={onConfirmerEncais}
+            >
+              {fr("Enregistrer")}
+            </button>
+            <button
+              type="button"
+              className="btn-facturation"
+              data-testid="facturation-encais-annuler"
+              onClick={onAnnulerEncais}
+            >
+              {fr("Annuler")}
+            </button>
+          </div>
+          {!peutEncaisser ? (
+            <p className="facturation-hint">{fr("Connexion à l'instance requise pour enregistrer.")}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!modeEncais && !modeRelance ? (
+        <div className="facturation-actions">
+          {reste > 0 ? (
+            <button
+              type="button"
+              className="btn-facturation btn-facturation--fort"
+              data-testid="facturation-ouvrir-encaissement"
+              onClick={onOuvrirEncais}
+            >
+              {fr("Enregistrer un encaissement")}
+            </button>
+          ) : null}
+          {enRetard ? (
+            <button
+              type="button"
+              className="btn-facturation"
+              data-testid="facturation-ouvrir-relance"
+              onClick={onOuvrirRelance}
+            >
+              {fr("Relancer")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {messageAction ? (
+        <p className="facturation-hint" data-testid="facturation-message" role="status">
+          {messageAction}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function OngletAFacturer({
+  lignes,
+  onOuvrir,
+}: {
+  lignes: readonly LigneAFacturer[];
+  onOuvrir?: (id: string, nom: string, chemise: string, reference?: string | null) => void;
+}) {
+  const total = totalHtAFacturer(lignes);
+  return (
+    <div data-testid="facturation-a-facturer">
+      <div className="facturation-af-tot" data-testid="facturation-af-totaux">
+        <div>
+          <b>{String(lignes.length)}</b>
+          <span>{fr(lignes.length === 1 ? "dossier à facturer" : "dossiers à facturer")}</span>
+        </div>
+        <div>
+          <b>{formatMontant(total)}</b>
+          <span>{fr("hors taxes, diligences libres")}</span>
+        </div>
+        <p className="facturation-af-note">
+          {fr("Chaque ligne ouvre l'intercalaire Diligences du dossier.")}
+        </p>
+      </div>
+      {lignes.length === 0 ? (
+        <div className="vide-facturation" data-testid="facturation-af-vide">
+          <b>{fr("Rien à facturer")}</b>
+          <span>{fr("Aucun dossier n'a de diligences libres et facturables.")}</span>
+        </div>
+      ) : (
+        <>
+          <div className="facturation-af-r facturation-af-r--th" aria-hidden="true">
+            <span>{fr("Dossier")}</span>
+            <span>{fr("Client")}</span>
+            <span className="r">{fr("Montant estimé HT")}</span>
+            <span />
+          </div>
+          <ul className="facturation-af-liste" data-testid="facturation-af-liste">
+            {lignes.map((ligne) => (
+              <li key={ligne.dossierId} data-testid="facturation-af-ligne" data-chemise={ligne.chemise ?? undefined}>
+                <button
+                  type="button"
+                  className="facturation-af-r facturation-af-ligne"
+                  data-testid="facturation-af-ouvrir"
+                  onClick={() => {
+                    onOuvrir?.(ligne.dossierId, ligne.nom, ligne.chemise ?? "kraft", ligne.reference);
+                  }}
+                >
+                  <span>
+                    <span className="mails-dos" data-chemise={ligne.chemise ?? undefined}>
+                      <i aria-hidden />
+                      {fr(libelleReferenceDossier(ligne.reference))}
+                    </span>
+                  </span>
+                  <span className="facturation-af-tx">
+                    <b>{fr(ligne.nom)}</b>
+                    <small>{fr(ligne.client ?? "Client non désigné")}</small>
+                  </span>
+                  <span className="r facturation-af-mt">{formatMontant(ligne.montantHtCentimes)}</span>
+                  <span className="facturation-af-droite">
+                    {ligne.conventionManquante ? (
+                      <span
+                        className="facturation-st facturation-st--warn"
+                        data-testid="facturation-af-alerte-convention"
+                        role="status"
+                      >
+                        {fr("Aucune convention signée")}
+                      </span>
+                    ) : (
+                      <span className="facturation-st facturation-st--ok" data-testid="facturation-af-convention-ok">
+                        {fr("Convention signée")}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                {ligne.conventionManquante ? (
+                  <div className="facturation-af-alerte" data-testid="facturation-af-bandeau-convention">
+                    <b>{fr("Aucune convention d'honoraires signée dans ce dossier")}</b>
+                    <span>
+                      {fr(
+                        "Produisez la convention depuis le dossier, ou continuez en indiquant un motif. Ouvrez les diligences pour préparer la facture.",
+                      )}
+                    </span>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }

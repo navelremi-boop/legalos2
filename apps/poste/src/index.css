@@ -4676,6 +4676,474 @@
 
 @layer components {
   /* --- Facturation --- */
+  .facturation-feuille {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    height: 100%;
+  }
+
+  .facturation-onglets {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 14px 22px 0;
+    border-bottom: 1px solid var(--filet);
+  }
+
+  .facturation-onglet {
+    position: relative;
+    padding: 8px 14px 12px;
+    font-size: var(--font-size-dense);
+    color: var(--graphite);
+  }
+
+  .facturation-onglet b {
+    margin-left: 7px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--encre);
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+  }
+
+  .facturation-onglet[aria-selected="true"] {
+    color: var(--encre);
+    font-weight: 700;
+  }
+
+  .facturation-onglet[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: var(--encre);
+  }
+
+  .facturation-corps {
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .facturation-scroll {
+    overflow: auto;
+    padding: 18px 24px 96px;
+  }
+
+  .facturation-factures {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 380px);
+    min-height: 0;
+    height: 100%;
+  }
+
+  .facturation-liste-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-right: 1px solid var(--filet);
+  }
+
+  .facturation-liste-tete {
+    padding: 14px 18px 6px;
+  }
+
+  .facturation-liste-corps {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
+    padding: 0 10px 96px;
+  }
+
+  .facturation-fl {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) 6.5rem auto;
+    gap: 12px;
+    align-items: center;
+    width: 100%;
+    padding: 10px;
+    border-radius: 12px;
+    text-align: left;
+    transition: background-color 150ms ease;
+  }
+
+  .facturation-fl:hover {
+    background: var(--survol);
+  }
+
+  .facturation-fl--sel {
+    background: var(--chemise-teinte, var(--feuille-2));
+  }
+
+  .facturation-fl__num {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: var(--font-size-meta);
+    font-weight: 700;
+  }
+
+  .facturation-fl__sn {
+    font-weight: 400;
+    color: var(--graphite);
+  }
+
+  .facturation-fl__tx {
+    min-width: 0;
+  }
+
+  .facturation-fl__tx b,
+  .facturation-fl__tx span {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .facturation-fl__tx b {
+    font-size: var(--font-size-dense);
+  }
+
+  .facturation-fl__tx span {
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-fl__mt {
+    text-align: right;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .facturation-fl__mt small {
+    display: block;
+    font-weight: 400;
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-apercu {
+    padding: 18px 22px 96px;
+    overflow: auto;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .facturation-apercu__h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .facturation-apercu h3 {
+    margin: 8px 0 2px;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+  }
+
+  .facturation-apercu__sous {
+    margin: 0;
+    color: var(--graphite);
+    font-size: var(--font-size-dense);
+  }
+
+  .facturation-mt {
+    margin: 14px 0 0;
+    padding: 4px 14px;
+    border-radius: 14px;
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+  }
+
+  .facturation-mt div {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+    border-top: 1px solid var(--filet);
+    font-size: var(--font-size-dense);
+  }
+
+  .facturation-mt div:first-child {
+    border-top: 0;
+  }
+
+  .facturation-mt__tot {
+    font-weight: 800;
+  }
+
+  .facturation-mt span:last-child {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .facturation-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 16px 0 0;
+  }
+
+  .btn-facturation {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 0 13px;
+    border-radius: 10px;
+    font-size: var(--font-size-meta);
+    font-weight: 700;
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+    white-space: nowrap;
+  }
+
+  .btn-facturation:hover {
+    background: var(--survol);
+  }
+
+  .btn-facturation--fort {
+    background: var(--encre);
+    color: var(--feuille);
+    box-shadow: none;
+  }
+
+  .btn-facturation[disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .facturation-st {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: var(--font-size-meta);
+    font-weight: 700;
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+    white-space: nowrap;
+  }
+
+  .facturation-st--ok {
+    color: var(--ok);
+  }
+
+  .facturation-st--warn {
+    background: var(--chemise-teinte, var(--feuille-2));
+    color: var(--chemise-texte, var(--encre));
+    box-shadow: none;
+  }
+
+  .facturation-carte,
+  .facturation-encais {
+    margin-top: 14px;
+  }
+
+  .facturation-carte {
+    padding: 11px 13px;
+    border-radius: 12px;
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+    font-size: var(--font-size-meta);
+    line-height: 1.45;
+    color: var(--graphite);
+  }
+
+  .facturation-carte b {
+    display: block;
+    color: var(--encre);
+    font-size: var(--font-size-dense);
+    margin-bottom: 2px;
+  }
+
+  .facturation-msg {
+    margin: 8px 0 0;
+    padding: 11px 13px;
+    border-radius: 11px;
+    background: var(--feuille);
+    box-shadow: inset 0 0 0 1px var(--filet);
+    color: var(--encre);
+    font-size: var(--font-size-meta);
+    line-height: 1.55;
+  }
+
+  .facturation-encais input {
+    width: 100%;
+    height: 34px;
+    margin-top: 4px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--feuille);
+    box-shadow: inset 0 0 0 1px var(--filet);
+    color: var(--encre);
+    font: inherit;
+  }
+
+  .facturation-encais input:focus {
+    box-shadow: inset 0 0 0 2px var(--chemise-accent, var(--focus));
+    outline: 0;
+  }
+
+  .facturation-hint {
+    margin: 8px 0 0;
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-stub {
+    max-width: 62ch;
+  }
+
+  .facturation-stub b {
+    display: block;
+    font-size: 17px;
+    font-weight: 800;
+    margin-bottom: 6px;
+  }
+
+  .facturation-stub p {
+    margin: 0 0 12px;
+    color: var(--graphite);
+    font-size: var(--font-size-dense);
+    line-height: 1.45;
+  }
+
+  .lien-facturation {
+    font-size: var(--font-size-dense);
+    font-weight: 700;
+    color: var(--encre);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .vide-facturation {
+    padding: 30px 18px;
+    color: var(--graphite);
+  }
+
+  .vide-facturation b {
+    display: block;
+    color: var(--encre);
+    font-size: 15px;
+    margin-bottom: 4px;
+  }
+
+  .facturation-af-tot {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    flex-wrap: wrap;
+    padding: 14px 18px;
+    margin: 0 0 14px;
+    border-radius: 14px;
+    background: var(--feuille-2);
+    box-shadow: inset 0 0 0 1px var(--filet);
+  }
+
+  .facturation-af-tot b {
+    font-size: 21px;
+    letter-spacing: -0.01em;
+  }
+
+  .facturation-af-tot span {
+    display: block;
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-af-note {
+    margin: 0 0 0 auto;
+    max-width: 360px;
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-af-r {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1.3fr) 7.5rem minmax(10rem, 14rem);
+    gap: 12px;
+    align-items: center;
+    width: 100%;
+    padding: 11px 8px;
+    border-top: 1px solid var(--filet);
+    font-size: var(--font-size-dense);
+    text-align: left;
+  }
+
+  .facturation-af-r--th {
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+    border-top: 0;
+    padding-bottom: 6px;
+  }
+
+  .facturation-af-r .r,
+  .facturation-af-mt {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+
+  .facturation-af-ligne:hover {
+    background: var(--survol);
+  }
+
+  .facturation-af-tx {
+    min-width: 0;
+  }
+
+  .facturation-af-tx b,
+  .facturation-af-tx small {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .facturation-af-tx small {
+    font-size: var(--font-size-meta);
+    color: var(--graphite);
+  }
+
+  .facturation-af-droite {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-end;
+  }
+
+  .facturation-af-alerte {
+    margin: 0 8px 12px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    background: var(--chemise-teinte, var(--feuille-2));
+    color: var(--chemise-texte, var(--encre));
+    font-size: var(--font-size-meta);
+    line-height: 1.45;
+  }
+
+  .facturation-af-alerte b {
+    display: block;
+    margin-bottom: 2px;
+    font-size: var(--font-size-dense);
+  }
+
+  .facturation-af-liste {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
   .factures__entete,
   .factures__ligne {
     display: grid;

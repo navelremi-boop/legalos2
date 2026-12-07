@@ -91,6 +91,10 @@ type DossierOuvertProps = {
   intercalairesSync?: boolean;
   /** Jeu figé de la galerie. Sans cela, les intervenants sont lus dans la base locale. */
   intervenantsFixes?: readonly IntervenantAffiche[];
+  /** Intercalaire demandé à l'ouverture (ex. Diligences depuis Facturation → À facturer). */
+  intercalaireInitial?: IntercalaireId;
+  /** Appelé une fois l'intercalaire initial appliqué, pour le consommer côté coque. */
+  onIntercalaireInitialConsomme?: () => void;
 };
 
 export function DossierOuvert({
@@ -102,8 +106,13 @@ export function DossierOuvert({
   elementsChrono,
   intercalairesSync = true,
   intervenantsFixes,
+  intercalaireInitial,
+  onIntercalaireInitialConsomme,
 }: DossierOuvertProps) {
-  const [intercalaire, setIntercalaire] = useState<IntercalaireId>("chrono");
+  const [intercalaire, setIntercalaire] = useState<IntercalaireId>(
+    intercalaireInitial ?? "chrono",
+  );
+  const [dossierCourantId, setDossierCourantId] = useState(dossier.id);
   const [personnalises, setPersonnalises] = useState<IntercalaireLocal[]>([]);
   const [elements, setElements] = useState<ElementLocal[]>([]);
   const [conflits, setConflits] = useState<ConflitLocal[]>([]);
@@ -114,6 +123,20 @@ export function DossierOuvert({
   const [chronoSync, setChronoSync] = useState<ChronoItem[]>([]);
   const [compteurDiligences, setCompteurDiligences] = useState(0);
   const [infosCompletes, setInfosCompletes] = useState(false);
+
+  // Changement de dossier ou demande d'intercalaire (À facturer → Diligences) : ajustement pendant le rendu.
+  if (dossier.id !== dossierCourantId) {
+    setDossierCourantId(dossier.id);
+    setIntercalaire(intercalaireInitial ?? "chrono");
+  } else if (intercalaireInitial && intercalaire !== intercalaireInitial) {
+    setIntercalaire(intercalaireInitial);
+  }
+
+  useEffect(() => {
+    if (!intercalaireInitial) return;
+    onIntercalaireInitialConsomme?.();
+  }, [intercalaireInitial, onIntercalaireInitialConsomme]);
+
   const chronoActif = intercalaire === "chrono";
   const persoActif =
     !estIntercalaireStandard(intercalaire) &&

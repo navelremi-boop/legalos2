@@ -766,3 +766,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-07 — Facturation, suite, tranche provisions : migration 079, `POST /factures` acompte, encaissement, imputation à la validation ; F17 dans hypothèses ; `facturation-suite.mjs` et `s9-factures.mjs` exit 0.
 
 **État de session.** Fait : B16, précédence, provisions. En cours : Facturation, suite. Prochaine action : écran Facturation (onglets + À facturer) ou créance irrécouvrable / relances / F16. Points ouverts : xtask install défauts (avant J15).
+
+2026-12-07 — Facturation, suite, tranche UI : onglets TDB|Factures|À facturer ; `aFacturer` / `lireAFacturer` / `lireFacturesCabinet` / `factureAffichage` / `encaisserFacture` ; encaissement sur place ; lien Diligence depuis À facturer ; tests unitaires 10/10 ; eslint et typecheck des fichiers touchés exit 0. Relance UI stub (pas SMTP). Captures tenue pas encore câblées.
+
+**État de session.** Fait : B16, précédence, provisions, UI onglets. En cours : Facturation, suite. Prochaine action : commit/push UI, CI ; puis créance irrécouvrable, relances SMTP, F16, captures. Points ouverts : xtask install défauts (avant J15).

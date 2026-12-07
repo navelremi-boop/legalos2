@@ -975,9 +975,31 @@ export function GalerieDemo() {
           {vue === "facturation" ? (
             <EcranFacturation
               lignes={facturesDemo}
+              aFacturerDemo={[
+                {
+                  dossierId: "demo-042",
+                  nom: "SCI Les Tilleuls c/ Banque Rhodanienne",
+                  reference: "2026-042",
+                  chemise: "kraft",
+                  client: "SCI Les Tilleuls",
+                  montantHtCentimes: 106_250,
+                  conventionManquante: false,
+                },
+                {
+                  dossierId: "demo-044",
+                  nom: "Établissements Roche c/ Mutuelle des Artisans",
+                  reference: "2026-044",
+                  chemise: "kraft",
+                  client: "Établissements Roche",
+                  montantHtCentimes: 126_500,
+                  conventionManquante: true,
+                },
+              ]}
+              ongletInitial="factures"
               onNouveauDossier={() => undefined}
               onNouveauMail={() => undefined}
               onSaisirTemps={() => undefined}
+              onOuvrirDossierDiligences={() => undefined}
             />
           ) : null}
           {vue === "reglages" ? (

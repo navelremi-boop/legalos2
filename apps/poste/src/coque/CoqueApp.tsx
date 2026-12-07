@@ -33,6 +33,7 @@ import { clearSession, loadSessionTokens } from "@/lib/session/storage";
 import { DossierOuvert, type DossierVue } from "@/screens/DossierOuvert";
 import { Dossiers } from "@/screens/Dossiers";
 import { Contacts } from "@/screens/Contacts";
+import type { IntercalaireId } from "@/coque/Intercalaires";
 import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
 import { EcranMails } from "@/messagerie/EcranMails";
 import { Journee } from "@/screens/Journee";
@@ -88,6 +89,8 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
   const [mailsAClasser, setMailsAClasser] = useState(0);
   /** Message-ID du mail à ouvrir dans l'écran Mails (lien « Ouvrir le mail » d'une invitation de l'Agenda). */
   const [mailAOuvrir, setMailAOuvrir] = useState<string | null>(null);
+  /** Intercalaire à ouvrir au prochain affichage du dossier (ex. Diligences depuis « À facturer »). */
+  const [intercalaireInitial, setIntercalaireInitial] = useState<IntercalaireId | null>(null);
   const [navigateurHorsLigne, setNavigateurHorsLigne] = useState(!navigator.onLine);
   const [instanceHorsLigne, setInstanceHorsLigne] = useState(false);
   const [initiales] = useState<string | null>(initialesDuCompte);
@@ -494,6 +497,10 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
     contenu = (
       <DossierOuvert
         dossier={dossierActif}
+        intercalaireInitial={intercalaireInitial ?? undefined}
+        onIntercalaireInitialConsomme={() => {
+          setIntercalaireInitial(null);
+        }}
         onNouveauMail={() => {
           setNav("mails");
         }}
@@ -539,6 +546,7 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
   } else if (nav === "facturation") {
     contenu = (
       <EcranFacturation
+        instanceUrl={instanceUrl}
         onNouveauDossier={() => {
           setPanneau("dossier-form");
         }}
@@ -548,6 +556,10 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
         onSaisirTemps={() => {
           setNav("temps");
           setPanneau("aucun");
+        }}
+        onOuvrirDossierDiligences={(id, nom, chemise, reference) => {
+          setIntercalaireInitial("diligences");
+          ouvrirDossier(id, nom, chemise, reference);
         }}
       />
     );
