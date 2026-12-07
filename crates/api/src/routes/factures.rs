@@ -63,6 +63,9 @@ pub struct CreerFactureRequest {
     /// Objet de la facture, affiché sur le PDF (300 caractères au plus).
     #[serde(default)]
     pub objet: Option<String>,
+    /// Facture d'acompte / provision (montant libre, sans diligence) ; CII type 386 (F17).
+    #[serde(default)]
+    pub acompte: bool,
 }
 
 const LONGUEUR_OBJET: usize = 300;
@@ -94,6 +97,10 @@ pub struct FactureResponse {
     pub date_emission: Option<String>,
     /// Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon.
     pub date_echeance: Option<String>,
+    /// Facture d'acompte / provision (F17).
+    pub acompte: bool,
+    /// Déjà payé figé à la validation (encaissements + provisions imputées) ; 0 sur un brouillon.
+    pub deja_paye_centimes: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -125,8 +132,8 @@ pub struct PdfFacturX(Vec<u8>);
     security(("bearer_auth" = [])),
     request_body = CreerFactureRequest,
     responses(
-        (status = 200, description = "Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé", body = FactureResponse),
-        (status = 400, description = "Type de client inconnu, lignes invalides, nature de ligne inconnue, ou taux de TVA du cabinet non renseigné", body = crate::error::ApiErrorBody),
+        (status = 200, description = "Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé ; `acompte: true` pour une provision (montant libre, sans diligence)", body = FactureResponse),
+        (status = 400, description = "Type de client inconnu, lignes invalides, nature de ligne inconnue, débours sur une provision, ou taux de TVA du cabinet non renseigné", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable, d'un autre cabinet ou restreint hors accès (même réponse), ou identifiant déjà pris par une facture que l'utilisateur ne doit pas voir", body = crate::error::ApiErrorBody),
         (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
@@ -142,6 +149,15 @@ pub async fn creer_brouillon(
     if let Some(type_client) = body.type_client.as_deref() {
         if !matches!(type_client, "professionnel" | "particulier" | "etranger") {
             return Err(ApiError::bad_request("type_client inconnu"));
+        }
+    }
+    if body.acompte {
+        for ligne in &body.lignes {
+            if ligne.nature == "debours" {
+                return Err(ApiError::bad_request(
+                    "Une provision ne comporte pas de débours (honoraires ou frais seulement).",
+                ));
+            }
         }
     }
     let objet = objet_net(body.objet.as_deref())?;
@@ -192,8 +208,8 @@ pub async fn creer_brouillon(
         r#"
         INSERT INTO factures (
             id, cabinet_id, dossier_id, type, statut, montant_ht_centimes,
-            montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client, contact_id, objet
-        ) VALUES ($1, $2, $3, 'facture', 'brouillon', $4, $5, $6, $7, $8, $9, $10)
+            montant_tva_centimes, montant_ttc_centimes, taux_tva_bp, type_client, contact_id, objet, acompte
+        ) VALUES ($1, $2, $3, 'facture', 'brouillon', $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT (id) DO NOTHING
         "#,
     )
@@ -207,6 +223,7 @@ pub async fn creer_brouillon(
     .bind(&type_client)
     .bind(contact_choisi)
     .bind(objet.as_deref())
+    .bind(body.acompte)
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("brouillon"))?;
@@ -303,8 +320,8 @@ pub async fn valider_a(
         .begin()
         .await
         .map_err(|_| ApiError::internal("transaction"))?;
-    let actuelle = sqlx::query_as::<_, (String, Option<i64>, Uuid, String, Option<Uuid>)>(
-        "SELECT statut, numero, dossier_id, type_client, contact_id FROM factures WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
+    let actuelle = sqlx::query_as::<_, (String, Option<i64>, Uuid, String, Option<Uuid>, bool, i64)>(
+        "SELECT statut, numero, dossier_id, type_client, contact_id, acompte, montant_ttc_centimes FROM factures WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
     )
     .bind(id)
     .bind(cabinet_id)
@@ -362,13 +379,25 @@ pub async fn valider_a(
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("validation"))?;
-    let deja_paye = sqlx::query_scalar::<_, i64>(
+    let mut deja_paye = sqlx::query_scalar::<_, i64>(
         "SELECT COALESCE(SUM(montant_centimes), 0)::bigint FROM facture_encaissements WHERE facture_id = $1",
     )
     .bind(id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("déjà payé"))?;
+    // Facture finale : imputation des provisions encaissées du dossier (F17).
+    if !actuelle.5 {
+        let impute = imputer_provisions_dossier(
+            &mut tx,
+            cabinet_id,
+            actuelle.2,
+            id,
+            actuelle.6.saturating_sub(deja_paye),
+        )
+        .await?;
+        deja_paye = deja_paye.saturating_add(impute);
+    }
     figer_mentions(
         &mut tx,
         cabinet_id,
@@ -433,6 +462,74 @@ async fn figer_mentions(
     .await
     .map_err(|_| ApiError::internal("mentions de la facture"))?;
     Ok(())
+}
+
+/// Impute les provisions encaissées du dossier non encore liées (F17).
+/// Retourne le total porté en déjà payé (plafonné à `plafond_centimes`).
+async fn imputer_provisions_dossier(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    facture_finale_id: Uuid,
+    plafond_centimes: i64,
+) -> Result<i64, ApiError> {
+    if plafond_centimes <= 0 {
+        return Ok(0);
+    }
+    let candidates = sqlx::query_as::<_, (Uuid, i64)>(
+        r#"
+        SELECT f.id,
+               COALESCE((
+                   SELECT SUM(e.montant_centimes)::bigint
+                   FROM facture_encaissements e
+                   WHERE e.facture_id = f.id
+               ), 0)
+        FROM factures f
+        WHERE f.cabinet_id = $1
+          AND f.dossier_id = $2
+          AND f.type = 'facture'
+          AND f.acompte
+          AND f.statut = 'validee'
+          AND NOT EXISTS (
+              SELECT 1 FROM facture_provisions_imputees i WHERE i.provision_id = f.id
+          )
+        ORDER BY f.numero ASC NULLS LAST, f.id
+        FOR UPDATE OF f
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture des provisions"))?;
+
+    let mut total = 0_i64;
+    for (provision_id, encaisse) in candidates {
+        if encaisse <= 0 {
+            continue;
+        }
+        let reste = plafond_centimes - total;
+        if reste <= 0 {
+            break;
+        }
+        let montant = encaisse.min(reste);
+        sqlx::query(
+            r#"
+            INSERT INTO facture_provisions_imputees (
+                provision_id, facture_finale_id, cabinet_id, montant_impute_centimes
+            ) VALUES ($1, $2, $3, $4)
+            "#,
+        )
+        .bind(provision_id)
+        .bind(facture_finale_id)
+        .bind(cabinet_id)
+        .bind(montant)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| ApiError::internal("imputation de provision"))?;
+        total += montant;
+    }
+    Ok(total)
 }
 
 /// Copies figées à la validation, si la facture en a (les factures validées avant leur introduction n'en ont pas).
@@ -961,6 +1058,7 @@ struct LigneLue {
 pub struct DonneesFacture {
     numero: i64,
     avoir: bool,
+    acompte: bool,
     reference_origine: Option<i64>,
     objet: Option<String>,
     date_emission: time::Date,
@@ -988,9 +1086,10 @@ pub async fn lire_donnees_facture(
         Option<time::Date>,
         Option<time::Date>,
         Option<Uuid>,
+        bool,
     );
     let ligne = sqlx::query_as::<_, Ligne>(
-        "SELECT type, numero, taux_tva_bp, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, facture_origine_id FROM factures WHERE id = $1",
+        "SELECT type, numero, taux_tva_bp, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, facture_origine_id, acompte FROM factures WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -1007,6 +1106,7 @@ pub async fn lire_donnees_facture(
         emission,
         echeance,
         origine,
+        acompte,
     ) = ligne;
     let (Some(numero), Some(date_emission), Some(date_echeance), Some(mentions)) = (
         numero,
@@ -1045,6 +1145,7 @@ pub async fn lire_donnees_facture(
     Ok(DonneesFacture {
         numero,
         avoir: type_document == "avoir",
+        acompte: acompte && type_document != "avoir",
         reference_origine,
         objet,
         date_emission,
@@ -1073,7 +1174,7 @@ pub fn cii_depuis_donnees(donnees: &DonneesFacture) -> String {
     cii_en16931(&FactureCii {
         numero: donnees.numero,
         avoir: donnees.avoir,
-        acompte: false,
+        acompte: donnees.acompte,
         reference_origine: donnees.reference_origine,
         date_emission: donnees.date_emission,
         date_echeance: donnees.date_echeance,
@@ -1165,7 +1266,13 @@ fn depot_depuis(
         reference: id.to_string(),
         numero: facture.numero,
         montant_ttc_centimes: facture.montant_ttc_centimes,
-        type_document: if donnees.avoir { "avoir" } else { "facture" }.to_owned(),
+        type_document: if donnees.avoir {
+            "avoir".to_owned()
+        } else if donnees.acompte {
+            "acompte".to_owned()
+        } else {
+            "facture".to_owned()
+        },
         date_emission: format!(
             "{:04}-{:02}-{:02}",
             date.year(),
@@ -1280,9 +1387,10 @@ pub(crate) async fn charger(
         Option<String>,
         Option<time::Date>,
         Option<time::Date>,
+        bool,
     );
     let row = sqlx::query_as::<_, Ligne>(
-        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance FROM factures WHERE id = $1 AND cabinet_id = $2",
+        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, acompte FROM factures WHERE id = $1 AND cabinet_id = $2",
     )
     .bind(id)
     .bind(cabinet_id)
@@ -1290,6 +1398,10 @@ pub(crate) async fn charger(
     .await
     .map_err(|_| ApiError::internal("lecture facture"))?
     .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
+    let deja_paye = charger_mentions(&state.pool, id)
+        .await?
+        .map(|m| m.deja_paye_centimes)
+        .unwrap_or(0);
     let iso = |date: time::Date| {
         format!(
             "{:04}-{:02}-{:02}",
@@ -1308,5 +1420,7 @@ pub(crate) async fn charger(
         objet: row.5,
         date_emission: row.6.map(iso),
         date_echeance: row.7.map(iso),
+        acompte: row.8,
+        deja_paye_centimes: deja_paye,
     })
 }

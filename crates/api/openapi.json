@@ -4038,7 +4038,7 @@
         },
         "responses": {
           "200": {
-            "description": "Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé",
+            "description": "Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé ; `acompte: true` pour une provision (montant libre, sans diligence)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4048,7 +4048,7 @@
             }
           },
           "400": {
-            "description": "Type de client inconnu, lignes invalides, nature de ligne inconnue, ou taux de TVA du cabinet non renseigné",
+            "description": "Type de client inconnu, lignes invalides, nature de ligne inconnue, débours sur une provision, ou taux de TVA du cabinet non renseigné",
             "content": {
               "application/json": {
                 "schema": {
@@ -10648,6 +10648,10 @@
           "lignes"
         ],
         "properties": {
+          "acompte": {
+            "type": "boolean",
+            "description": "Facture d'acompte / provision (montant libre, sans diligence) ; CII type 386 (F17)."
+          },
           "contact_id": {
             "type": [
               "string",
@@ -11976,9 +11980,15 @@
           "statut",
           "montant_ht_centimes",
           "montant_tva_centimes",
-          "montant_ttc_centimes"
+          "montant_ttc_centimes",
+          "acompte",
+          "deja_paye_centimes"
         ],
         "properties": {
+          "acompte": {
+            "type": "boolean",
+            "description": "Facture d'acompte / provision (F17)."
+          },
           "date_echeance": {
             "type": [
               "string",
@@ -11992,6 +12002,11 @@
               "null"
             ],
             "description": "Date d'émission (AAAA-MM-JJ, heure de Paris), posée à la validation ; nulle sur un brouillon."
+          },
+          "deja_paye_centimes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Déjà payé figé à la validation (encaissements + provisions imputées) ; 0 sur un brouillon."
           },
           "id": {
             "type": "string",

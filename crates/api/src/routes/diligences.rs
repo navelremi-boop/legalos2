@@ -1062,13 +1062,9 @@ pub async fn deplacer_diligence(
     let mut montant = calculer_montant(&code, courant.4, prix)?;
     // F13 : temps passé → taux applicable au dossier d'arrivée (précédence à cinq niveaux).
     if code == "temps_passe" {
-        if let Some(t) = taux_applicable_dossier(
-            &mut tx,
-            claims.cabinet_id,
-            body.dossier_cible_id,
-            courant.3,
-        )
-        .await?
+        if let Some(t) =
+            taux_applicable_dossier(&mut tx, claims.cabinet_id, body.dossier_cible_id, courant.3)
+                .await?
         {
             prix = t;
             montant = calculer_montant(&code, courant.4, prix)?;

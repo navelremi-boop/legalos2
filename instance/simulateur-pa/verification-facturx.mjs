@@ -213,7 +213,8 @@ export function motifsDeRefus(depot) {
   if (cii.numero !== String(depot.numero ?? "")) {
     motifs.push(`numéro du CII (${cii.numero}) différent de celui de la facture (${depot.numero})`);
   }
-  const typeAttendu = depot.type_document === "avoir" ? "381" : "380";
+  const typeAttendu =
+    depot.type_document === "avoir" ? "381" : depot.type_document === "acompte" ? "386" : "380";
   if (cii.type !== typeAttendu) {
     motifs.push(`type de document du CII (${cii.type}) différent de celui de la facture (${typeAttendu})`);
   }

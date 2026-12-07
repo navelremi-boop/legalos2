@@ -2624,6 +2624,8 @@ export interface components {
             source?: string | null;
         };
         CreerFactureRequest: {
+            /** @description Facture d'acompte / provision (montant libre, sans diligence) ; CII type 386 (F17). */
+            acompte?: boolean;
             /**
              * Format: uuid
              * @description Fiche du client (annuaire du cabinet). Absente : le client du dossier (intervenant de qualité « client »)
@@ -3025,10 +3027,17 @@ export interface components {
             source?: string | null;
         };
         FactureResponse: {
+            /** @description Facture d'acompte / provision (F17). */
+            acompte: boolean;
             /** @description Échéance (AAAA-MM-JJ) : émission plus le délai de paiement du cabinet ; nulle sur un brouillon. */
             date_echeance?: string | null;
             /** @description Date d'émission (AAAA-MM-JJ, heure de Paris), posée à la validation ; nulle sur un brouillon. */
             date_emission?: string | null;
+            /**
+             * Format: int64
+             * @description Déjà payé figé à la validation (encaissements + provisions imputées) ; 0 sur un brouillon.
+             */
+            deja_paye_centimes: number;
             /** Format: uuid */
             id: string;
             /** Format: int64 */
@@ -6898,7 +6907,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé */
+            /** @description Brouillon de facture créé, ou déjà présent (rejeu du même identifiant) ; aucun numéro tant qu'il n'est pas validé ; `acompte: true` pour une provision (montant libre, sans diligence) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6907,7 +6916,7 @@ export interface operations {
                     "application/json": components["schemas"]["FactureResponse"];
                 };
             };
-            /** @description Type de client inconnu, lignes invalides, nature de ligne inconnue, ou taux de TVA du cabinet non renseigné */
+            /** @description Type de client inconnu, lignes invalides, nature de ligne inconnue, débours sur une provision, ou taux de TVA du cabinet non renseigné */
             400: {
                 headers: {
                     [name: string]: unknown;

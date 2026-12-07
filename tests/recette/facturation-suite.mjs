@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Facturation, suite — B16 (honoraire de résultat) + précédence des taux (5 niveaux) + taux figé.
- * API + Postgres réel (instance locale 8088 par défaut, déjà migrée 078).
+ * Facturation, suite — B16 (honoraire de résultat) + précédence des taux + taux figé + provisions (F17).
+ * API + Postgres réel (instance locale 8088 par défaut, déjà migrée 079).
  * Usage : node tests/recette/facturation-suite.mjs
  */
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
-import { sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
+import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -322,6 +322,95 @@ async function moiId() {
   return id;
 }
 
+async function assurerIdentiteCabinet(jeton) {
+  const actuelle = await jsonFetch(jeton, "/cabinet/identite", { method: "GET" });
+  if (actuelle.statut !== 200) {
+    fail(`lecture identité cabinet: ${actuelle.statut} ${actuelle.texte.slice(0, 200)}`);
+  }
+  const siren = sirenDepuis(91_000_007);
+  const patch = await jsonFetch(jeton, "/cabinet/identite", {
+    method: "PATCH",
+    body: JSON.stringify({
+      base_revision: actuelle.corps?.revision ?? 1,
+      idempotence_cle: `fs-identite-${randomUUID()}`,
+      denomination: "Cabinet de recette Facturation suite",
+      forme_juridique: "SELARL",
+      siren,
+      numero_tva: tvaFr(siren),
+      adresse_ligne: "12 rue des Provisions fictives",
+      code_postal: "75009",
+      ville: "Paris",
+      pays: "FR",
+      iban: ibanFr("12345678901234567890123"),
+      bic: "PROVFRPPXXX",
+      delai_paiement_jours: 30,
+      taux_tva_bp: 2000,
+      mentions_paiement: "Pénalités de retard : taux légal majoré.",
+    }),
+  });
+  if (patch.statut !== 200) {
+    fail(`écriture identité cabinet: ${patch.statut} ${patch.texte.slice(0, 300)}`);
+  }
+}
+
+async function creerProvision(jeton, { dossierId, htCentimes, libelle }) {
+  const id = randomUUID();
+  const r = await jsonFetch(jeton, "/factures", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      dossier_id: dossierId,
+      acompte: true,
+      objet: "Provision sur honoraires (essai)",
+      lignes: [
+        {
+          libelle: libelle ?? "Provision sur honoraires",
+          nature: "honoraires",
+          montant_ht_centimes: htCentimes,
+        },
+      ],
+    }),
+  });
+  if (r.statut !== 200) {
+    fail(`création provision: ${r.statut} ${r.texte.slice(0, 300)}`);
+  }
+  if (!r.corps?.acompte) fail(`provision : acompte absent ${JSON.stringify(r.corps)}`);
+  return { id, corps: r.corps };
+}
+
+async function validerFacture(jeton, id) {
+  const r = await jsonFetch(jeton, `/factures/${id}/valider`, { method: "POST" });
+  if (r.statut !== 200) {
+    fail(`validation ${id}: ${r.statut} ${r.texte.slice(0, 300)}`);
+  }
+  return r.corps;
+}
+
+async function emettreFacture(jeton, id, cle) {
+  const r = await jsonFetch(jeton, `/factures/${id}/emettre`, {
+    method: "POST",
+    body: JSON.stringify({ cle_idempotence: cle }),
+  });
+  if (r.statut !== 200) {
+    fail(`émission ${id}: ${r.statut} ${r.texte.slice(0, 300)}`);
+  }
+  return r.corps;
+}
+
+async function encaisserFacture(jeton, id, montantCentimes, cle) {
+  const r = await jsonFetch(jeton, `/factures/${id}/encaissements`, {
+    method: "POST",
+    body: JSON.stringify({
+      montant_centimes: montantCentimes,
+      cle_idempotence: cle,
+    }),
+  });
+  if (r.statut !== 200) {
+    fail(`encaissement ${id}: ${r.statut} ${r.texte.slice(0, 300)}`);
+  }
+  return r.corps;
+}
+
 async function main() {
   await attendreSante();
   const jeton = await demoAccessToken(api, `fs-${randomUUID().slice(0, 8)}`);
@@ -331,6 +420,14 @@ async function main() {
     `SELECT to_regclass('public.conventions_honoraires') IS NOT NULL`,
   );
   if (tableConv !== "t") fail("conventions_honoraires absente (migration 078)");
+  const colAcompte = await sql(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'factures' AND column_name = 'acompte'
+     )`,
+  );
+  if (colAcompte !== "t") fail("colonne factures.acompte absente (migration 079)");
+  await assurerIdentiteCabinet(jeton);
 
   // --- Cas 1 : refus résultat seul ---
   const dossierSeul = await creerDossier(jeton, `FS résultat seul ${suffixe}`);
@@ -565,6 +662,121 @@ async function main() {
     );
   }
   ok("précédence : intervenant sur le dossier bat dossier (F13)");
+
+  // --- Cas 7 : provisions — appel, encaissement, imputation sur facture finale (F17) ---
+  // Provision HT 1 000,00 € → TVA 200,00 € (F1/F2) → TTC 1 200,00 € ; diligences 3 000,00 € HT.
+  const dossierProv = await creerDossier(jeton, `FS provision ${suffixe}`);
+  await rattacherClient(jeton, dossierProv, `${suffixe}7`);
+  const htProvision = 100_000;
+  const tvaProvision = 20_000;
+  const ttcProvision = htProvision + tvaProvision;
+  const provision = await creerProvision(jeton, {
+    dossierId: dossierProv,
+    htCentimes: htProvision,
+    libelle: "Provision sur honoraires — dossier fictif",
+  });
+  if (provision.corps.montant_ht_centimes !== htProvision) {
+    fail(`provision HT : ${provision.corps.montant_ht_centimes}`);
+  }
+  if (provision.corps.montant_tva_centimes !== tvaProvision) {
+    fail(`provision TVA (F2) : ${provision.corps.montant_tva_centimes}`);
+  }
+  if (provision.corps.montant_ttc_centimes !== ttcProvision) {
+    fail(`provision TTC : ${provision.corps.montant_ttc_centimes}`);
+  }
+  const dilLiee = await sql(
+    `SELECT COUNT(*)::text FROM diligences WHERE brouillon_id = '${provision.id}' OR facture_id = '${provision.id}'`,
+  );
+  if (dilLiee !== "0") fail(`provision liée à une diligence (${dilLiee})`);
+  const provisionValidee = await validerFacture(jeton, provision.id);
+  if (!provisionValidee.numero) fail("provision : numéro absent après validation");
+  if (!provisionValidee.acompte) fail("provision validée : acompte perdu");
+  const ciiProvision = await jsonFetch(jeton, `/factures/${provision.id}/cii`, { method: "GET" });
+  if (ciiProvision.statut !== 200) {
+    fail(`CII provision : ${ciiProvision.statut} ${String(ciiProvision.texte).slice(0, 200)}`);
+  }
+  const xmlProvision = typeof ciiProvision.corps === "string" ? ciiProvision.corps : ciiProvision.texte;
+  if (!xmlProvision.includes("<ram:TypeCode>386</ram:TypeCode>")) {
+    fail("provision : CII sans TypeCode 386 (acompte)");
+  }
+  ok("provision : appel (création + validation, sans diligence, CII 386)");
+
+  await emettreFacture(jeton, provision.id, `fs-emet-prov-${suffixe}`);
+  await encaisserFacture(
+    jeton,
+    provision.id,
+    ttcProvision,
+    `fs-enc-prov-${suffixe}`,
+  );
+  const encaisse = await sql(
+    `SELECT COALESCE(SUM(montant_centimes), 0)::text FROM facture_encaissements WHERE facture_id = '${provision.id}'`,
+  );
+  if (encaisse !== String(ttcProvision)) fail(`encaissement provision : ${encaisse}`);
+  ok("provision : encaissement du TTC");
+
+  const idTempsProv = await creerDiligence(jeton, {
+    dossierId: dossierProv,
+    typeId: typeTemps,
+    quantiteMilli: 60_000,
+    prix: 250_000,
+    description: "Temps pour facture finale après provision",
+  });
+  const idForfaitProv = await creerDiligence(jeton, {
+    dossierId: dossierProv,
+    typeId: typeForfait,
+    quantiteMilli: 1_000,
+    prix: 50_000,
+    description: "Forfait pour facture finale après provision",
+  });
+  const prepFinale = await preparer(
+    jeton,
+    dossierProv,
+    [idTempsProv, idForfaitProv],
+    `fs-prep-finale-${suffixe}`,
+  );
+  if (prepFinale.statut !== 200) {
+    fail(`preparer finale : ${prepFinale.statut} ${prepFinale.texte.slice(0, 300)}`);
+  }
+  const htFinale = prepFinale.corps?.montant_ht_centimes;
+  const ttcFinale = prepFinale.corps?.montant_ttc_centimes;
+  if (!(htFinale > htProvision) || !(ttcFinale > ttcProvision)) {
+    fail(`finale trop petite pour imputer : HT=${htFinale} TTC=${ttcFinale}`);
+  }
+  const finale = await validerFacture(jeton, prepFinale.factureId);
+  if (finale.acompte) fail("facture finale marquée acompte à tort");
+  if (finale.deja_paye_centimes !== ttcProvision) {
+    fail(
+      `imputation : deja_paye=${finale.deja_paye_centimes} (attendu ${ttcProvision} = TTC provision)`,
+    );
+  }
+  const mentionsDeja = await sql(
+    `SELECT deja_paye_centimes::text FROM facture_mentions WHERE facture_id = '${prepFinale.factureId}'`,
+  );
+  if (mentionsDeja !== String(ttcProvision)) {
+    fail(`mentions deja_paye : ${mentionsDeja}`);
+  }
+  const impute = await sql(
+    `SELECT montant_impute_centimes::text FROM facture_provisions_imputees WHERE provision_id = '${provision.id}' AND facture_finale_id = '${prepFinale.factureId}'`,
+  );
+  if (impute !== String(ttcProvision)) fail(`table imputation : ${impute}`);
+  const ciiFinale = await jsonFetch(jeton, `/factures/${prepFinale.factureId}/cii`, {
+    method: "GET",
+  });
+  if (ciiFinale.statut !== 200) {
+    fail(`CII finale : ${ciiFinale.statut}`);
+  }
+  const xmlFinale = typeof ciiFinale.corps === "string" ? ciiFinale.corps : ciiFinale.texte;
+  if (!xmlFinale.includes("<ram:TypeCode>380</ram:TypeCode>")) {
+    fail("finale : CII sans TypeCode 380");
+  }
+  if (!xmlFinale.includes("<ram:TotalPrepaidAmount>1200.00</ram:TotalPrepaidAmount>")) {
+    fail(`finale : TotalPrepaidAmount attendu 1200.00, CII=${xmlFinale.slice(0, 400)}`);
+  }
+  const resteAttendu = ((ttcFinale - ttcProvision) / 100).toFixed(2);
+  if (!xmlFinale.includes(`<ram:DuePayableAmount>${resteAttendu}</ram:DuePayableAmount>`)) {
+    fail(`finale : DuePayableAmount attendu ${resteAttendu}`);
+  }
+  ok("provision : imputation sur la facture finale (mentions + CII)");
 
   console.log("facturation-suite: OK");
 }

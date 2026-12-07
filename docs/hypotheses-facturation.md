@@ -1,6 +1,6 @@
 # Hypothèses — facturation
 
-Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La revue par l'avocat avant toute mise en service réelle reste ouverte (B10, dette « Avant J17 »). Le cahier § 3.7 impose les centimes, l'arrondi EN 16931 par catégorie, la numérotation serveur, l'immutabilité et l'avoir. F11, F12 et F13, ajoutées le 30/10/2026, sont à valider par l'avocat avant J17, comme F0 à F10. F14 et F15, ajoutées par le lot correctif Factur-X (J8 rouvert), le sont aussi ; F5 est remplacée par elles. F16 (franchise en base, art. 293 B du CGI), ajoutée le 03/12/2026 d'après la consigne de l'architecte du 01/12/2026, est à prévoir dans **Facturation, suite** — non implémentée ici.
+Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La revue par l'avocat avant toute mise en service réelle reste ouverte (B10, dette « Avant J17 »). Le cahier § 3.7 impose les centimes, l'arrondi EN 16931 par catégorie, la numérotation serveur, l'immutabilité et l'avoir. F11, F12 et F13, ajoutées le 30/10/2026, sont à valider par l'avocat avant J17, comme F0 à F10. F14 et F15, ajoutées par le lot correctif Factur-X (J8 rouvert), le sont aussi ; F5 est remplacée par elles. F16 (franchise en base, art. 293 B du CGI), ajoutée le 03/12/2026 d'après la consigne de l'architecte du 01/12/2026, est à prévoir dans **Facturation, suite** — non implémentée ici. F17 (provisions / acomptes), ajoutée le 07/12/2026 pour **Facturation, suite**, est à valider par l'avocat.
 
 ## F0 — Taux horaire paramétrable
 
@@ -88,3 +88,11 @@ Le vendeur du Factur-X et du PDF est l'identité du cabinet saisie dans Réglage
 ## F16 — Franchise en base de TVA (art. 293 B du CGI)
 
 Un cabinet en **franchise en base** (article 293 B du CGI) ne facture pas de TVA : mention obligatoire sur la facture (formule légale à figer avec l'avocat), Factur-X sans montant de TVA (catégorie d'exonération / hors champ selon le profil EN 16931 retenu), et le taux du cabinet n'est pas celui du régime normal (F1). À prévoir dans **Facturation, suite** : choix du régime dans l'identité ou les réglages de facturation, refus ou adaptation de la validation selon le régime, génération CII/PDF conforme, jeux d'essai dédiés. **Non implémenté** dans le lot « avant Diligences » du 01/12/2026. **À valider par l'avocat.**
+
+## F17 — Provisions (factures d'acompte)
+
+Une **provision** est une facture d'acompte (colonne `acompte`, CII type 386) émise depuis Facturation pour un **montant HT libre**, sans diligence. Lignes : honoraires ou frais seulement (pas de débours). TVA : même taux cabinet (F1) et même arrondi (F2) que les autres factures ; F16 hors périmètre. Même séquence de numéros que les factures et avoirs (F4).
+
+**Encaissement** : sur la provision validée, comme toute facture (statut « encaissée » à la PA avec le montant).
+
+**Imputation** : à la validation d'une facture finale du même dossier (`type = facture`, `acompte = false`), les montants **déjà encaissés** des provisions validées du dossier non encore imputées sont portés en `deja_paye_centimes` / `TotalPrepaidAmount`, dans l'ordre des numéros, plafonnés au TTC de la facture finale. Chaque provision touchée est liée une seule fois (`facture_provisions_imputees`) et ne peut plus servir. Un avoir ne reprend pas le flag acompte. **À valider par l'avocat.**
