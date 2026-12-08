@@ -865,3 +865,8 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Reprise mission (STOP levé). Tip `bd2c35f` (corbeille+modèles) ; CI en cours [48080600274](https://github.com/navelremi-boop/legalos2/actions/runs/48080600274). Tranches parallèles : import/DnD poste ([2da0a175](2da0a175-d8fb-4abd-bf45-1394e5520058)), API admin modèles ([9ee82f17](9ee82f17-cf2e-461b-83d3-c638f8deb1e5)).
 
 **État de session.** Fait : TDB VALIDÉ ; classeur 085+UI+086. En cours : Classeur Documents (import, admin modèles, CI). Prochaine action : intégrer les tranches, recette `documents-classeur.mjs`, captures, contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.
+
+2026-12-08 — Consigne architecte 08/12 lots Stabilisation / Exploitation / Durcissement : sha256 consigne e829820b OK ; docs consignes + stub exploitation.md (`5dc3c36`) ; `plan:` `e79d4d6` (gouvernance exit 0) ; Attendre un sous-agent § 4.7 (`ddc9be8`) + miroir Cursor (`f816bfc`, rustfmt lire_octets_chemin). Classeur : Reglages modeles d'arborescence + bouton Depuis un modele si vide (`6bf3120`). CI tip `f816bfc` [48092441016](https://github.com/navelremi-boop/legalos2/actions/runs/48092441016) ; suite import recursif / destinations / recette.
+
+**État de session.** Fait : plan lots 08/12 ; Attendre sous-agent ; modeles arborescence UI. En cours : Classeur Documents (destinations, import dossier, recette). Prochaine action : integrer tranche poste-interface ; documents-classeur.mjs ; CI 7/7 tip ; controleur. Points ouverts : xtask install defauts (avant J15) ; B22.
+
