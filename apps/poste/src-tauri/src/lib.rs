@@ -64,6 +64,7 @@ pub fn run() {
             document_cache::chemin_cache_document,
             document_cache::lire_octets_cache,
             document_cache::lire_octets_chemin,
+            document_cache::lire_arbres_chemins,
             document_cache::ecrire_octets_cache,
             document_cache::deposer_octets_url,
             document_cache::surveiller_cache_document,

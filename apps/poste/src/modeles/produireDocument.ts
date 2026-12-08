@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
+import { destinationParRegle } from "@/documents/destinationModele";
 import { lireAttente, memoriserAttente, oublierAttente, type DepotEnAttente } from "@/modeles/attenteDepot";
 import { champsAnnuaireFusion } from "@/modeles/champsFusionAnnuaire";
 import { champsCapitalFusion } from "@/modeles/champsFusionCapital";
@@ -187,9 +188,10 @@ export async function produireDocument(
     nomFichier: nom,
     octets: Array.from(octets),
   });
+  const repertoireId = await destinationParRegle(dossierId, "fusion");
   const enAttente = await verserOuDifferer(
     stock,
-    { documentId, dossierId, nom, empreinte, chemin },
+    { documentId, dossierId, nom, empreinte, chemin, repertoireId },
     octets,
   );
   return {

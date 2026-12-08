@@ -4,6 +4,7 @@ import {
   type DocumentClasseur,
   type RepertoireClasseur,
 } from "@/documents/classeurLogique";
+import { creerSousChemise } from "@/documents/ecrireRepertoire";
 import { memoriserAttente } from "@/modeles/attenteDepot";
 import { DepotDiffere, empreinteSha256, verserDocument } from "@/modeles/depotCabinet";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
@@ -199,19 +200,51 @@ export async function lireFichierDepuisChemin(chemin: string): Promise<FichierAI
   }
 }
 
+export type NoeudImport = {
+  nom: string;
+  relatif: string;
+  est_dossier: boolean;
+  octets: number[] | null;
+};
+
+/** Lit fichiers et dossiers glissés (Rust) : arborescence relative + octets, sans chemin absolu. */
+export async function lireArbresDepuisChemins(chemins: readonly string[]): Promise<{
+  noeuds: NoeudImport[];
+  messageErreur: string | null;
+}> {
+  try {
+    const noeuds = await invoke<NoeudImport[]>("lire_arbres_chemins", {
+      chemins: [...chemins],
+    });
+    return { noeuds, messageErreur: null };
+  } catch (erreur) {
+    const message =
+      typeof erreur === "string"
+        ? erreur
+        : erreur instanceof Error
+          ? erreur.message
+          : "Lecture des fichiers glissés impossible.";
+    return { noeuds: [], messageErreur: message };
+  }
+}
+
 export async function lireFichiersDepuisChemins(chemins: readonly string[]): Promise<{
   fichiers: FichierAImporter[];
   ignores: string[];
 }> {
+  const { noeuds, messageErreur } = await lireArbresDepuisChemins(chemins);
+  if (messageErreur !== null) {
+    return { fichiers: [], ignores: chemins.map((c) => c.replace(/^.*[/\\]/, "") || c) };
+  }
   const fichiers: FichierAImporter[] = [];
   const ignores: string[] = [];
-  for (const chemin of chemins) {
-    const lu = await lireFichierDepuisChemin(chemin);
-    if (lu === null) {
-      ignores.push(chemin.replace(/^.*[/\\]/, "") || chemin);
+  for (const noeud of noeuds) {
+    if (noeud.est_dossier) continue;
+    if (noeud.octets === null) {
+      ignores.push(noeud.nom);
       continue;
     }
-    fichiers.push(lu);
+    fichiers.push({ nom: noeud.nom, octets: Uint8Array.from(noeud.octets) });
   }
   return { fichiers, ignores };
 }
@@ -224,4 +257,126 @@ export async function fichiersDepuisInput(liste: FileList | File[]): Promise<Fic
     fichiers.push({ nom: file.name, octets: new Uint8Array(buffer) });
   }
   return fichiers;
+}
+
+export type BilanImportArbre = BilanImport & {
+  repertoiresCrees: number;
+};
+
+/**
+ * Recrée l'arborescence d'un dépôt OS (dossiers + fichiers) sous `parentId`,
+ * puis importe chaque fichier (version 1).
+ */
+export async function importerArbreDepuisNoeuds(params: {
+  dossierId: string;
+  parentId: string | null;
+  noeuds: readonly NoeudImport[];
+  repertoires: readonly RepertoireClasseur[];
+  documents: readonly DocumentClasseur[];
+  stock?: Storage;
+}): Promise<BilanImportArbre> {
+  const mapRelatif = new Map<string, string | null>();
+  mapRelatif.set("", params.parentId);
+  let repertoiresCrees = 0;
+  const repertoires: RepertoireClasseur[] = params.repertoires.map((r) => ({ ...r }));
+  const documents: DocumentClasseur[] = params.documents.map((d) => ({ ...d }));
+
+  for (const noeud of params.noeuds) {
+    if (!noeud.est_dossier) continue;
+    const segments = noeud.relatif.split("/").filter((s) => s !== "");
+    if (segments.length === 0) continue;
+    const parentRelatif = segments.slice(0, -1).join("/");
+    const parentId = mapRelatif.has(parentRelatif)
+      ? (mapRelatif.get(parentRelatif) ?? null)
+      : params.parentId;
+    const creation = await creerSousChemise({
+      dossierId: params.dossierId,
+      parentId,
+      nom: noeud.nom,
+    });
+    if (!creation.ok) {
+      return {
+        reussis: [],
+        echecs: [{ nom: noeud.nom, message: creation.message }],
+        message: creation.message,
+        repertoiresCrees,
+      };
+    }
+    mapRelatif.set(noeud.relatif, creation.id);
+    repertoires.push({
+      id: creation.id,
+      parent_id: creation.parent_id,
+      nom: creation.nom,
+      ordre: creation.ordre,
+      revision: creation.revision,
+      cree_le: new Date().toISOString(),
+      supprime_le: null,
+      supprime_par: null,
+      parent_avant: null,
+    });
+    repertoiresCrees += 1;
+  }
+
+  const fichiersPlats: { repertoireId: string | null; fichier: FichierAImporter }[] = [];
+  for (const noeud of params.noeuds) {
+    if (noeud.est_dossier || noeud.octets === null) continue;
+    const segments = noeud.relatif.split("/").filter((s) => s !== "");
+    const parentRelatif = segments.slice(0, -1).join("/");
+    const repertoireId = mapRelatif.has(parentRelatif)
+      ? (mapRelatif.get(parentRelatif) ?? null)
+      : params.parentId;
+    fichiersPlats.push({
+      repertoireId,
+      fichier: { nom: noeud.nom, octets: Uint8Array.from(noeud.octets) },
+    });
+  }
+
+  const reussis: ResultatImportOk[] = [];
+  const echecs: { nom: string; message: string }[] = [];
+  for (const entree of fichiersPlats) {
+    const resultat = await importerUnFichier({
+      dossierId: params.dossierId,
+      repertoireId: entree.repertoireId,
+      fichier: entree.fichier,
+      repertoires,
+      documents,
+      stock: params.stock,
+    });
+    if (resultat.ok) {
+      reussis.push(resultat);
+      documents.push({
+        id: resultat.documentId,
+        repertoire_id: entree.repertoireId,
+        nom: resultat.nom,
+        revision: 1,
+        cree_le: new Date().toISOString(),
+        supprime_le: null,
+        supprime_par: null,
+        parent_avant: null,
+        auteur_id: null,
+        taille: entree.fichier.octets.length,
+        modifie_le: null,
+        versions_count: 1,
+      });
+    } else {
+      echecs.push({ nom: entree.fichier.nom, message: resultat.message });
+    }
+  }
+
+  const message = composerMessageBilan(
+    reussis,
+    echecs,
+    params.parentId,
+    repertoires,
+  );
+  const prefixe =
+    repertoiresCrees > 0
+      ? `${String(repertoiresCrees)} sous-chemise${repertoiresCrees > 1 ? "s" : ""} créée${repertoiresCrees > 1 ? "s" : ""}. `
+      : "";
+  return {
+    reussis,
+    echecs,
+    message: `${prefixe}${message}`.trim(),
+    repertoiresCrees,
+  };
 }

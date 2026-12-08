@@ -52,10 +52,12 @@ import {
   renommerSousChemise,
   restaurerDeCorbeille,
 } from "@/documents/ecrireRepertoire";
+import { destinationParRegle } from "@/documents/destinationModele";
 import {
   fichiersDepuisInput,
+  importerArbreDepuisNoeuds,
   importerPlusieursFichiers,
-  lireFichiersDepuisChemins,
+  lireArbresDepuisChemins,
 } from "@/documents/importerDocuments";
 import { appliquerModeleArborescence } from "@/documents/modelesArborescenceApi";
 import { ouvrirDocument } from "@/documents/ouvrirDocument";
@@ -115,6 +117,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [cibleDrop, setCibleDrop] = useState<string | null | undefined>(undefined);
   const [glisseInterne, setGlisseInterne] = useState<SourceDeplacement | null>(null);
   const [importEnCours, setImportEnCours] = useState(false);
+  const [pressePapier, setPressePapier] = useState<SourceDeplacement | null>(null);
   const inputRenRef = useRef<HTMLInputElement>(null);
   const inputFichierRef = useRef<HTMLInputElement>(null);
   const jeuRef = useRef(jeu);
@@ -410,6 +413,14 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     [recharger],
   );
 
+  const resoudreParentImport = useCallback(
+    async (parentCible: string | null): Promise<string | null> => {
+      if (parentCible !== null) return parentCible;
+      return destinationParRegle(dossierId, "import");
+    },
+    [dossierId],
+  );
+
   const executerImport = useCallback(
     async (
       fichiers: Awaited<ReturnType<typeof fichiersDepuisInput>>,
@@ -423,9 +434,10 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
       setImportEnCours(true);
       try {
         const courantJeu = jeuRef.current;
+        const repertoireId = await resoudreParentImport(parentCible);
         const bilan = await importerPlusieursFichiers({
           dossierId,
-          repertoireId: parentCible,
+          repertoireId,
           fichiers,
           repertoires: courantJeu.repertoires,
           documents: courantJeu.documents,
@@ -437,8 +449,8 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           if (premier !== undefined) {
             setSelection({ kind: "document", id: premier.documentId });
           }
-          if (parentCible !== null) {
-            setOuverts((prev) => new Set(prev).add(parentCible));
+          if (repertoireId !== null) {
+            setOuverts((prev) => new Set(prev).add(repertoireId));
           }
           recharger();
         }
@@ -446,14 +458,58 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
         setImportEnCours(false);
       }
     },
-    [dossierId, recharger],
+    [dossierId, recharger, resoudreParentImport],
+  );
+
+  const executerImportArbre = useCallback(
+    async (chemins: readonly string[], parentCible: string | null) => {
+      setImportEnCours(true);
+      try {
+        const { noeuds, messageErreur } = await lireArbresDepuisChemins(chemins);
+        if (messageErreur !== null) {
+          setMessage(fr(messageErreur));
+          return;
+        }
+        if (noeuds.length === 0) {
+          setMessage(fr("Aucun fichier à importer."));
+          return;
+        }
+        const courantJeu = jeuRef.current;
+        const repertoireId = await resoudreParentImport(parentCible);
+        const bilan = await importerArbreDepuisNoeuds({
+          dossierId,
+          parentId: repertoireId,
+          noeuds,
+          repertoires: courantJeu.repertoires,
+          documents: courantJeu.documents,
+        });
+        setMessage(fr(bilan.message));
+        if (bilan.reussis.length > 0 || bilan.repertoiresCrees > 0) {
+          const premier = bilan.reussis[0];
+          if (premier !== undefined) {
+            setSelection({ kind: "document", id: premier.documentId });
+          }
+          if (repertoireId !== null) {
+            setOuverts((prev) => new Set(prev).add(repertoireId));
+          }
+          recharger();
+        }
+      } finally {
+        setImportEnCours(false);
+      }
+    },
+    [dossierId, recharger, resoudreParentImport],
   );
 
   const executerImportRef = useRef(executerImport);
+  const executerImportArbreRef = useRef(executerImportArbre);
   const executerDeplacementRef = useRef(executerDeplacement);
   useEffect(() => {
     executerImportRef.current = executerImport;
   }, [executerImport]);
+  useEffect(() => {
+    executerImportArbreRef.current = executerImportArbre;
+  }, [executerImportArbre]);
   useEffect(() => {
     executerDeplacementRef.current = executerDeplacement;
   }, [executerDeplacement]);
@@ -528,22 +584,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           setCibleDrop(undefined);
           const cible = parent !== undefined ? parent : parentContenuRef.current;
           const chemins = event.payload.paths;
-          void lireFichiersDepuisChemins(chemins).then(({ fichiers, ignores }) => {
-            const suite =
-              ignores.length > 0
-                ? `${String(ignores.length)} élément${ignores.length > 1 ? "s" : ""} ignoré${ignores.length > 1 ? "s" : ""} (dossier ou illisible).`
-                : undefined;
-            if (fichiers.length === 0) {
-              setMessage(
-                fr(
-                  suite ??
-                    "Les dossiers glissés ne sont pas encore importés. Importez les fichiers un par un.",
-                ),
-              );
-              return;
-            }
-            void executerImportRef.current(fichiers, cible, suite);
-          });
+          void executerImportArbreRef.current(chemins, cible);
         });
       } catch {
         /* hors shell Tauri (tests web) : le dépôt HTML reste disponible */
@@ -557,14 +598,31 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   function onToucheGlobale(event: KeyboardEvent<HTMLDivElement>) {
     if (edition !== null) return;
+    const cible = event.target as HTMLElement | null;
+    if (cible?.tagName === "INPUT" || cible?.tagName === "TEXTAREA") return;
     if (event.key === "F2" && selection.kind === "repertoire") {
       event.preventDefault();
       commencerRenommage(selection.id, "arbre");
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && (event.key === "x" || event.key === "X")) {
+      if (selection.kind === "repertoire" || selection.kind === "document") {
+        event.preventDefault();
+        setPressePapier({ kind: selection.kind, id: selection.id });
+        setMessage(fr("Élément prêt à déplacer. Ctrl+V pour le coller dans la sous-chemise ouverte."));
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && (event.key === "v" || event.key === "V")) {
+      if (pressePapier !== null && selection.kind !== "corbeille") {
+        event.preventDefault();
+        void executerDeplacement(pressePapier, parentPourContenu).then(() => {
+          setPressePapier(null);
+        });
+      }
+      return;
+    }
     if (event.key === "Delete" || event.key === "Backspace") {
-      const cible = event.target as HTMLElement | null;
-      if (cible?.tagName === "INPUT" || cible?.tagName === "TEXTAREA") return;
       event.preventDefault();
       void supprimerSelection();
     }
