@@ -150,10 +150,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   useEffect(() => {
     const terme = recherche.trim();
-    if (terme === "") {
-      setResultatsRecherche(null);
-      return;
-    }
+    if (terme === "") return;
     let annule = false;
     const timer = window.setTimeout(() => {
       void rechercherDocuments(dossierId, terme)
