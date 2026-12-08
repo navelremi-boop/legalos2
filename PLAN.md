@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-08 (**Tableau de bord** validé ; jalon en cours : **Classeur Documents** ; **Facturation, suite**, **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-08 (**Tableau de bord** validé ; jalon en cours : **Classeur Documents** ; lots **Stabilisation du poste**, **Exploitation de l'instance** et **Durcissement du serveur** inscrits ; **Facturation, suite**, **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -206,7 +206,7 @@ Chaque jalon : recettes + clippy + contrôleur.
 
 ## Phase 3 — Intégration avancée
 
-Critères validés par l'architecte le 04/10/2026, complétés par la consigne du 07/10/2026 (écrans V1 d'après les maquettes). Ordre (consigne du 07/10/2026, Tenue visuelle insérée le 28/10/2026, révisé le 30/10/2026, Documents le 07/12/2026) : **Bascule vers Claude Code** → **Montée PowerSync** → **Coque claire** → **J11** → **Finition des écrans** → **Écran de connexion** → **Modèles et fusion** → **Tenue visuelle** → **Annuaire** → **J8, lot correctif Factur-X** → **Juridictions et administrations** → **Structures et capital** → **Diligences** → **Conventions d'honoraires** → **Facturation, suite** → **Tableau de bord** → **Classeur Documents** → **Aperçu des documents** → **J12** → **J13** → **J14** → **J15 à J17**. Conventions d'honoraires, suspendu le 30/10/2026, reprend après Diligences (B23 levé le 07/12/2026 ; ajout de synchronisation et alerte « Préparer une facture » inscrits ci-dessous et dans `docs/consignes/criteres-diligences.md`). Les ajustements de Facturation, suite du 30/10/2026 sont inscrits dans ce plan (jalon Facturation, suite). Classeur Documents et Aperçu des documents : consigne du 07/12/2026 (`docs/consignes/criteres-documents.md`).
+Critères validés par l'architecte le 04/10/2026, complétés par la consigne du 07/10/2026 (écrans V1 d'après les maquettes). Ordre (consigne du 07/10/2026, Tenue visuelle insérée le 28/10/2026, révisé le 30/10/2026, Documents le 07/12/2026, Stabilisation / Exploitation / Durcissement le 08/12/2026) : **Bascule vers Claude Code** → **Montée PowerSync** → **Coque claire** → **J11** → **Finition des écrans** → **Écran de connexion** → **Modèles et fusion** → **Tenue visuelle** → **Annuaire** → **J8, lot correctif Factur-X** → **Juridictions et administrations** → **Structures et capital** → **Diligences** → **Conventions d'honoraires** → **Facturation, suite** → **Tableau de bord** → **Classeur Documents** → **Stabilisation du poste** → **Aperçu des documents** → **J12** → **J13** → **Exploitation de l'instance** → **J14** → **Durcissement du serveur** → **J15 à J17**. Conventions d'honoraires, suspendu le 30/10/2026, reprend après Diligences (B23 levé le 07/12/2026 ; ajout de synchronisation et alerte « Préparer une facture » inscrits ci-dessous et dans `docs/consignes/criteres-diligences.md`). Les ajustements de Facturation, suite du 30/10/2026 sont inscrits dans ce plan (jalon Facturation, suite). Classeur Documents et Aperçu des documents : consigne du 07/12/2026 (`docs/consignes/criteres-documents.md`).
 
 Décisions du commandement (06/10/2026) :
 - En mode jour : barre haute claire, barre d'actions claire, fond neutre « lin » avec grain, feuille blanche. En mode nuit : sombres. Les couleurs de chemise de dossier ne changent pas.
@@ -432,7 +432,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 (consigne du 28/10/2026 : captures jour et nuit à 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440, sur le jeu de démonstration).
     - `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Classeur Documents** — § 4.2 n° 6 — critères validés par l'architecte le 07/12/2026 — après Tableau de bord, avant Aperçu des documents — détail : `docs/consignes/criteres-documents.md` ; maquette `design/maquettes/prototype-documents.html`
+- [ ] **Classeur Documents** — § 4.2 n° 6 — critères validés par l'architecte le 07/12/2026 — après Tableau de bord, avant Stabilisation du poste — détail : `docs/consignes/criteres-documents.md` ; maquette `design/maquettes/prototype-documents.html`
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/documents-classeur.mjs` → exit 0 (API, Postgres réel, puis app Tauri) :
       - **Intercalaire « Documents »** : intercalaire standard (identifiant `documents`), d'après la maquette : arborescence des sous-chemises à gauche (ordre du modèle, compteur de documents, corbeille en bas), contenu de la sous-chemise ouverte au centre (sous-chemises d'abord, puis documents ; tri par nom ou par date de modification), aperçu à droite (jalon suivant ; d'ici là, nom, format, taille, auteur et versions), fil d'emplacement cliquable, recherche dans le dossier (nom de document, emplacement affiché sous le nom), barre du bas « Nouvelle sous-chemise », « Importer », « Depuis un modèle ». `data-testid` stables.
@@ -449,7 +449,27 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - Non-régression : `node tests/recette/s6-documents.mjs`, `documents-arborescence.mjs`, `documents-suite.mjs`, `s7-classement.mjs` et `modeles-fusion.mjs` → exit 0.
     - `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm --filter @legal-os/poste lint:ci`, `node tests/recette/sans-bouchon.mjs` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Aperçu des documents** — § 4.2 n° 6, aperçu — critères validés par l'architecte le 07/12/2026 — après Classeur Documents, avant J12 — détail : `docs/consignes/criteres-documents.md`
+- [ ] **Stabilisation du poste** — critères validés par l'architecte le 08/12/2026 — après Classeur Documents, avant Aperçu des documents — détail : `docs/consignes/criteres-stabilisation-exploitation-durcissement.md`
+  - **Constats d'origine** : `connect_powersync` enchaîne connect, envoi manuel de la file en parallèle de l'acteur d'envoi du SDK, suppression dans `ps_updated_rows`, disconnect et connect ; elle est appelée par `initialSync.ts`, `App.tsx` et `recetteHooks.ts` (3 à 5 cycles dans les 30 premières secondes, pendant le téléchargement initial, là où le crash `0xC0000374` se produit) ; le connecteur garde le jeton d'accès du démarrage (TTL 900 s) et classe 401 en refus définitif ; la CSP n'autorise que localhost ; `document_cache.rs` accepte des chemins et des URL quelconques.
+  - **Critères d'acceptation (commandes)** :
+    - **Mesure de départ, avant toute modification** : 15 passes de `node tests/recette/j11-connexion-boites.mjs` sur le code actuel, tas pleine page activé sur l'exécutable du poste (`gflags /p /enable <exe> /full`, procédure dans `docs/journal/`). Nombre de crashs, piles complètes et clichés consignés dans `JOURNAL.md` (série A). Si une pile désigne un code tiers, le signalement PowerSync est complété avec cette pile, et sa phrase « calls connect on that database only » est corrigée.
+    - `node tests/recette/poste-synchro-unique.mjs` → exit 0 (app Tauri, instance de recette) :
+      - une seule synchro par processus : garde côté Rust (état géré par Tauri) et promesse unique côté JS ; cinq appels simultanés de `connect_powersync` laissent un seul client actif et aucun disconnect intermédiaire (compteur exposé en mode recette seulement) ;
+      - `connect_powersync` ne contient plus ni envoi manuel de la file, ni disconnect/connect de déblocage, ni écriture dans une table interne du SDK ;
+      - modifications faites hors ligne, poste fermé puis relancé : chacune arrive au serveur par l'envoi du SDK, une seule fois (compteur des requêtes côté API par entrée de file) ;
+      - réinitialisation de session : la synchro Rust est arrêtée et le clone détenu par le connecteur libéré avant la fermeture JS de la base ; une seule base ouverte sur le fichier ; la reconnexion suivante fonctionne.
+    - `node tests/recette/sans-tables-internes.mjs` → exit 0 : aucune écriture (`INSERT`, `UPDATE`, `DELETE`) dans une table `ps_*` dans `apps/poste/src`, `apps/poste/src-tauri/src` et `tests/recette`. Cette règle remplace la solution de la dette « `recetteHooks.ts` insère une entrée dans `ps_crud` » ; si le SDK ne journalise pas une écriture, le cas minimal est consigné dans `BLOCAGES.md` et signalé à PowerSync, sans contournement.
+    - `node tests/recette/poste-jeton-renouvele.mjs` → exit 0, instance réglée sur `JWT_ACCESS_TTL_SECS=60` :
+      - session de 20 minutes ; modifications à 0, 5 (hors ligne) et 18 minutes : toutes présentes sur le serveur, aucune consignée comme refusée ; une modification faite côté serveur à 19 minutes arrive sur le poste ;
+      - le jeton est renouvelé par le Rust, qui lit lui-même le jeton de rafraîchissement dans le trousseau ; `keyring_read_refresh` n'est plus une commande exposée à l'interface (vérifié par le test) ;
+      - 401 est une erreur transitoire : la file reste intacte ;
+      - jeton de rafraîchissement révoqué : la synchro s'arrête, l'écran de connexion s'affiche, la file locale est conservée et part après la reconnexion.
+    - Tests Rust du cache de documents → exit 0 : les commandes du cache prennent un identifiant de document (UUID validé), jamais un chemin ; le chemin est calculé en Rust, canonisé et vérifié sous `app_data_dir/cache/documents` ; le téléchargement et le dépôt n'acceptent que l'origine du stockage de l'instance connectée ; en-têtes limités à une liste fermée (`Content-Type`, `Content-MD5`, `x-amz-*`). Refus testés : `../`, chemin absolu, UUID invalide, lien symbolique qui sort du cache, URL d'une autre origine, en-tête hors liste.
+    - `node tests/recette/instance-distante-https.mjs` → exit 0 : build release du poste contre une instance servie en HTTPS sous un nom autre que localhost, certificat émis par une autorité installée pour l'essai dans le magasin de l'ordinateur (mkcert) ; parcours connexion, synchronisation initiale, modification, retour du serveur. CSP du build distribué : `connect-src 'self' ipc: http://ipc.localhost https:` ; les origines localhost seulement dans la configuration de développement. Aucune acceptation de certificat invalide dans le code.
+    - **Mesure d'arrivée, tas pleine page activé** : 15 passes de `j11-connexion-boites.mjs` et 15 passes de `poste-synchro-unique.mjs` (série B) → 0 crash sur 30. Résultats consignés dans `JOURNAL.md`, comparés à la série A et à la série 0.5.4 (5 crashs sur 15). Un crash dont la pile désigne un code tiers : `.mission/BLOQUEE` avec la pile et le signalement complété ; le jalon n'est pas validé. La dette « aucune distribution tant que le crash se reproduit » reste ouverte jusqu'à ce critère.
+    - `cargo clippy` sur les deux workspaces, `pnpm --filter @legal-os/poste lint:ci`, `node tests/recette/sans-bouchon.mjs`, `cargo deny` sur les deux workspaces → exit 0 ; non-régression : `j11-connexion-boites.mjs`, `conflits-poste-tauri.mjs`, `s5-sync-streams.mjs`, `documents-classeur.mjs` → exit 0 ; contrôleur VALIDÉ ; CI verte.
+
+- [ ] **Aperçu des documents** — § 4.2 n° 6, aperçu — critères validés par l'architecte le 07/12/2026 — après Stabilisation du poste, avant J12 — détail : `docs/consignes/criteres-documents.md`
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/documents-apercu.mjs` → exit 0 (API, Postgres réel, puis app Tauri), sur un jeu d'essai comportant au moins un fichier de chaque format ci-dessous :
       - **Aperçu natif dans le poste** : PDF (toutes les pages, navigation page par page ; moteur de rendu sous licence compatible, licence et version dans `docs/versions.md`, jamais d'AGPL) ; images JPEG, PNG, GIF, WebP ; HEIC converti par l'instance ; texte (TXT, Markdown affiché en texte), CSV affiché en tableau ; mails EML et MSG (en-têtes, corps, liste des pièces jointes).
@@ -484,6 +504,22 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
       - réservé à un administrateur et journalisé ; testé sur le jeu de 3 000 dossiers.
     - Contrôleur VALIDÉ ; CI verte.
 
+- [ ] **Exploitation de l'instance** — critères validés par l'architecte le 08/12/2026 — après J13, avant J14 — détail : `docs/consignes/criteres-stabilisation-exploitation-durcissement.md`
+  - **Constats d'origine** : un seul `docker-compose.yml` pour la démonstration et la production ; Postgres (5432) et l'API (8080) publiés sur toutes les interfaces ; Caddy en HTTP seul (`auto_https off`), administration sur `0.0.0.0:2019` ; greenmail et le simulateur de plateforme lancés en production ; `/docs` et `/openapi.json` publics ; même mot de passe pour le rôle de réplication et le compte applicatif ; aucune sauvegarde.
+  - **Critères d'acceptation (commandes)** :
+    - `node tests/recette/instance-production.mjs` → exit 0, sur la configuration de production (`docker compose config`) puis sur l'instance démarrée :
+      - production et démonstration séparées : `docker-compose.yml` (production) et un fichier de démonstration qui s'y ajoute (greenmail, simulateur, ports de mise au point) ; aucun service de démonstration dans la production ;
+      - seuls 80 et 443 publiés ; Postgres, API, PowerSync et Garage joignables seulement sur le réseau interne ;
+      - HTTPS automatique sur le nom de domaine saisi à l'installation, HTTP redirigé vers HTTPS, HSTS ; administration de Caddy désactivée ;
+      - `/docs` et `/openapi.json` non servis en production (404) ;
+      - un secret distinct par compte (applicatif, réplication, stockage), tous générés par `cargo xtask install`, qui refuse toute valeur par défaut ou publiée (solde le point ouvert « xtask install refuse défauts », test `install_production.rs` étendu).
+    - `node tests/recette/instance-sauvegarde.mjs` → exit 0 : sauvegarde nocturne conforme au cahier (`pg_dump` de la base du cabinet et copie des objets du stockage, chiffrées par `age` avec la clé publique du cabinet ; la clé privée n'est jamais sur l'instance et est remise à l'avocat à l'installation) ; rétention 7 quotidiennes, 4 hebdomadaires, 12 mensuelles ; destination locale, plus une copie vers un stockage compatible S3 choisi par le cabinet s'il est configuré (aucun hébergement central, invariant 4) ; une sauvegarde qui échoue est signalée.
+    - `node tests/recette/instance-restauration.mjs` → exit 0 : sur le jeu de 3 000 dossiers, sauvegarde, destruction des volumes, `cargo xtask restaurer <archive>` sur une instance vierge ; égalité des comptes par table, des empreintes de tous les objets, numérotation des factures continue ; un poste se connecte et se synchronise ; durée consignée dans `JOURNAL.md`. Un essai de restauration automatique tourne chaque mois sur l'instance et signale son échec.
+    - Surveillance : `/health` détaille base, PowerSync, stockage et date de la dernière sauvegarde réussie ; le poste affiche aux administrateurs une alerte si la dernière sauvegarde a plus de 26 heures ou si l'espace disque libre passe sous 10 % (test dans `instance-sauvegarde.mjs`). Journaux de l'API et des services à taille bornée (rotation), sans contenu de dossier ni identifiant.
+    - `cargo xtask mettre-a-jour` : sauvegarde préalable obligatoire, migrations, retour à la version précédente en cas d'échec ; testé dans `instance-restauration.mjs`.
+    - `docs/exploitation.md`, écrit pour l'avocat : installation, sauvegardes, restauration, garde de la clé privée, rotation des secrets, mise à jour.
+    - `cargo clippy --workspace --all-targets -- -D warnings`, `node tests/recette/sans-bouchon.mjs` → exit 0 ; contrôleur VALIDÉ ; CI verte.
+
 - [ ] **J14** — Mises à jour à chaud et distribution (S11, S14a) — critères validés par l'architecte le 04/10/2026
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/s11-maj.mjs` → exit 0 : une archive d'interface signée est appliquée ; elle déclare la plage de versions du binaire compatible ; une archive incompatible, falsifiée ou tronquée est refusée et la version précédente est conservée ; un échec revient à la version précédente ; clé privée de signature hors du dépôt (secret de CI), rotation documentée ; aucune mise à jour appliquée pendant une saisie.
@@ -491,6 +527,18 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - Contrôleur VALIDÉ ; CI verte.
 
 ---
+
+- [ ] **Durcissement du serveur** — critères validés par l'architecte le 08/12/2026 — après J14, avant J15 — détail : `docs/consignes/criteres-stabilisation-exploitation-durcissement.md`
+  - **Constats d'origine** : aucune limitation des tentatives de connexion ; un code TOTP peut être rejoué dans sa fenêtre ; `diligences.rs` (7 routes) et `instances.rs` (5 routes) ne contrôlent pas l'accès au dossier restreint ; six écritures à révision ne sont pas atomiques (`contacts::creer_coordonnee`, `factures::poser_irrecouvrable`, `factures::lever_irrecouvrable`, `instances::patch_chambre`, `instances::patch_instance`, `referentiel::valider_designation`) ; le moteur de messagerie accepte des boîtes sans chiffrement.
+  - **Critères d'acceptation (commandes)** :
+    - Tests d'intégration (Postgres réel) → exit 0 :
+      - **tentatives de connexion** : par compte et par adresse IP, délai croissant après 5 échecs, jusqu'à 15 minutes ; même réponse, en contenu et en durée, que le compte existe ou non ; chaque blocage journalisé ;
+      - **TOTP** : le dernier pas accepté est enregistré par utilisateur ; un code déjà utilisé est refusé, même dans sa fenêtre ; fenêtre de ± 1 pas ;
+      - **accès aux dossiers restreints** : un contrôle unique, appelé par toute route qui lit ou écrit un élément rattaché à un dossier ; test exhaustif dont la liste des routes est lue dans `openapi.json`, jamais écrite à la main : pour chacune, un utilisateur hors du groupe d'un dossier restreint reçoit 404 (règle 404/403 existante) ; une route nouvelle non couverte fait échouer le test ; diligences et instances corrigées ;
+      - **révisions atomiques** : chaque écriture à révision se fait dans une seule transaction et n'incrémente la révision qu'une fois par requête ; pour chacune des six fonctions, deux requêtes simultanées sur la même révision de base : l'une passe, l'autre reçoit 409, révision finale = base + 1 ;
+      - **messagerie** : l'API refuse une boîte IMAP sans TLS ou un SMTP « aucun » hors `LEGALOS_MODE=development`, avec un message en français.
+    - Non-régression : `node tests/recette/annuaire-droits-poste.mjs`, `dossiers-contacts-conflits.mjs`, `oauth-messagerie.mjs`, `j2-openapi-powersync-auth.mjs` → exit 0.
+    - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny` sur les deux workspaces, `node tests/recette/sans-bouchon.mjs` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
 ## Phase 4 — Durcissement et recette
 
