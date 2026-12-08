@@ -146,7 +146,13 @@ try {
   }
   ok("app Tauri : Facturation s'ouvre sur Tableau de bord avec KPI et mention");
 } finally {
-  child.kill();
+  // Windows : child.kill() ne tue que le shell parent et laisse legal-os-poste.
+  spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  try {
+    child.kill();
+  } catch {
+    /* ignore */
+  }
   session.fermer();
 }
 
