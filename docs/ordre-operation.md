@@ -171,6 +171,7 @@ Tant que ce n'est pas le cas : ne jamais conclure, ne jamais demander « voulez-
 - L'état d'une CI se lit par une commande à chaque fois (`gh run view <id> --json status,conclusion,jobs`, ou l'API GitHub), jamais de mémoire ni d'un résultat antérieur.
 - Attendre une CI = commande bloquante (`gh run watch <id> --exit-status`), jamais un arrêt : chaque arrêt relance l'agent par le hook.
 - Deux relances consécutives sans commande exécutée ni commit : consigner l'incident dans `JOURNAL.md` et créer `.mission/STOP`.
+- Quand le travail attend un événement que l'agent ne maîtrise pas (décision du commandement ou de l'architecte, panne d'un service externe, contrôleur interrompu deux fois), et qu'aucun autre travail utile ne reste dans le jalon en cours : créer `.mission/BLOQUEE` avec le motif, l'événement attendu et la commande qui permettra de reprendre, puis s'arrêter. Ne jamais laisser des relances vides aboutir à `STOP`. Un contrôleur interrompu sans verdict est relancé une fois avant d'appliquer cette règle.
 
 ## 5. Invariants (règles d'engagement, non négociables)
 
