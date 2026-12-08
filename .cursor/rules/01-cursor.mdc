@@ -8,6 +8,7 @@ alwaysApply: true
 Ces lignes ne valent que sous Cursor, où le hook `continuer.mjs` relance l'agent à chaque arrêt. Elles n'ont pas d'équivalent dans `.claude/rules/` : Claude Code n'a aucun hook d'arrêt.
 
 - **Attente d'une CI** : jamais un arrêt, chaque arrêt relance l'agent par le hook. Attendre = `gh run watch <id> --exit-status`.
+- **Attente d'un sous-agent** : jamais un arrêt ni un `.mission/STOP` pendant qu'il tourne ; l'attente n'est pas une relance vide. Un sous-agent interrompu sans compte rendu est relancé une fois avant `.mission/BLOQUEE` (ordre d'opération § 4.7).
 - **Deux relances consécutives sans commande exécutée ni commit** : consigner l'incident dans `JOURNAL.md` et créer `.mission/STOP`.
 - **`.mission/STOP`** : si le fichier existe, terminer l'action en cours proprement, mettre à jour `JOURNAL.md` et s'arrêter.
 - **`.mission/BLOQUEE`** : quand le prochain jalon attend une décision du commandement ou de l'architecte et qu'aucun travail utile ne reste, créer ce fichier avec le motif et le blocage concerné (plutôt que de laisser les relances vides aboutir à STOP). Si le fichier existe, s'arrêter proprement comme pour STOP.

@@ -109,7 +109,10 @@ pub struct OctetsFichier {
 pub fn lire_octets_chemin(chemin: String) -> Result<OctetsFichier, String> {
     let path = PathBuf::from(&chemin);
     if !path.is_file() {
-        return Err("ce chemin n'est pas un fichier (les dossiers glissés ne sont pas encore importés)".to_owned());
+        return Err(
+            "ce chemin n'est pas un fichier (les dossiers glissés ne sont pas encore importés)"
+                .to_owned(),
+        );
     }
     let nom = path
         .file_name()
