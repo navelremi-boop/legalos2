@@ -24,6 +24,7 @@ import { PanneauReferentiel } from "@/reglages/PanneauReferentiel";
 import { lireMonProfil } from "@/identite/profilApi";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { ReglagesMessagerie, type DemonstrationMessagerie } from "@/messagerie/ReglagesMessagerie";
+import { PanneauModelesArborescence } from "@/documents/PanneauModelesArborescence";
 import { PanneauModeles } from "@/modeles/PanneauModeles";
 import { ConstructeurReference } from "@/screens/ConstructeurReference";
 import { PanneauQualites, type QualiteReglage } from "@/screens/PanneauQualites";
@@ -408,6 +409,9 @@ export function Reglages({
           </form>
 
           {sectionOuverte === "modeles" ? <PanneauModeles /> : null}
+          {sectionOuverte === "modeles-arborescence" ? (
+            <PanneauModelesArborescence horsLigne={horsLigne} />
+          ) : null}
           <section id="reglages-reference" className="space-y-3" hidden={sectionOuverte !== "reference"}>
             <h2 className="feuille-titre">
               {fr("Référence des dossiers")}

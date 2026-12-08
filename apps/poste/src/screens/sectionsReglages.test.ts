@@ -25,6 +25,7 @@ describe("sections des réglages", () => {
       "apparence",
       "reference",
       "modeles",
+      "modeles-arborescence",
       "qualites",
     ]) {
       assert.equal(ids.includes(present), true, present);
@@ -33,7 +34,7 @@ describe("sections des réglages", () => {
 
   it("masque Utilisateurs et l'identité du cabinet à un collaborateur, les affiche à un administrateur ou tant que le rôle est inconnu", () => {
     const ids = (administrateur: boolean | null) => sectionsVisibles(administrateur).map((section) => section.id);
-    for (const reservee of ["utilisateurs", "identite-cabinet", "referentiel"]) {
+    for (const reservee of ["utilisateurs", "identite-cabinet", "referentiel", "modeles-arborescence"]) {
       assert.equal(ids(false).includes(reservee), false, reservee);
       assert.equal(ids(true).includes(reservee), true, reservee);
       assert.equal(ids(null).includes(reservee), true, reservee);

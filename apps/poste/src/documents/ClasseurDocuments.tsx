@@ -57,6 +57,7 @@ import {
   importerPlusieursFichiers,
   lireFichiersDepuisChemins,
 } from "@/documents/importerDocuments";
+import { appliquerModeleArborescence } from "@/documents/modelesArborescenceApi";
 import { ouvrirDocument } from "@/documents/ouvrirDocument";
 import { fr } from "@/lib/fr";
 import { formatDateActe, formatDateCourte } from "@/lib/format";
@@ -183,6 +184,12 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   const corbeille = useMemo(() => elementsCorbeille(jeu), [jeu]);
   const nbCorbeille = corbeille.repertoires.length + corbeille.documents.length;
+  const classeurVide = useMemo(
+    () =>
+      jeu.repertoires.every((r) => r.supprime_le !== null) &&
+      jeu.documents.every((d) => d.supprime_le !== null),
+    [jeu.documents, jeu.repertoires],
+  );
 
   const parentPourContenu =
     selection.kind === "corbeille"
@@ -1289,10 +1296,27 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           type="button"
           className="classeur-dock__btn"
           data-testid="documents-modele"
-          disabled
+          disabled={!classeurVide || selection.kind === "corbeille" || enRecherche}
           title={fr(
-            "Application d'un modèle d'arborescence à un classeur vide : disponible après l'écran Réglages des modèles",
+            classeurVide
+              ? "Appliquer le modèle d'arborescence du type de ce dossier"
+              : "Disponible seulement si le classeur est vide",
           )}
+          onClick={() => {
+            if (!classeurVide) return;
+            void appliquerModeleArborescence(dossierId).then((resultat) => {
+              if (!resultat.ok) {
+                setMessage(resultat.message);
+                return;
+              }
+              setMessage(
+                resultat.repertoiresCrees === 0
+                  ? "Le modèle était déjà appliqué."
+                  : `Modèle appliqué : ${String(resultat.repertoiresCrees)} sous-chemise(s).`,
+              );
+              recharger();
+            });
+          }}
         >
           <IconFileDescription size={15} stroke={1.7} aria-hidden />
           {fr("Depuis un modèle")}

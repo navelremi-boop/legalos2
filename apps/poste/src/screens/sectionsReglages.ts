@@ -23,6 +23,12 @@ export const SECTIONS_REGLAGES: readonly SectionReglages[] = [
   },
   { id: "messagerie", titre: "Messagerie", disponible: true },
   { id: "modeles", titre: "Modèles de documents", disponible: true },
+  {
+    id: "modeles-arborescence",
+    titre: "Modèles d'arborescence",
+    disponible: true,
+    administrateurs: true,
+  },
   { id: "qualites", titre: "Qualités", disponible: true },
   { id: "taux", titre: "Taux et facturation", disponible: false },
   { id: "postes", titre: "Postes et sécurité", disponible: false },
