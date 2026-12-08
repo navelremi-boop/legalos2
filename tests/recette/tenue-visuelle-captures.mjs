@@ -120,6 +120,30 @@ const ECRANS = [
     testid: "ecran-facturation",
     facturation: "tableau",
   },
+  {
+    id: "dossier-documents",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    documents: "arbre",
+  },
+  {
+    id: "dossier-documents-creation",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    documents: "creation",
+  },
+  {
+    id: "dossier-documents-corbeille",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    documents: "corbeille",
+  },
+  {
+    id: "reglages-modeles-arborescence",
+    menu: "menu-reglages",
+    section: "reglages-section-modeles-arborescence",
+    testid: "reglages-modeles-arborescence",
+  },
 ];
 
 /** Registre fictif : SIREN fictif de la forme 1000000xx, sans rapport avec une entreprise réelle. */
@@ -308,7 +332,39 @@ async function aller(ecran) {
   if (ecran.instances) await etapeInstances();
   if (ecran.diligences) await etapeDiligences(ecran.diligences);
   if (ecran.facturation) await etapeFacturation(ecran.facturation);
+  if (ecran.documents) await etapeDocuments(ecran.documents);
   await sleep(300);
+}
+
+/** Intercalaire Documents du dossier Tenue (arbre, saisie, corbeille). */
+async function etapeDocuments(mode) {
+  await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
+  await evaluate(
+    send,
+    `(() => {
+      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
+      const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
+      (tenue ?? lignes[0])?.click();
+      return true;
+    })()`,
+  );
+  await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
+  await evaluate(send, `document.querySelector("[data-testid=intercalaire-documents]")?.click(); true`);
+  await attendre("arbre documents", `Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
+  if (mode === "creation") {
+    await evaluate(send, `document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click(); true`);
+    await attendre("saisie sous-chemise", `Boolean(document.querySelector("[data-testid=documents-creation] input"))`);
+  }
+  if (mode === "corbeille") {
+    await evaluate(
+      send,
+      `document.querySelector("[data-testid=documents-corbeille] button")?.click() || document.querySelector("[data-testid=documents-corbeille]")?.click(); true`,
+    );
+    await attendre(
+      "corbeille active",
+      `document.querySelector("[data-testid=documents-corbeille]")?.getAttribute("aria-selected") === "true"`,
+    );
+  }
 }
 
 async function etapeFacturation(onglet) {

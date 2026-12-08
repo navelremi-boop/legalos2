@@ -408,6 +408,31 @@ pub async fn creer_document(
         .begin()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return depot(&state, body.id, 1).await.map(Json);
+    }
+    let deja = sqlx::query_as::<_, (Uuid,)>(
+        "SELECT id FROM documents WHERE id = $1 AND cabinet_id = $2",
+    )
+    .bind(body.id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture document"))?;
+    if deja.is_some() {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return depot(&state, body.id, 1).await.map(Json);
+    }
     verifier_nom_libre_sous_chemise(
         &mut tx,
         claims.cabinet_id,
@@ -415,7 +440,7 @@ pub async fn creer_document(
         body.repertoire_id,
         nom,
         None,
-        None,
+        Some(body.id),
     )
     .await?;
     let insere = sqlx::query(
@@ -442,7 +467,7 @@ pub async fn creer_document(
     .await
     .map_err(|_| ApiError::internal("création document"))?;
     if insere.rows_affected() == 0 {
-        let deja = sqlx::query_as::<_, (Uuid,)>(
+        let present = sqlx::query_as::<_, (Uuid,)>(
             "SELECT id FROM documents WHERE id = $1 AND cabinet_id = $2",
         )
         .bind(body.id)
@@ -454,7 +479,7 @@ pub async fn creer_document(
         )
         .await
         .map_err(|_| ApiError::internal("lecture document"))?;
-        if deja.is_none() {
+        if present.is_none() {
             return Err(ApiError::not_found("Dossier introuvable"));
         }
     }

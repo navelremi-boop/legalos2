@@ -365,7 +365,7 @@ try {
 
   await session.evaluate(
     a.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Pi[eè]ces/u.test((b.textContent || "").trim())) || null)?.click()`,
+    `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
   );
   const debutArb = Date.now();
   let arb = false;
@@ -562,7 +562,7 @@ try {
   await sleep(800);
   await session.evaluate(
     b.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Pi[eè]ces/u.test((b.textContent || "").trim())) || null)?.click()`,
+    `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
   );
   await sleep(500);
   await session.evaluate(
@@ -628,7 +628,7 @@ try {
   // Recharger UI A pour signal divergence
   await session.evaluate(
     a.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Pi[eè]ces/u.test((b.textContent || "").trim())) || null)?.click()`,
+    `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
   );
   const debutDiv = Date.now();
   let div = false;
