@@ -7,6 +7,7 @@ import { champsCapitalFusion } from "@/modeles/champsFusionCapital";
 import { champsInstancesFusion } from "@/modeles/champsFusionInstances";
 import { lireCapitalLocal } from "@/contacts/lireCapital";
 import { aujourdhuiParis } from "@/lib/jourParis";
+import { chargerClasseur, nomLibreAvecSuffixe } from "@/documents/classeurDonnees";
 import { DepotDiffere, empreinteSha256, verserDocument } from "@/modeles/depotCabinet";
 import {
   balisesResiduelles,
@@ -181,14 +182,18 @@ export async function produireDocument(
   const modele = lireModele(stock, cabinetId, genre);
   const octets = fusionnerDocx(modele, donnees);
   const documentId = crypto.randomUUID();
-  const nom = `${NOMS[genre]}.docx`;
+  const repertoireId = await destinationParRegle(dossierId, "fusion");
+  const jeu = await chargerClasseur(dossierId);
+  const nom = nomLibreAvecSuffixe(`${NOMS[genre]}.docx`, repertoireId, {
+    repertoires: jeu.repertoires,
+    documents: jeu.documents,
+  });
   const empreinte = await empreinteSha256(octets);
   const chemin = await invoke<string>("ecrire_cache_document", {
     documentId,
     nomFichier: nom,
     octets: Array.from(octets),
   });
-  const repertoireId = await destinationParRegle(dossierId, "fusion");
   const enAttente = await verserOuDifferer(
     stock,
     { documentId, dossierId, nom, empreinte, chemin, repertoireId },
