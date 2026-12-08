@@ -12,11 +12,12 @@ import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/d
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-// Ne pas hériter d'un LEGALOS_INSTANCE_URL de recette Tauri (ex. 8188) si l'instance locale est 8088.
+// Instance locale (8088) : migrations classeur. Ne pas hériter d'un 8188 de recette démo.
 const instance =
   process.env.LEGALOS_CLASSEUR_INSTANCE_URL ??
   process.env.LEGALOS_INSTANCE_URL ??
   "http://127.0.0.1:8088";
+process.env.LEGALOS_INSTANCE_URL = instance;
 const api = `${instance}/api`;
 
 function fail(message) {
@@ -163,6 +164,7 @@ const restaurer = await json(`/repertoires/${cycleEnfant}/restaurer`, jeton, "PO
 if (restaurer.status !== 200) fail(`restaurer → ${restaurer.status} ${restaurer.texte.slice(0, 160)}`);
 ok("restauration corbeille");
 
+const nomModeleAjout = `Sous-chemise recette ${randomUUID().slice(0, 8)}`;
 const patchModele = await json(`/modeles-arborescence/${contentieux.id}`, jeton, "PATCH", {
   idempotence_cle: randomUUID(),
   operations: [
@@ -170,7 +172,7 @@ const patchModele = await json(`/modeles-arborescence/${contentieux.id}`, jeton,
       action: "ajouter",
       id: randomUUID(),
       parent_id: null,
-      nom: "Sous-chemise recette",
+      nom: nomModeleAjout,
       ordre: 99,
     },
   ],
@@ -214,22 +216,26 @@ if (process.env.LEGALOS_SKIP_TAURI === "1") {
   process.exit(0);
 }
 
-const session = creerSession("documents-classeur");
 process.env.CARGO_BUILD_JOBS = process.env.CARGO_BUILD_JOBS ?? "1";
-process.env.LEGALOS_INSTANCE_URL ??= instance;
+const session = creerSession("documents-classeur");
 session.resetPostes(["dc"]);
-const poste = session.startApp("dc", "9371", "dev");
+const { child, page } = await session.ouvrirPoste("dc", "9372", {
+  email: demoEmail,
+  password: demoPassword,
+  secret: totpSecretB32,
+  nomAppareil: `Classeur ${session.marque}`,
+  mode: "dev",
+});
+
+async function evaluate(expression) {
+  return session.evaluate(page.send, expression);
+}
 
 try {
-  await session.waitCdp(poste);
-  const cdp = await session.connectCdp(poste.port);
-  await session.login(cdp.send, demoEmail, demoPassword, totpSecretB32, `Classeur ${session.marque}`);
-
   const debutSync = Date.now();
   let syncOk = false;
   while (Date.now() - debutSync < 90_000) {
-    const n = await session.evaluate(
-      cdp.send,
+    const n = await evaluate(
       `(async () => {
         const docs = await window.__legalosRecette.lireSqlite(
           "SELECT COUNT(*) AS n FROM dossiers WHERE id = ?",
@@ -246,8 +252,7 @@ try {
   }
   if (!syncOk) fail("dossier absents du SQLite poste");
 
-  await session.evaluate(
-    cdp.send,
+  await evaluate(
     `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
   );
   await sleep(600);
@@ -255,8 +260,7 @@ try {
   const debutListe = Date.now();
   let ouvert = false;
   while (Date.now() - debutListe < 60_000) {
-    const click = await session.evaluate(
-      cdp.send,
+    const click = await evaluate(
       `(() => {
         const b = document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)});
         if (!b) return false;
@@ -273,21 +277,21 @@ try {
   if (!ouvert) fail("impossible d'ouvrir le dossier dans la liste");
 
   await sleep(800);
-  await session.evaluate(
-    cdp.send,
-    `document.querySelector('[data-testid=intercalaire-documents], [data-intercalaire="documents"], button[aria-controls*="documents"]')?.click()
-      || [...document.querySelectorAll("button")].find((b) => /Documents/u.test(b.textContent || ""))?.click()`,
+  const docsTab = await evaluate(
+    `(() => {
+      const b = document.querySelector("[data-testid=intercalaire-documents]");
+      if (!b) return false;
+      b.click();
+      return true;
+    })()`,
   );
+  if (!docsTab) fail("onglet intercalaire Documents introuvable");
   await sleep(1_200);
 
-  const arbre = await session.evaluate(
-    cdp.send,
-    `Boolean(document.querySelector("[data-testid=documents-arbre]"))`,
-  );
+  const arbre = await evaluate(`Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
   if (!arbre) fail("intercalaire Documents : arbre absent");
 
-  const dock = await session.evaluate(
-    cdp.send,
+  const dock = await evaluate(
     `({
       nv: Boolean(document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")),
       imp: Boolean(document.querySelector("[data-testid=documents-importer]")),
@@ -300,37 +304,42 @@ try {
   }
   ok("intercalaire Documents (arbre + dock)");
 
-  await session.evaluate(
-    cdp.send,
-    `document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click()`,
-  );
-  await sleep(400);
-  await session.evaluate(
-    cdp.send,
+  await evaluate(`document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click()`);
+  await sleep(500);
+  const saisieOk = await evaluate(
     `(() => {
-      const input = document.querySelector("[data-testid=documents-creation] input, .classeur-arbre input, input[aria-label*='sous-chemise' i]");
+      const input = document.querySelector("[data-testid=documents-creation] input");
       if (!input) return false;
-      input.focus();
-      input.value = "Sous-chemise recette UI";
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "Sous-chemise recette UI");
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       return true;
     })()`,
   );
-  await sleep(1_500);
+  if (!saisieOk) fail("saisie nouvelle sous-chemise absente");
+  await sleep(2_000);
+  const creee = await evaluate(
+    `([...document.querySelectorAll("[data-testid=repertoire]")].some((el) => (el.textContent || "").includes("Sous-chemise recette UI")))`,
+  );
+  if (!creee) fail("sous-chemise créée absente de l'arbre");
+  ok("création sous-chemise depuis le dock");
 
-  await session.evaluate(
-    cdp.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Réglages$/u.test((b.textContent || "").trim())) || null)?.click()`,
+  await evaluate(`document.querySelector("[data-testid=menu-compte]")?.click()`);
+  await sleep(400);
+  const menuReglages = await evaluate(
+    `Boolean(document.querySelector("[data-testid=menu-reglages]"))`,
   );
-  await sleep(600);
-  await session.evaluate(
-    cdp.send,
-    `document.querySelector("[data-testid=reglages-section-modeles-arborescence]")?.click()`,
+  if (!menuReglages) fail("entrée Réglages du menu compte absente");
+  await evaluate(`document.querySelector("[data-testid=menu-reglages]")?.click()`);
+  await sleep(800);
+  const section = await evaluate(
+    `Boolean(document.querySelector("[data-testid=reglages-section-modeles-arborescence]"))`,
   );
+  if (!section) fail("section Modèles d'arborescence absente (droits admin ?)");
+  await evaluate(`document.querySelector("[data-testid=reglages-section-modeles-arborescence]")?.click()`);
   await sleep(1_200);
-  const panneau = await session.evaluate(
-    cdp.send,
+  const panneau = await evaluate(
     `Boolean(document.querySelector("[data-testid=reglages-modeles-arborescence]"))`,
   );
   if (!panneau) fail("Réglages modèles d'arborescence absents");
@@ -338,10 +347,11 @@ try {
 
   console.log("documents-classeur: OK");
 } finally {
-  session.killApp?.(poste);
+  await session.stopApp(child);
   try {
-    poste?.kill?.();
+    page?.ws?.close();
   } catch {
-    /* ignore */
+    /* déjà fermé */
   }
+  session.fermer();
 }

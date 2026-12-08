@@ -876,3 +876,12 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : plan lots 08/12 ; Attendre sous-agent ; modeles UI ; import/destinations. En cours : Classeur (recette Tauri, captures, controleur). Prochaine action : documents-classeur Tauri + tenue ; CI 8fe99fc ; non-regression s6/s7/modeles-fusion. Points ouverts : xtask install defauts (avant J15) ; B22.
 
+
+## Incident — relances sans travail
+
+08/12/2026 18:18 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. .mission/STOP créé (ordre d'opération § 4.7).
+
+2026-12-08 — Reprise mission (STOP 18:18 levé). Tip `877b2da` CI 7/7. Classeur : finaliser recette Tauri `documents-classeur.mjs`, captures, non-régression, contrôleur.
+
+**État de session.** Fait : plan lots 08/12 ; modeles UI ; import/destinations ; recette API. En cours : Classeur Documents (Tauri + captures). Prochaine action : `node tests/recette/documents-classeur.mjs` ; non-régression ; tenue ; contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.
+2026-12-08 — Classeur : documents-classeur.mjs exit 0 (API+Tauri). Cause coque absente : PSYNC_S2305 (1015 buckets, 44 groupes orphelins pour demo) ; prune local groupe_acces_membres sans dossier restreint (44→1). Recette : ouvrirPoste, port 9372, menu-compte→Réglages modèles.
