@@ -885,3 +885,4 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : plan lots 08/12 ; modeles UI ; import/destinations ; recette API. En cours : Classeur Documents (Tauri + captures). Prochaine action : `node tests/recette/documents-classeur.mjs` ; non-régression ; tenue ; contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.
 2026-12-08 — Classeur : documents-classeur.mjs exit 0 (API+Tauri). Cause coque absente : PSYNC_S2305 (1015 buckets, 44 groupes orphelins pour demo) ; prune local groupe_acces_membres sans dossier restreint (44→1). Recette : ouvrirPoste, port 9372, menu-compte→Réglages modèles.
+2026-12-08 — Classeur : s6-documents exit 0 après fix idempotence creer_document ; tenue-visuelle-captures (4 écrans Documents/modèles × 2 thèmes × 3 tailles) exit 0 ; 24 PNG sous design/captures/tenue/.
