@@ -795,7 +795,7 @@ async function main() {
     const standards = await evaluate(
       a.send,
       `(() => {
-        const ids = ["chrono","procedure","pieces","mails","factures"];
+        const ids = ["chrono","procedure","documents","mails","diligences","factures"];
         return ids.map((id) => {
           const btn = document.querySelector("[data-testid=intercalaire-" + id + "]");
           const croix = document.querySelector("[data-testid=intercalaire-retirer-" + id + "]");

@@ -20,7 +20,7 @@ import {
   renommerIntercalaire,
   retirerIntercalaire,
 } from "@/dossiers/ecrireIntercalaire";
-import { ArborescencePieces } from "@/documents/ArborescencePieces";
+import { ClasseurDocuments } from "@/documents/ClasseurDocuments";
 import { PanneauConvention } from "@/conventions/PanneauConvention";
 import { CompleterDossier } from "@/dossiers/CompleterDossier";
 import { IntervenantsDossier } from "@/dossiers/IntervenantsDossier";
@@ -298,8 +298,8 @@ export function DossierOuvert({
   const titreStandard =
     intercalaire === "procedure"
       ? "Procédure"
-      : intercalaire === "pieces"
-        ? "Pièces"
+      : intercalaire === "documents"
+        ? "Documents"
         : intercalaire === "mails"
           ? "Mails"
           : intercalaire === "diligences"
@@ -467,8 +467,8 @@ export function DossierOuvert({
                 {fr("Rattacher une note")}
               </button>
             </div>
-          ) : intercalaire === "pieces" ? (
-            <ArborescencePieces dossierId={dossier.id} />
+          ) : intercalaire === "documents" ? (
+            <ClasseurDocuments key={dossier.id} dossierId={dossier.id} />
           ) : intercalaire === "diligences" ? (
             <IntercalaireDiligences
               dossierId={dossier.id}
@@ -510,18 +510,20 @@ export function DossierOuvert({
         />
       </div>
 
-      <BarreActions
-        actions={[
-          { id: "nouveau-mail", label: "Nouveau mail", primaire: true, onClick: onNouveauMail },
-          { id: "saisir-temps", label: "Saisir du temps", raccourci: "T", onClick: onSaisirTemps },
-          { id: "facturer", label: "Facturer", onClick: onFacturer },
-          {
-            id: "calculer-delai",
-            label: "Calculer un délai",
-            onClick: onCalculerDelai,
-          },
-        ]}
-      />
+      {intercalaire === "documents" ? null : (
+        <BarreActions
+          actions={[
+            { id: "nouveau-mail", label: "Nouveau mail", primaire: true, onClick: onNouveauMail },
+            { id: "saisir-temps", label: "Saisir du temps", raccourci: "T", onClick: onSaisirTemps },
+            { id: "facturer", label: "Facturer", onClick: onFacturer },
+            {
+              id: "calculer-delai",
+              label: "Calculer un délai",
+              onClick: onCalculerDelai,
+            },
+          ]}
+        />
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { fr } from "@/lib/fr";
 export type IntercalaireStandardId =
   | "chrono"
   | "procedure"
-  | "pieces"
+  | "documents"
   | "mails"
   | "diligences"
   | "factures";
@@ -23,7 +23,7 @@ export type IntercalaireItem = {
 export const INTERCALAIRES_STANDARDS: IntercalaireItem[] = [
   { id: "chrono", label: "Chrono", compteur: 0 },
   { id: "procedure", label: "Procédure", compteur: 0 },
-  { id: "pieces", label: "Pièces", compteur: 0 },
+  { id: "documents", label: "Documents", compteur: 0 },
   { id: "mails", label: "Mails", compteur: 0 },
   { id: "diligences", label: "Diligences", compteur: 0 },
   { id: "factures", label: "Factures", compteur: 0 },
