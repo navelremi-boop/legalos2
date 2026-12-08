@@ -849,3 +849,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur Documents, tranche 1 : migration 085 (ordre, soft-delete, cycle profond, refuse DELETE) ; sync AppSchema ; API validations nom/ordre/descendance (répertoires et documents) ; tests arborescence 4/4 ; clippy OK.
 
 **État de session.** Fait : Tableau de bord VALIDÉ ; tranche 1 classeur. En cours : Classeur Documents. Prochaine action : commit/push tranche 1, CI ; puis intercalaire UI / corbeille / modèles / import.
+
+2026-12-08 — Classeur Documents, tranche UI : intercalaire `documents`, `ClasseurDocuments` 3 volets, création/renommage API, tests 13/13 ; rustfmt `0fa3f2a` ; UI `535477a`.
+
+**État de session.** Fait : TDB VALIDÉ ; classeur migration+API+UI. En cours : Classeur Documents. Prochaine action : CI `535477a` ; corbeille API + modèles arborescence + import DnD ; recette `documents-classeur.mjs`. Points ouverts : xtask install défauts (avant J15) ; B22.
