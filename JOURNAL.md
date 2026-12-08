@@ -887,3 +887,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur : documents-classeur.mjs exit 0 (API+Tauri). Cause coque absente : PSYNC_S2305 (1015 buckets, 44 groupes orphelins pour demo) ; prune local groupe_acces_membres sans dossier restreint (44→1). Recette : ouvrirPoste, port 9372, menu-compte→Réglages modèles.
 2026-12-08 — Classeur : s6-documents exit 0 après fix idempotence creer_document ; tenue-visuelle-captures (4 écrans Documents/modèles × 2 thèmes × 3 tailles) exit 0 ; 24 PNG sous design/captures/tenue/.
 2026-12-08 — Classeur : documents-suite exit 0 (recherche contenu + sélecteurs intercalaire Documents) ; s6/s7 exit 0 ; captures 24 PNG.
+2026-12-08 — Classeur : modeles-fusion exit 0 (suffixe nom) ; clippy -D warnings exit 0 ; sans-bouchon exit 0 ; CI 656b89a 7/7 ; tip edb6369 en watch ; controleur Classeur lancé.
+2026-12-08 — Classeur : documents-classeur exit 0 avec mesure perf — ouverture intercalaire 2000 documents / 200 sous-chemises en 28 ms (seuil 500 ms).

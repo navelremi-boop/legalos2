@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
-import { creerSession, sleep } from "./lib/poste-session.mjs";
+import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 // Instance locale (8088) : migrations classeur. Ne pas hériter d'un 8188 de recette démo.
@@ -344,6 +344,86 @@ try {
   );
   if (!panneau) fail("Réglages modèles d'arborescence absents");
   ok("Réglages modèles d'arborescence");
+
+  // Performance : 200 sous-chemises + 2 000 documents, ouverture intercalaire < 500 ms.
+  const perfDossier = randomUUID();
+  const creePerf = await json("/dossiers", jeton, "POST", {
+    id: perfDossier,
+    idempotence_cle: `${perfDossier}:dossier`,
+    nom: "Dossier perf classeur",
+    chemise: "kraft",
+    juridiction: "TJ de Lyon",
+    numero_rg: `RG${String(Date.now() + 9).slice(-6)}`,
+    restreint: false,
+    type_dossier: "conseil",
+  });
+  if (creePerf.status !== 200 && creePerf.status !== 201) {
+    fail(`POST dossier perf → ${creePerf.status}`);
+  }
+  await sqlServeur(
+    `DO $$
+    DECLARE
+      i int;
+      rid uuid;
+      did uuid := '${perfDossier}'::uuid;
+      cid uuid;
+    BEGIN
+      SELECT cabinet_id INTO cid FROM dossiers WHERE id = did;
+      FOR i IN 1..200 LOOP
+        rid := gen_random_uuid();
+        INSERT INTO repertoires (id, cabinet_id, dossier_id, parent_id, nom, ordre, visibilite, dossier_texte, revision)
+        SELECT rid, cid, did, NULL, 'Perf-' || i::text, i, d.visibilite, did::text, 1
+        FROM dossiers d WHERE d.id = did
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO documents (id, cabinet_id, dossier_id, nom, repertoire_id, revision, visibilite, dossier_texte)
+        SELECT gen_random_uuid(), cid, did, 'doc-' || i::text || '-' || j::text || '.txt', rid, 1, d.visibilite, did::text
+        FROM dossiers d, generate_series(1, 10) AS j
+        WHERE d.id = did;
+      END LOOP;
+    END $$;`,
+  );
+  ok("jeu perf 200×10 documents injecté");
+
+  await evaluate(
+    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
+  );
+  await sleep(600);
+  const debutPerfSync = Date.now();
+  let perfSync = false;
+  while (Date.now() - debutPerfSync < 180_000) {
+    const n = await evaluate(
+      `(async () => {
+        const docs = await window.__legalosRecette.lireSqlite(
+          "SELECT COUNT(*) AS n FROM documents WHERE dossier_id = ?",
+          [${JSON.stringify(perfDossier)}],
+        );
+        return Number(docs?.[0]?.n ?? 0);
+      })()`,
+    );
+    if (Number(n) >= 2000) {
+      perfSync = true;
+      break;
+    }
+    await sleep(1_000);
+  }
+  if (!perfSync) fail("sync perf : moins de 2000 documents locaux");
+
+  await evaluate(
+    `document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${perfDossier}"]`)})?.click()`,
+  );
+  await sleep(800);
+  const debutOuverture = Date.now();
+  await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
+  let ouvertPerf = false;
+  while (Date.now() - debutOuverture < 5_000) {
+    ouvertPerf = await evaluate(`Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
+    if (ouvertPerf) break;
+    await sleep(16);
+  }
+  const msOuverture = Date.now() - debutOuverture;
+  if (!ouvertPerf) fail("intercalaire perf : arbre absent");
+  if (msOuverture >= 500) fail(`ouverture intercalaire perf ${msOuverture} ms (≥ 500)`);
+  ok(`ouverture intercalaire 2000 docs en ${msOuverture} ms`);
 
   console.log("documents-classeur: OK");
 } finally {
