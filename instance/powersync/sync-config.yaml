@@ -60,14 +60,14 @@ streams:
   repertoires_publics:
     auto_subscribe: true
     query: |
-      SELECT repertoires.id, repertoires.cabinet_id, repertoires.dossier_id, repertoires.parent_id, repertoires.nom, repertoires.visibilite, repertoires.revision, repertoires.cree_le::text AS cree_le
+      SELECT repertoires.id, repertoires.cabinet_id, repertoires.dossier_id, repertoires.parent_id, repertoires.nom, repertoires.ordre, repertoires.supprime_le::text AS supprime_le, repertoires.supprime_par, repertoires.parent_avant, repertoires.visibilite, repertoires.revision, repertoires.cree_le::text AS cree_le
       FROM repertoires
       WHERE repertoires.visibilite = 'public' AND repertoires.cabinet_id::text = auth.parameter('cabinet_id')
 
   repertoires_restreints:
     auto_subscribe: true
     query: |
-      SELECT repertoires.id, repertoires.cabinet_id, repertoires.dossier_id, repertoires.parent_id, repertoires.nom, repertoires.visibilite, repertoires.revision, repertoires.cree_le::text AS cree_le
+      SELECT repertoires.id, repertoires.cabinet_id, repertoires.dossier_id, repertoires.parent_id, repertoires.nom, repertoires.ordre, repertoires.supprime_le::text AS supprime_le, repertoires.supprime_par, repertoires.parent_avant, repertoires.visibilite, repertoires.revision, repertoires.cree_le::text AS cree_le
       FROM repertoires
       INNER JOIN groupe_acces_membres ON repertoires.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
@@ -75,14 +75,14 @@ streams:
   documents_publics:
     auto_subscribe: true
     query: |
-      SELECT documents.id, documents.cabinet_id, documents.dossier_id, documents.repertoire_id, documents.nom, documents.visibilite, documents.revision, documents.cree_le::text AS cree_le
+      SELECT documents.id, documents.cabinet_id, documents.dossier_id, documents.repertoire_id, documents.nom, documents.supprime_le::text AS supprime_le, documents.supprime_par, documents.parent_avant, documents.visibilite, documents.revision, documents.cree_le::text AS cree_le
       FROM documents
       WHERE documents.visibilite = 'public' AND documents.cabinet_id::text = auth.parameter('cabinet_id')
 
   documents_restreints:
     auto_subscribe: true
     query: |
-      SELECT documents.id, documents.cabinet_id, documents.dossier_id, documents.repertoire_id, documents.nom, documents.visibilite, documents.revision, documents.cree_le::text AS cree_le
+      SELECT documents.id, documents.cabinet_id, documents.dossier_id, documents.repertoire_id, documents.nom, documents.supprime_le::text AS supprime_le, documents.supprime_par, documents.parent_avant, documents.visibilite, documents.revision, documents.cree_le::text AS cree_le
       FROM documents
       INNER JOIN groupe_acces_membres ON documents.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()

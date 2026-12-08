@@ -14671,6 +14671,13 @@
               "null"
             ]
           },
+          "ordre": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "parent_id": {
             "type": [
               "string",
@@ -15354,6 +15361,7 @@
           "id",
           "dossier_id",
           "nom",
+          "ordre",
           "revision"
         ],
         "properties": {
@@ -15367,6 +15375,10 @@
           },
           "nom": {
             "type": "string"
+          },
+          "ordre": {
+            "type": "integer",
+            "format": "int32"
           },
           "parent_id": {
             "type": [

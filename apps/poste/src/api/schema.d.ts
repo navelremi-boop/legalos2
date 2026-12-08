@@ -3735,6 +3735,8 @@ export interface components {
             base_revision: number;
             idempotence_cle: string;
             nom?: string | null;
+            /** Format: int32 */
+            ordre?: number | null;
             /**
              * Format: uuid
              * @description Absent = inchangé ; `null` JSON = racine.
@@ -3943,6 +3945,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             nom: string;
+            /** Format: int32 */
+            ordre: number;
             /** Format: uuid */
             parent_id?: string | null;
             /** Format: int64 */

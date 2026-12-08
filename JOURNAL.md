@@ -837,3 +837,15 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 ## Incident — relances sans travail
 
 07/12/2026 21:15 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. .mission/STOP créé (ordre d'opération § 4.7).
+
+2026-12-08 — Consigne architecte : règle `.mission/BLOQUEE` dans ordre-operation § 4.7 (`970150a`) ; captures TDB + commentaire recette (`7f1d298`) ; CI 7/7 [48039098940](https://github.com/navelremi-boop/legalos2/actions/runs/48039098940). Recette TDB exit 0 (état-major) ; hang `legal-os-poste` corrigé par `taskkill /T` en fin de recette (`56abbef`) ; CI 7/7 [48043310881](https://github.com/navelremi-boop/legalos2/actions/runs/48043310881). Contrôleur TDB relancé ([566e9f83](566e9f83-114a-4f01-ba99-32094ca27fa8)) sur `56abbef`.
+
+**État de session.** Fait : BLOQUEE § 4.7 ; captures TDB ; kill Tauri recette ; CI verte `56abbef`. En cours : Tableau de bord (contrôleur). Prochaine action : si VALIDÉ → `plan:` coche puis Classeur Documents ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22.
+
+2026-12-08 — Contrôleur Tableau de bord VALIDÉ ([566e9f83](566e9f83-114a-4f01-ba99-32094ca27fa8)) sur 56abbef : TDB exit 0, lint exit 0, CI [48043310881](https://github.com/navelremi-boop/legalos2/actions/runs/48043310881) 7/7, 6 captures tenue. plan: coche 11712ab ; jalon en cours : Classeur Documents. Tranche 1 (migration 085 + garde-fous) lancée ([dde0a353](dde0a353-2c7d-4e97-b507-1929093210c8)).
+
+**État de session.** Fait : Tableau de bord VALIDÉ 56abbef / 11712ab. En cours : Classeur Documents (migration + API garde-fous). Prochaine action : relire la tranche 1, commit/push, CI ; puis intercalaire UI / import / modèles. Points ouverts : xtask install défauts (avant J15) ; B22.
+
+2026-12-08 — Classeur Documents, tranche 1 : migration 085 (ordre, soft-delete, cycle profond, refuse DELETE) ; sync AppSchema ; API validations nom/ordre/descendance (répertoires et documents) ; tests arborescence 4/4 ; clippy OK.
+
+**État de session.** Fait : Tableau de bord VALIDÉ ; tranche 1 classeur. En cours : Classeur Documents. Prochaine action : commit/push tranche 1, CI ; puis intercalaire UI / corbeille / modèles / import.

@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::conflits::{
-    appliquer_champ_texte, cle_idempotence, reserver_idempotence, valider_base_revision,
-    ContexteChamp,
+    appliquer_champ_i32, appliquer_champ_texte, cle_idempotence, reserver_idempotence,
+    valider_base_revision, ContexteChamp,
 };
 use crate::error::ApiError;
 use crate::routes::dossiers::{exiger_dossier_visible, exiger_visible_pour};
@@ -66,6 +66,7 @@ pub struct PatchRepertoireRequest {
     /// Absent = inchangé ; `null` JSON = racine.
     #[serde(default)]
     pub parent_id: Option<Option<Uuid>>,
+    pub ordre: Option<i32>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -74,6 +75,7 @@ pub struct RepertoireResponse {
     pub dossier_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub nom: String,
+    pub ordre: i32,
     pub revision: i64,
 }
 
@@ -126,9 +128,10 @@ pub async fn creer_repertoire(
     AuthAccess(claims): AuthAccess,
     Json(body): Json<CreerRepertoireRequest>,
 ) -> Result<Json<RepertoireResponse>, ApiError> {
-    if body.idempotence_cle.trim().is_empty() || body.nom.trim().is_empty() {
-        return Err(ApiError::bad_request("Nom et clé d'idempotence requis"));
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
+    let nom = valider_nom_classeur(&body.nom)?;
     exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
     let mut tx = state
         .pool
@@ -148,21 +151,33 @@ pub async fn creer_repertoire(
         verifier_parent_repertoire(&mut tx, claims.cabinet_id, body.dossier_id, parent_id, None)
             .await?;
     }
+    verifier_nom_libre_sous_chemise(
+        &mut tx,
+        claims.cabinet_id,
+        body.dossier_id,
+        body.parent_id,
+        nom,
+        None,
+        None,
+    )
+    .await?;
+    let ordre = prochain_ordre_repertoire(&mut tx, body.dossier_id, body.parent_id).await?;
     let insere = sqlx::query(
         r#"
         INSERT INTO repertoires (
-            id, cabinet_id, dossier_id, parent_id, nom, visibilite, dossier_texte, revision
+            id, cabinet_id, dossier_id, parent_id, nom, ordre, visibilite, dossier_texte, revision
         )
-        SELECT $1, $2, dossiers.id, $3, $4, dossiers.visibilite, dossiers.id::text, 1
+        SELECT $1, $2, dossiers.id, $3, $4, $5, dossiers.visibilite, dossiers.id::text, 1
         FROM dossiers
-        WHERE dossiers.id = $5 AND dossiers.cabinet_id = $2
+        WHERE dossiers.id = $6 AND dossiers.cabinet_id = $2
         ON CONFLICT (id) DO NOTHING
         "#,
     )
     .bind(body.id)
     .bind(claims.cabinet_id)
     .bind(body.parent_id)
-    .bind(body.nom.trim())
+    .bind(nom)
+    .bind(ordre)
     .bind(body.dossier_id)
     .execute(
         tx.acquire()
@@ -213,6 +228,10 @@ pub async fn patch_repertoire(
     if body.idempotence_cle.trim().is_empty() {
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
+    let nom_saisi = match &body.nom {
+        Some(n) => Some(valider_nom_classeur(n)?.to_owned()),
+        None => None,
+    };
     let mut tx = state
         .pool
         .begin()
@@ -227,9 +246,9 @@ pub async fn patch_repertoire(
             .await
             .map(Json);
     }
-    let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32)>(
+    let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32, i32)>(
         r#"
-        SELECT dossier_id, parent_id, nom, revision
+        SELECT dossier_id, parent_id, nom, ordre, revision
         FROM repertoires
         WHERE id = $1 AND cabinet_id = $2
         FOR UPDATE
@@ -253,7 +272,7 @@ pub async fn patch_repertoire(
         "Répertoire introuvable",
     )
     .await?;
-    let revision_courante = i64::from(courant.3);
+    let revision_courante = i64::from(courant.4);
     valider_base_revision(body.base_revision, revision_courante)?;
     let mut revision = revision_courante;
     let contexte = ContexteChamp {
@@ -269,7 +288,7 @@ pub async fn patch_repertoire(
         &mut tx,
         &contexte,
         "nom",
-        body.nom.as_deref(),
+        nom_saisi.as_deref(),
         &courant.2,
         &mut revision,
     )
@@ -289,11 +308,21 @@ pub async fn patch_repertoire(
         &mut revision,
     )
     .await?;
-    let nom_f = body.nom.as_deref().unwrap_or(&courant.2);
+    appliquer_champ_i32(
+        &mut tx,
+        &contexte,
+        "ordre",
+        body.ordre,
+        courant.3,
+        &mut revision,
+    )
+    .await?;
+    let nom_f = nom_saisi.as_deref().unwrap_or(&courant.2);
     let parent_f = match &body.parent_id {
         None => courant.1,
         Some(v) => *v,
     };
+    let ordre_f = body.ordre.unwrap_or(courant.3);
     if body.parent_id.is_some() {
         if let Some(parent_id) = parent_f {
             verifier_parent_repertoire(
@@ -306,19 +335,29 @@ pub async fn patch_repertoire(
             .await?;
         }
     }
+    if nom_saisi.is_some() || body.parent_id.is_some() {
+        verifier_nom_libre_sous_chemise(
+            &mut tx,
+            claims.cabinet_id,
+            courant.0,
+            parent_f,
+            nom_f,
+            Some(repertoire_id),
+            None,
+        )
+        .await?;
+    }
     if revision != revision_courante {
-        if nom_f.trim().is_empty() {
-            return Err(ApiError::bad_request("Nom requis"));
-        }
         sqlx::query(
             r#"
             UPDATE repertoires
-            SET nom = $1, parent_id = $2, revision = $3
-            WHERE id = $4
+            SET nom = $1, parent_id = $2, ordre = $3, revision = $4
+            WHERE id = $5
             "#,
         )
-        .bind(nom_f.trim())
+        .bind(nom_f)
         .bind(parent_f)
+        .bind(ordre_f)
         .bind(i32::try_from(revision).map_err(|_| ApiError::internal("révision"))?)
         .bind(repertoire_id)
         .execute(
@@ -350,14 +389,30 @@ pub async fn creer_document(
     AuthAccess(claims): AuthAccess,
     Json(body): Json<CreerDocumentRequest>,
 ) -> Result<Json<DepotDocument>, ApiError> {
-    if body.idempotence_cle.trim().is_empty() || body.nom.trim().is_empty() {
-        return Err(ApiError::bad_request("Nom et clé d'idempotence requis"));
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
+    let nom = valider_nom_classeur(&body.nom)?;
     exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
     if let Some(repertoire_id) = body.repertoire_id {
         verifier_repertoire_du_dossier(&state, claims.cabinet_id, body.dossier_id, repertoire_id)
             .await?;
     }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    verifier_nom_libre_sous_chemise(
+        &mut tx,
+        claims.cabinet_id,
+        body.dossier_id,
+        body.repertoire_id,
+        nom,
+        None,
+        None,
+    )
+    .await?;
     let insere = sqlx::query(
         r#"
         INSERT INTO documents (
@@ -372,9 +427,13 @@ pub async fn creer_document(
     .bind(body.id)
     .bind(claims.cabinet_id)
     .bind(body.dossier_id)
-    .bind(body.nom.trim())
+    .bind(nom)
     .bind(body.repertoire_id)
-    .execute(&state.pool)
+    .execute(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
     .await
     .map_err(|_| ApiError::internal("création document"))?;
     if insere.rows_affected() == 0 {
@@ -383,13 +442,20 @@ pub async fn creer_document(
         )
         .bind(body.id)
         .bind(claims.cabinet_id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
         .await
         .map_err(|_| ApiError::internal("lecture document"))?;
         if deja.is_none() {
             return Err(ApiError::not_found("Dossier introuvable"));
         }
     }
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
     depot(&state, body.id, 1).await.map(Json)
 }
 
@@ -410,6 +476,10 @@ pub async fn patch_document(
     if body.idempotence_cle.trim().is_empty() {
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
+    let nom_saisi = match &body.nom {
+        Some(n) => Some(valider_nom_classeur(n)?.to_owned()),
+        None => None,
+    };
     let mut tx = state
         .pool
         .begin()
@@ -466,7 +536,7 @@ pub async fn patch_document(
         &mut tx,
         &contexte,
         "nom",
-        body.nom.as_deref(),
+        nom_saisi.as_deref(),
         &courant.2,
         &mut revision,
     )
@@ -486,7 +556,7 @@ pub async fn patch_document(
         &mut revision,
     )
     .await?;
-    let nom_f = body.nom.as_deref().unwrap_or(&courant.2);
+    let nom_f = nom_saisi.as_deref().unwrap_or(&courant.2);
     let rep_f = match &body.repertoire_id {
         None => courant.1,
         Some(v) => *v,
@@ -496,6 +566,7 @@ pub async fn patch_document(
             r#"
             SELECT id FROM repertoires
             WHERE id = $1 AND dossier_id = $2 AND cabinet_id = $3
+              AND supprime_le IS NULL
             "#,
         )
         .bind(repertoire_id)
@@ -512,10 +583,19 @@ pub async fn patch_document(
             return Err(ApiError::bad_request("Répertoire hors dossier"));
         }
     }
+    if nom_saisi.is_some() || body.repertoire_id.is_some() {
+        verifier_nom_libre_sous_chemise(
+            &mut tx,
+            claims.cabinet_id,
+            courant.0,
+            rep_f,
+            nom_f,
+            None,
+            Some(document_id),
+        )
+        .await?;
+    }
     if revision != revision_courante {
-        if nom_f.trim().is_empty() {
-            return Err(ApiError::bad_request("Nom requis"));
-        }
         sqlx::query(
             r#"
             UPDATE documents
@@ -523,7 +603,7 @@ pub async fn patch_document(
             WHERE id = $4
             "#,
         )
-        .bind(nom_f.trim())
+        .bind(nom_f)
         .bind(rep_f)
         .bind(i32::try_from(revision).map_err(|_| ApiError::internal("révision"))?)
         .bind(document_id)
@@ -909,7 +989,9 @@ async fn verifier_parent_repertoire(
         let mut courant = Some(parent_id);
         while let Some(courant_id) = courant {
             if courant_id == id {
-                return Err(ApiError::bad_request("Cycle de répertoires"));
+                return Err(ApiError::bad_request(
+                    "déplacement dans sa propre descendance",
+                ));
             }
             courant = sqlx::query_as::<_, (Option<Uuid>,)>(
                 "SELECT parent_id FROM repertoires WHERE id = $1",
@@ -924,6 +1006,118 @@ async fn verifier_parent_repertoire(
             .map_err(|_| ApiError::internal("parcours parent"))?
             .and_then(|r| r.0);
         }
+    }
+    Ok(())
+}
+
+const CARACTERES_INTERDITS_NOM: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+
+fn valider_nom_classeur(nom: &str) -> Result<&str, ApiError> {
+    let nom = nom.trim();
+    if nom.is_empty() {
+        return Err(ApiError::bad_request("nom vide"));
+    }
+    if nom.chars().any(|c| CARACTERES_INTERDITS_NOM.contains(&c)) {
+        return Err(ApiError::bad_request(
+            r#"caractères \ / : * ? " < > | interdits dans le nom"#,
+        ));
+    }
+    Ok(nom)
+}
+
+async fn prochain_ordre_repertoire(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    dossier_id: Uuid,
+    parent_id: Option<Uuid>,
+) -> Result<i32, ApiError> {
+    let max = sqlx::query_scalar::<_, Option<i32>>(
+        r#"
+        SELECT MAX(ordre) FROM repertoires
+        WHERE dossier_id = $1
+          AND parent_id IS NOT DISTINCT FROM $2
+          AND supprime_le IS NULL
+        "#,
+    )
+    .bind(dossier_id)
+    .bind(parent_id)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("ordre répertoire"))?;
+    Ok(max.unwrap_or(-1).saturating_add(1))
+}
+
+async fn verifier_nom_libre_sous_chemise(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    parent_id: Option<Uuid>,
+    nom: &str,
+    exclus_repertoire: Option<Uuid>,
+    exclus_document: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let conflit_repertoire = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM repertoires
+            WHERE cabinet_id = $1
+              AND dossier_id = $2
+              AND parent_id IS NOT DISTINCT FROM $3
+              AND lower(nom) = lower($4)
+              AND supprime_le IS NULL
+              AND ($5::uuid IS NULL OR id <> $5)
+        )
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .bind(parent_id)
+    .bind(nom)
+    .bind(exclus_repertoire)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("unicité nom répertoire"))?;
+    if conflit_repertoire {
+        return Err(ApiError::bad_request(
+            "nom déjà pris dans la même sous-chemise",
+        ));
+    }
+    let conflit_document = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM documents
+            WHERE cabinet_id = $1
+              AND dossier_id = $2
+              AND repertoire_id IS NOT DISTINCT FROM $3
+              AND lower(nom) = lower($4)
+              AND supprime_le IS NULL
+              AND ($5::uuid IS NULL OR id <> $5)
+        )
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .bind(parent_id)
+    .bind(nom)
+    .bind(exclus_document)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("unicité nom document"))?;
+    if conflit_document {
+        return Err(ApiError::bad_request(
+            "nom déjà pris dans la même sous-chemise",
+        ));
     }
     Ok(())
 }
@@ -961,9 +1155,9 @@ async fn lire_repertoire(
     cabinet_id: Uuid,
     repertoire_id: Uuid,
 ) -> Result<RepertoireResponse, ApiError> {
-    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32)>(
+    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32, i32)>(
         r#"
-        SELECT dossier_id, parent_id, nom, revision
+        SELECT dossier_id, parent_id, nom, ordre, revision
         FROM repertoires
         WHERE id = $1 AND cabinet_id = $2
         "#,
@@ -979,7 +1173,8 @@ async fn lire_repertoire(
         dossier_id: row.0,
         parent_id: row.1,
         nom: row.2,
-        revision: i64::from(row.3),
+        ordre: row.3,
+        revision: i64::from(row.4),
     })
 }
 

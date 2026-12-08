@@ -290,6 +290,208 @@ async fn arborescence_enfant_et_refus_cycle() {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{refus:?}");
+    let message = refus["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("descendance"),
+        "message FR attendu, reçu {message:?}"
+    );
+}
+
+#[tokio::test]
+async fn cycle_profond_refuse_et_delete_physique_refuse() {
+    ensure_test_env();
+    require_database_url();
+    let (app, pool) = test_app().await;
+    let token = access_token(&app, "docs-classeur-garde").await;
+    let dossier_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/dossiers",
+        &token,
+        json!({
+            "id": dossier_id,
+            "idempotence_cle": format!("creer-d-{dossier_id}"),
+            "nom": "Dossier classeur garde-fous",
+            "chemise": "kraft",
+            "juridiction": "TJ Lyon",
+            "numero_rg": "26/00911",
+            "restreint": false
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let a_id = Uuid::now_v7();
+    let b_id = Uuid::now_v7();
+    let c_id = Uuid::now_v7();
+    for (id, parent, nom, ordre_attendu) in [
+        (a_id, Value::Null, "A", 0),
+        (b_id, json!(a_id), "B", 0),
+        (c_id, json!(b_id), "C", 0),
+    ] {
+        let (st, corps) = json_auth(
+            &app,
+            "POST",
+            "/repertoires",
+            &token,
+            json!({
+                "id": id,
+                "dossier_id": dossier_id,
+                "parent_id": parent,
+                "nom": nom,
+                "idempotence_cle": format!("rep-{id}")
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{corps:?}");
+        assert_eq!(corps["ordre"], ordre_attendu, "{corps:?}");
+    }
+
+    // A → B → C : déplacer A sous C = cycle profond.
+    let (st, refus) = json_auth(
+        &app,
+        "PATCH",
+        &format!("/repertoires/{a_id}"),
+        &token,
+        json!({
+            "base_revision": 1,
+            "idempotence_cle": format!("cycle-profond-{a_id}"),
+            "parent_id": c_id
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{refus:?}");
+    let message = refus["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("descendance"),
+        "message FR attendu, reçu {message:?}"
+    );
+
+    // Doublon de nom (casse) dans la même sous-chemise.
+    let doublon_id = Uuid::now_v7();
+    let (st, doublon) = json_auth(
+        &app,
+        "POST",
+        "/repertoires",
+        &token,
+        json!({
+            "id": doublon_id,
+            "dossier_id": dossier_id,
+            "parent_id": a_id,
+            "nom": "b",
+            "idempotence_cle": format!("rep-doublon-{doublon_id}")
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{doublon:?}");
+    assert!(
+        doublon["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("déjà pris"),
+        "{doublon:?}"
+    );
+
+    // Caractère interdit.
+    let interdit_id = Uuid::now_v7();
+    let (st, interdit) = json_auth(
+        &app,
+        "POST",
+        "/repertoires",
+        &token,
+        json!({
+            "id": interdit_id,
+            "dossier_id": dossier_id,
+            "parent_id": null,
+            "nom": "mauvais:nom",
+            "idempotence_cle": format!("rep-interdit-{interdit_id}")
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{interdit:?}");
+    assert!(
+        interdit["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains(r#"\ / : * ? " < > |"#),
+        "{interdit:?}"
+    );
+
+    // DELETE physique refusé en base (répertoires, documents, versions).
+    let document_id = Uuid::now_v7();
+    sqlx::query(
+        r#"
+        INSERT INTO documents (id, cabinet_id, dossier_id, nom, visibilite, dossier_texte, revision)
+        SELECT $1, $2, dossiers.id, 'note-fictive.docx', dossiers.visibilite, dossiers.id::text, 1
+        FROM dossiers WHERE dossiers.id = $3
+        "#,
+    )
+    .bind(document_id)
+    .bind(uuid_recette(DEMO_CABINET_ID))
+    .bind(dossier_id)
+    .execute(&pool)
+    .await
+    .expect("document");
+    let version_id = Uuid::now_v7();
+    sqlx::query(
+        r#"
+        INSERT INTO document_versions (
+            id, document_id, numero, empreinte, taille, auteur_id, cle_objet,
+            cabinet_id, dossier_id, visibilite, dossier_texte, texte, parent_numero
+        )
+        SELECT $1, $2, 1, 'emp', 1, $3, 'documents/' || $2::text || '/v1',
+               cabinet_id, dossier_id, visibilite, dossier_texte, '', NULL
+        FROM documents WHERE id = $2
+        "#,
+    )
+    .bind(version_id)
+    .bind(document_id)
+    .bind(uuid_recette(support::demo_seed::DEMO_USER_ID))
+    .execute(&pool)
+    .await
+    .expect("version");
+
+    for (sql, id, motif) in [
+        (
+            "DELETE FROM repertoires WHERE id = $1",
+            c_id,
+            "répertoires",
+        ),
+        (
+            "DELETE FROM document_versions WHERE id = $1",
+            version_id,
+            "versions de document",
+        ),
+        (
+            "DELETE FROM documents WHERE id = $1",
+            document_id,
+            "documents",
+        ),
+    ] {
+        let err = sqlx::query(sql)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect_err(motif);
+        let texte = err.to_string();
+        assert!(
+            texte.contains("suppression physique interdite"),
+            "{motif}: {texte}"
+        );
+    }
+
+    // Déclencheur SQL : cycle profond même hors API.
+    let err = sqlx::query("UPDATE repertoires SET parent_id = $1 WHERE id = $2")
+        .bind(c_id)
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .expect_err("cycle SQL");
+    assert!(
+        err.to_string().contains("descendance"),
+        "déclencheur SQL: {err}"
+    );
 }
 
 #[tokio::test]
