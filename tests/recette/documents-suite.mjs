@@ -596,6 +596,11 @@ try {
     b.send,
     `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
   );
+  await sleep(800);
+  await session.evaluate(
+    b.send,
+    `document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${noteId}"]`)})?.click()`,
+  );
   await sleep(500);
   await session.evaluate(
     b.send,
@@ -620,7 +625,17 @@ try {
     b.send,
     `window.__legalosRecette.renvoyerVersionDocument(${JSON.stringify(noteId)}, 1)`,
   );
-  // Parallèle A sur la même base
+  // Parallèle A sur la même base : revenir à la racine, sélectionner la note, ouvrir.
+  await session.evaluate(
+    a.send,
+    `document.querySelector("[data-testid=documents-fil] button")?.click() || document.querySelector("[data-drop-repertoire=''] button.classeur-arbre__nom")?.click()`,
+  );
+  await sleep(500);
+  await session.evaluate(
+    a.send,
+    `document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${noteId}"]`)})?.click()`,
+  );
+  await sleep(400);
   await session.evaluate(
     a.send,
     `document.querySelector(${JSON.stringify(`[data-testid=ouvrir-document][data-document-id="${noteId}"]`)})?.click()`,
