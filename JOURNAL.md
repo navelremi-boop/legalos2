@@ -870,3 +870,9 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : plan lots 08/12 ; Attendre sous-agent ; modeles arborescence UI. En cours : Classeur Documents (destinations, import dossier, recette). Prochaine action : integrer tranche poste-interface ; documents-classeur.mjs ; CI 7/7 tip ; controleur. Points ouverts : xtask install defauts (avant J15) ; B22.
 
+2026-12-08 — Classeur : rebuild image API (migrations 085/086 + routes modeles) avant recette documents-classeur.
+
+2026-12-08 — Classeur : import arborescence + destinations + Ctrl+X/V (`8fe99fc`) ; rebuild API ; documents-classeur API seule exit 0.
+
+**État de session.** Fait : plan lots 08/12 ; Attendre sous-agent ; modeles UI ; import/destinations. En cours : Classeur (recette Tauri, captures, controleur). Prochaine action : documents-classeur Tauri + tenue ; CI 8fe99fc ; non-regression s6/s7/modeles-fusion. Points ouverts : xtask install defauts (avant J15) ; B22.
+
