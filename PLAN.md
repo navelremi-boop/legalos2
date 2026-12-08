@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-07 (**Facturation, suite** validé ; jalon en cours : **Tableau de bord** ; **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-08 (**Tableau de bord** validé ; jalon en cours : **Classeur Documents** ; **Facturation, suite**, **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -416,8 +416,8 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 (consigne du 28/10/2026 : captures jour et nuit à 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440, sur le jeu de démonstration).
     - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Tableau de bord** — § 4.2 n° 13 — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026
-  - **Dettes du contrôleur Facturation, suite** (2026-12-07, [5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82)) — à solder dans ce jalon :
+- [x] **Tableau de bord** — VALIDÉ `56abbef` (contrôleur [566e9f83](566e9f83-114a-4f01-ba99-32094ca27fa8), CI [48043310881](https://github.com/navelremi-boop/legalos2/actions/runs/48043310881)) — § 4.2 n° 13 — critères validés par l'architecte le 04/10/2026, complétés le 07/10/2026 — après Facturation, suite, avant Classeur Documents
+  - **Dettes du contrôleur Facturation, suite** (2026-12-07, [5ca5a02a](5ca5a02a-e22d-40df-beaf-15ae88db5c82)) — soldées dans ce jalon :
     - ~~Ancienneté de l'encours calculée depuis la date d'**émission**~~ — soldé `8eb10e4`.
     - ~~Encours et impayés **par client**~~ — soldé `8eb10e4`.
     - ~~Composition de l'onglet Factures : recherche ; filtres « En retard » et « Avoirs »~~ — soldé `33b7fb7`.
