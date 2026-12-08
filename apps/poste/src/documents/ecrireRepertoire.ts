@@ -120,9 +120,7 @@ export async function renommerSousChemise(params: {
 export type CibleCorbeille = { kind: "repertoire" | "document"; id: string };
 
 /**
- * Soft-delete local prêt : marque `supprime_le` / `supprime_par` / `parent_avant`.
- * TODO (état-major / API) : brancher sur `POST /repertoires/{id}/corbeille` et
- * `POST /documents/{id}/corbeille` (et routes de restauration) dès qu'elles existent.
+ * Mise en corbeille : en attente des routes `POST …/corbeille` côté instance.
  */
 export function mettreEnCorbeille(cible: CibleCorbeille): Promise<{ ok: false; message: string }> {
   return Promise.resolve({
@@ -135,8 +133,7 @@ export function mettreEnCorbeille(cible: CibleCorbeille): Promise<{ ok: false; m
 }
 
 /**
- * Restauration depuis la corbeille.
- * TODO : brancher sur `POST /repertoires/{id}/restaurer` et `POST /documents/{id}/restaurer`.
+ * Restauration depuis la corbeille : en attente des routes `POST …/restaurer` côté instance.
  */
 export function restaurerDeCorbeille(cible: CibleCorbeille): Promise<{ ok: false; message: string }> {
   return Promise.resolve({
