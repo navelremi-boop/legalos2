@@ -415,18 +415,17 @@ pub async fn creer_document(
             .map_err(|_| ApiError::internal("Transaction"))?;
         return depot(&state, body.id, 1).await.map(Json);
     }
-    let deja = sqlx::query_as::<_, (Uuid,)>(
-        "SELECT id FROM documents WHERE id = $1 AND cabinet_id = $2",
-    )
-    .bind(body.id)
-    .bind(claims.cabinet_id)
-    .fetch_optional(
-        tx.acquire()
+    let deja =
+        sqlx::query_as::<_, (Uuid,)>("SELECT id FROM documents WHERE id = $1 AND cabinet_id = $2")
+            .bind(body.id)
+            .bind(claims.cabinet_id)
+            .fetch_optional(
+                tx.acquire()
+                    .await
+                    .map_err(|_| ApiError::internal("Transaction"))?,
+            )
             .await
-            .map_err(|_| ApiError::internal("Transaction"))?,
-    )
-    .await
-    .map_err(|_| ApiError::internal("lecture document"))?;
+            .map_err(|_| ApiError::internal("lecture document"))?;
     if deja.is_some() {
         tx.commit()
             .await

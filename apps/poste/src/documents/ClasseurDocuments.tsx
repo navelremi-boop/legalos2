@@ -22,6 +22,7 @@ import {
   categorieFormat,
   chargerClasseur,
   chargerVersionsDocument,
+  cheminAffiche,
   compterDocumentsSous,
   decoderSourceDeplacement,
   documentsDuRepertoire,
@@ -45,6 +46,7 @@ import {
   type VersionDocumentClasseur,
 } from "@/documents/classeurDonnees";
 import { deplacerDocument } from "@/documents/ecrireDocument";
+import { rechercherDocuments } from "@/documents/rechercheDocuments";
 import {
   creerSousChemise,
   deplacerSousChemise,
@@ -108,6 +110,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [ouverts, setOuverts] = useState<Set<string>>(() => new Set());
   const [tri, setTri] = useState<TriClasseur>("nom");
   const [recherche, setRecherche] = useState("");
+  const [resultatsRecherche, setResultatsRecherche] = useState<LigneContenu[] | null>(null);
   const [edition, setEdition] = useState<Edition | null>(null);
   const [saisie, setSaisie] = useState("");
   const [erreurSaisie, setErreurSaisie] = useState("");
@@ -144,6 +147,42 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   useEffect(() => {
     rechercheRef.current = recherche;
   }, [recherche]);
+
+  useEffect(() => {
+    const terme = recherche.trim();
+    if (terme === "") {
+      setResultatsRecherche(null);
+      return;
+    }
+    let annule = false;
+    const timer = window.setTimeout(() => {
+      void rechercherDocuments(dossierId, terme)
+        .then((trouves) => {
+          if (annule) return;
+          const parId = new Map(jeuRef.current.documents.map((d) => [d.id, d]));
+          const lignes: LigneContenu[] = [];
+          for (const t of trouves) {
+            const document = parId.get(t.document_id);
+            if (document === undefined || (document.supprime_le !== null && document.supprime_le !== "")) {
+              continue;
+            }
+            lignes.push({
+              kind: "document",
+              document,
+              chemin: cheminAffiche(document.repertoire_id, jeuRef.current.repertoires),
+            });
+          }
+          setResultatsRecherche(lignes);
+        })
+        .catch(() => {
+          if (!annule) setResultatsRecherche(rechercherDansClasseur(terme, jeuRef.current, tri));
+        });
+    }, 250);
+    return () => {
+      annule = true;
+      window.clearTimeout(timer);
+    };
+  }, [dossierId, recherche, tri, jeu]);
 
   useEffect(() => {
     recharger();
@@ -207,7 +246,9 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   }, [parentPourContenu]);
   const dropsAutorises = !enRecherche && selection.kind !== "corbeille";
   const lignes = useMemo((): LigneContenu[] => {
-    if (enRecherche) return rechercherDansClasseur(recherche, jeu, tri);
+    if (enRecherche) {
+      return resultatsRecherche ?? rechercherDansClasseur(recherche, jeu, tri);
+    }
     if (selection.kind === "corbeille") {
       const reps: LigneContenu[] = corbeille.repertoires.map((repertoire) => ({
         kind: "repertoire",
@@ -221,7 +262,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
       return [...reps, ...docs];
     }
     return lignesContenu(parentPourContenu, jeu, tri);
-  }, [corbeille, enRecherche, jeu, parentPourContenu, recherche, selection.kind, tri]);
+  }, [corbeille, enRecherche, jeu, parentPourContenu, recherche, resultatsRecherche, selection.kind, tri]);
 
   const fil = useMemo(() => {
     if (selection.kind === "corbeille") return null;
@@ -858,6 +899,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
         <label className="classeur-rech" data-testid="documents-recherche">
           <IconSearch size={14} stroke={1.7} aria-hidden />
           <input
+            id="recherche-documents"
             type="search"
             value={recherche}
             placeholder={fr("Chercher dans ce dossier")}

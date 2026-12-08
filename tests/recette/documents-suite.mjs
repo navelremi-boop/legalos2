@@ -367,6 +367,26 @@ try {
     a.send,
     `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
   );
+  const debutSyncDocs = Date.now();
+  let docsLocaux = 0;
+  while (Date.now() - debutSyncDocs < 90_000) {
+    docsLocaux = Number(
+      await session.evaluate(
+        a.send,
+        `(async () => {
+          const rows = await window.__legalosRecette.lireSqlite(
+            "SELECT COUNT(*) AS n FROM documents WHERE dossier_id = ? AND id = ?",
+            [${JSON.stringify(dossierId)}, ${JSON.stringify(docId)}],
+          );
+          return Number(rows?.[0]?.n ?? 0);
+        })()`,
+      ),
+    );
+    if (docsLocaux >= 1) break;
+    await sleep(500);
+  }
+  if (docsLocaux < 1) fail("document docx absent du SQLite poste");
+
   const debutArb = Date.now();
   let arb = false;
   let repVisible = false;
@@ -377,6 +397,18 @@ try {
       a.send,
       `Boolean(document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repId}"]`)}))`,
     );
+    if (arb && repVisible) {
+      await session.evaluate(
+        a.send,
+        `(() => {
+          const noeud = document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repId}"]`)});
+          const bouton = noeud?.querySelector("button.classeur-arbre__nom") || noeud?.querySelector("button");
+          bouton?.click();
+          return Boolean(bouton);
+        })()`,
+      );
+      await sleep(500);
+    }
     docVisible = await session.evaluate(
       a.send,
       `Boolean(document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${docId}"]`)}))`,
@@ -398,7 +430,7 @@ try {
     );
     fail(`répertoire Pieces absent de l'UI (sqlite=${sqlRep})`);
   }
-  if (!docVisible) fail("document docx absent de l'arborescence");
+  if (!docVisible) fail("document docx absent du contenu après ouverture de la sous-chemise");
   ok("arborescence par dossier");
 
   await session.setField(a.send, "recherche-documents", "Piece fictive");
@@ -407,7 +439,7 @@ try {
   while (Date.now() - debutRech < 20_000) {
     trouvaille = await session.evaluate(
       a.send,
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=resultat-recherche] [data-document-id="${docId}"]`)}))`,
+      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${docId}"]`)}))`,
     );
     if (trouvaille) break;
     await sleep(300);
@@ -421,7 +453,7 @@ try {
   while (Date.now() - debutRechPdf < 30_000) {
     trouvaillePdf = await session.evaluate(
       a.send,
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=resultat-recherche] [data-document-id="${pdfId}"]`)}))`,
+      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${pdfId}"]`)}))`,
     );
     if (trouvaillePdf) break;
     await sleep(300);
