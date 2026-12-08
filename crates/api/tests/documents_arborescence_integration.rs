@@ -453,11 +453,7 @@ async fn cycle_profond_refuse_et_delete_physique_refuse() {
     .expect("version");
 
     for (sql, id, motif) in [
-        (
-            "DELETE FROM repertoires WHERE id = $1",
-            c_id,
-            "répertoires",
-        ),
+        ("DELETE FROM repertoires WHERE id = $1", c_id, "répertoires"),
         (
             "DELETE FROM document_versions WHERE id = $1",
             version_id,
