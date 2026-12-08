@@ -6,8 +6,11 @@ import {
   enfantsRepertoires,
   filEmplacement,
   lignesContenu,
+  nomAvecSuffixeNumerique,
   nomDejaPris,
+  nomLibreAvecSuffixe,
   rechercherDansClasseur,
+  validerDeplacement,
   validerNomClasseur,
   type DocumentClasseur,
   type JeuClasseur,
@@ -143,5 +146,74 @@ describe("arbre et contenu", () => {
     assert.equal(parNom.length, 1);
     const parChemin = rechercherDansClasseur("appel", jeu, "nom");
     assert.ok(parChemin.some((l) => l.kind === "document" && l.document.id === "d1"));
+  });
+});
+
+describe("suffixe de nom à l'import", () => {
+  const repertoires = [rep({ id: "r1", nom: "Procédure" })];
+  const documents = [doc({ id: "d1", nom: "Assignation.pdf", repertoire_id: "r1" })];
+
+  it("garde le nom s'il est libre", () => {
+    assert.equal(
+      nomLibreAvecSuffixe("Autre.pdf", "r1", { repertoires, documents }),
+      "Autre.pdf",
+    );
+  });
+
+  it("ajoute (2) puis (3) avant l'extension", () => {
+    assert.equal(nomAvecSuffixeNumerique("Assignation.pdf", 2), "Assignation (2).pdf");
+    const avecDeux = [
+      ...documents,
+      doc({ id: "d2", nom: "Assignation (2).pdf", repertoire_id: "r1" }),
+    ];
+    assert.equal(
+      nomLibreAvecSuffixe("Assignation.pdf", "r1", { repertoires, documents: avecDeux }),
+      "Assignation (3).pdf",
+    );
+  });
+
+  it("suffixe un nom sans extension", () => {
+    const docs = [doc({ id: "d9", nom: "Notes", repertoire_id: null })];
+    assert.equal(nomLibreAvecSuffixe("Notes", null, { repertoires, documents: docs }), "Notes (2)");
+  });
+});
+
+describe("validerDeplacement", () => {
+  const repertoires = [
+    rep({ id: "p", nom: "Procédure" }),
+    rep({ id: "p1", nom: "Première instance", parent_id: "p" }),
+    rep({ id: "p2", nom: "Appel", parent_id: "p" }),
+    rep({ id: "pi", nom: "Pièces" }),
+  ];
+  const documents = [
+    doc({ id: "d1", nom: "a.pdf", repertoire_id: "p1" }),
+    doc({ id: "d2", nom: "b.pdf", repertoire_id: "pi" }),
+  ];
+  const jeu: JeuClasseur = { repertoires, documents, auteurs: new Map() };
+
+  it("accepte un déplacement de document vers une autre sous-chemise", () => {
+    const v = validerDeplacement({ kind: "document", id: "d1" }, "pi", jeu);
+    assert.equal(v.ok, true);
+  });
+
+  it("refuse le cycle d'une sous-chemise dans sa descendance", () => {
+    const v = validerDeplacement({ kind: "repertoire", id: "p" }, "p1", jeu);
+    assert.equal(v.ok, false);
+    if (!v.ok) assert.match(v.message, /descendance/);
+  });
+
+  it("refuse un doublon de nom à la destination", () => {
+    const conflit = {
+      ...jeu,
+      documents: [...documents, doc({ id: "d3", nom: "a.pdf", repertoire_id: "pi" })],
+    };
+    const v = validerDeplacement({ kind: "document", id: "d1" }, "pi", conflit);
+    assert.equal(v.ok, false);
+    if (!v.ok) assert.match(v.message, /existe déjà/);
+  });
+
+  it("refuse de déposer sur soi-même (même parent)", () => {
+    const v = validerDeplacement({ kind: "document", id: "d1" }, "p1", jeu);
+    assert.equal(v.ok, false);
   });
 });

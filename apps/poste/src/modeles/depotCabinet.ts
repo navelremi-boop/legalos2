@@ -138,6 +138,8 @@ export async function verserDocument(
   nom: string,
   octets: Uint8Array,
   empreinte: string,
+  repertoireId: string | null = null,
+  cleIdempotence = `fusion:${documentId}`,
 ): Promise<void> {
   const { jeton, base } = await session();
   const entetes = {
@@ -154,7 +156,8 @@ export async function verserDocument(
         id: documentId,
         dossier_id: dossierId,
         nom,
-        idempotence_cle: `fusion:${documentId}`,
+        idempotence_cle: cleIdempotence,
+        repertoire_id: repertoireId,
       }),
     });
   } catch {
@@ -171,7 +174,14 @@ export async function verserDocument(
   } else if (preparation.status >= 500) {
     throw new DepotDiffere();
   } else if (preparation.status !== 409) {
-    throw new Error("création du document refusée");
+    const corps = await lireReponse(preparation).catch(() => null);
+    const message =
+      corps !== null &&
+      typeof corps === "object" &&
+      typeof (corps as { message?: unknown }).message === "string"
+        ? (corps as { message: string }).message.trim()
+        : "";
+    throw new Error(message !== "" ? message : "création du document refusée");
   }
   let sceau: Response;
   try {
@@ -180,7 +190,7 @@ export async function verserDocument(
       headers: entetes,
       body: JSON.stringify({
         empreinte,
-        idempotence_cle: `fusion:${documentId}:sceau`,
+        idempotence_cle: `${cleIdempotence}:sceau`,
       }),
     });
   } catch {
@@ -188,6 +198,13 @@ export async function verserDocument(
   }
   if (!sceau.ok) {
     if (sceau.status >= 500) throw new DepotDiffere();
-    throw new Error("scellement du document refusé");
+    const corps = await lireReponse(sceau).catch(() => null);
+    const message =
+      corps !== null &&
+      typeof corps === "object" &&
+      typeof (corps as { message?: unknown }).message === "string"
+        ? (corps as { message: string }).message.trim()
+        : "";
+    throw new Error(message !== "" ? message : "scellement du document refusé");
   }
 }

@@ -17,7 +17,10 @@ pub async fn appliquer_modele_a_dossier(
     visibilite: &str,
 ) -> Result<(), ApiError> {
     let deja: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM repertoires WHERE dossier_id = $1 AND cabinet_id = $2",
+        r#"
+        SELECT COUNT(*)::bigint FROM repertoires
+        WHERE dossier_id = $1 AND cabinet_id = $2 AND supprime_le IS NULL
+        "#,
     )
     .bind(dossier_id)
     .bind(cabinet_id)

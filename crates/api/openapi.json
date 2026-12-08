@@ -3791,6 +3791,83 @@
         ]
       }
     },
+    "/dossiers/{dossier_id}/appliquer-modele-arborescence": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "operationId": "appliquer_modele_arborescence",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "description": "Dossier dont le classeur est vide",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppliquerModeleArborescenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Modèle appliqué",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliquerModeleArborescenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Classeur non vide ou type sans modèle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/dossiers/{dossier_id}/chrono-mails": {
       "get": {
         "tags": [
@@ -8065,6 +8142,141 @@
         ]
       }
     },
+    "/modeles-arborescence": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "operationId": "lister_modeles_arborescence",
+        "responses": {
+          "200": {
+            "description": "Modèles d'arborescence du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ModeleArborescenceResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/modeles-arborescence/{modele_id}": {
+      "patch": {
+        "tags": [
+          "documents"
+        ],
+        "operationId": "patch_modele_arborescence",
+        "parameters": [
+          {
+            "name": "modele_id",
+            "in": "path",
+            "description": "Modèle d'arborescence",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchModeleArborescenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Modèle mis à jour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModeleArborescenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requête invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Modèle introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/modeles-documents/{genre}": {
       "get": {
         "tags": [
@@ -9481,6 +9693,34 @@
           },
           "idempotence_cle": {
             "type": "string"
+          }
+        }
+      },
+      "AppliquerModeleArborescenceRequest": {
+        "type": "object",
+        "required": [
+          "idempotence_cle"
+        ],
+        "properties": {
+          "idempotence_cle": {
+            "type": "string"
+          }
+        }
+      },
+      "AppliquerModeleArborescenceResponse": {
+        "type": "object",
+        "required": [
+          "dossier_id",
+          "repertoires_crees"
+        ],
+        "properties": {
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repertoires_crees": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -13750,6 +13990,59 @@
           }
         }
       },
+      "ModeleArborescenceResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "type_dossier",
+          "nom",
+          "revision",
+          "sous_chemises"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "repertoire_fusion_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "repertoire_import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "repertoire_pieces_jointes_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sous_chemises": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SousChemiseModeleResponse"
+            }
+          },
+          "type_dossier": {
+            "type": "string"
+          }
+        }
+      },
       "ModeleResponse": {
         "type": "object",
         "required": [
@@ -14049,6 +14342,113 @@
             "type": "string"
           }
         }
+      },
+      "OperationSousChemiseModele": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "nom",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "ajouter"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "nom": {
+                "type": "string"
+              },
+              "ordre": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "nom",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "renommer"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "nom": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "ordre",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "ordonner"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "ordre": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "retirer"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ]
       },
       "OrganismeContactResponse": {
         "type": "object",
@@ -14837,6 +15237,45 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "PatchModeleArborescenceRequest": {
+        "type": "object",
+        "required": [
+          "idempotence_cle"
+        ],
+        "properties": {
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationSousChemiseModele"
+            }
+          },
+          "repertoire_fusion_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "repertoire_import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "repertoire_pieces_jointes_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent = inchangé ; `null` JSON = effacer la règle."
           }
         }
       },
@@ -16008,6 +16447,34 @@
           },
           "texte": {
             "type": "string"
+          }
+        }
+      },
+      "SousChemiseModeleResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "nom",
+          "ordre"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "ordre": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },

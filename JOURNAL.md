@@ -861,3 +861,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur Documents, tranche corbeille+modèles ([e9cd1e6e](e9cd1e6e-4dcd-48ae-ad05-56a72e358eb0)) : migration 086 (4 modèles seed), routes corbeille/restaurer, application modèle à la création de dossier ; branchement poste `mettreEnCorbeille`/`restaurerDeCorbeille` ; sync `origine_modele_sous_chemise_id`. Tests arborescence 7/7, lint/typecheck OK. STOP § 4.7 (relances vides 15:18) — session arrêtée après commit.
 
 **État de session.** Fait : TDB VALIDÉ ; classeur 085+UI+corbeille/modèles 086. En cours : Classeur Documents (STOP). Prochaine action : retirer `.mission/STOP`, CI tip, sync tables modèles + Réglages admin, import DnD, recette `documents-classeur.mjs`, contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.
+
+2026-12-08 — Reprise mission (STOP levé). Tip `bd2c35f` (corbeille+modèles) ; CI en cours [48080600274](https://github.com/navelremi-boop/legalos2/actions/runs/48080600274). Tranches parallèles : import/DnD poste ([2da0a175](2da0a175-d8fb-4abd-bf45-1394e5520058)), API admin modèles ([9ee82f17](9ee82f17-cf2e-461b-83d3-c638f8deb1e5)).
+
+**État de session.** Fait : TDB VALIDÉ ; classeur 085+UI+086. En cours : Classeur Documents (import, admin modèles, CI). Prochaine action : intégrer les tranches, recette `documents-classeur.mjs`, captures, contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.

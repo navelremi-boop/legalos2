@@ -6144,6 +6144,15 @@
     background: var(--selection-fond);
   }
 
+  .classeur-arbre__ligne--cible {
+    background: var(--chemise-teinte);
+    box-shadow: inset 0 0 0 1.5px var(--chemise-accent);
+  }
+
+  .classeur-arbre__ligne--glisse {
+    opacity: 0.45;
+  }
+
   .classeur-arbre__chev {
     width: 16px;
     height: 28px;
@@ -6295,6 +6304,20 @@
     background: var(--selection-fond);
   }
 
+  .classeur-lig--cible td {
+    background: var(--chemise-teinte);
+    box-shadow: inset 0 0 0 1.5px var(--chemise-accent);
+  }
+
+  .classeur-lig--glisse td {
+    opacity: 0.45;
+  }
+
+  .classeur-contenu--cible {
+    background: var(--chemise-teinte);
+    box-shadow: inset 0 0 0 2px var(--chemise-accent);
+  }
+
   .classeur-nomc {
     display: flex;
     align-items: center;
@@ -6383,6 +6406,11 @@
 
   .classeur-dep {
     border: 1px dashed var(--filet);
+  }
+
+  .classeur-dep--cible {
+    border-color: var(--chemise-accent);
+    background: var(--chemise-teinte);
   }
 
   .classeur-corb-note {

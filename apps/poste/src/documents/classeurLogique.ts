@@ -257,3 +257,159 @@ export function libelleAuteur(auteur: AuteurLocal | undefined): string {
   if (prenom === "" && nom === "") return "";
   return `Me ${[prenom, nom].filter((p) => p !== "").join(" ")}`.trim();
 }
+
+/** Insère « (n) » avant l'extension, comme l'API (`nom_document_suffixe`). */
+export function nomAvecSuffixeNumerique(nom: string, n: number): string {
+  const point = nom.lastIndexOf(".");
+  if (point > 0 && point < nom.length - 1) {
+    const stem = nom.slice(0, point);
+    const ext = nom.slice(point + 1);
+    if (!ext.includes("/") && !ext.includes("\\")) {
+      return `${stem} (${String(n)}).${ext}`;
+    }
+  }
+  return `${nom} (${String(n)})`;
+}
+
+/**
+ * Premier nom libre sous un parent : inchangé, sinon « (2) », « (3) »…
+ * Aligne le comportement d'import sur `nomDejaPris` / l'API.
+ */
+export function nomLibreAvecSuffixe(
+  nomBrut: string,
+  parentId: string | null,
+  opts: {
+    repertoires: readonly RepertoireClasseur[];
+    documents: readonly DocumentClasseur[];
+    saufId?: string;
+  },
+): string {
+  const base = nomBrut.trim() === "" ? nomBrut : nomBrut.trim();
+  if (!nomDejaPris(base, parentId, opts)) return base;
+  for (let n = 2; n <= 10_000; n += 1) {
+    const candidat = nomAvecSuffixeNumerique(base, n);
+    if (!nomDejaPris(candidat, parentId, opts)) return candidat;
+  }
+  return nomAvecSuffixeNumerique(base, 10_000);
+}
+
+/** True si `possibleAncêtre` est `id` ou un de ses ancêtres (cycle de déplacement). */
+export function estDansDescendanceOuSoi(
+  id: string,
+  possibleAncetre: string | null,
+  repertoires: readonly RepertoireClasseur[],
+): boolean {
+  if (possibleAncetre === null) return false;
+  if (possibleAncetre === id) return true;
+  const parId = new Map(repertoires.map((r) => [r.id, r]));
+  let courant: string | null = possibleAncetre;
+  const vus = new Set<string>();
+  while (courant !== null) {
+    if (courant === id) return true;
+    if (vus.has(courant)) break;
+    vus.add(courant);
+    courant = parId.get(courant)?.parent_id ?? null;
+  }
+  return false;
+}
+
+export type SourceDeplacement =
+  | { kind: "repertoire"; id: string }
+  | { kind: "document"; id: string };
+
+export type VerdictDeplacement =
+  | { ok: true; parentCible: string | null }
+  | { ok: false; message: string };
+
+/**
+ * Vérifie qu'on peut déposer une source sur une sous-chemise (ou la racine).
+ * Les refus API (cycle, doublon) sont anticipés ici pour un message FR immédiat.
+ */
+export function validerDeplacement(
+  source: SourceDeplacement,
+  parentCible: string | null,
+  jeu: JeuClasseur,
+): VerdictDeplacement {
+  if (source.kind === "repertoire") {
+    const rep = jeu.repertoires.find((r) => r.id === source.id);
+    if (rep === undefined || estEnCorbeille(rep.supprime_le)) {
+      return { ok: false, message: "Cette sous-chemise n'est plus disponible." };
+    }
+    if (rep.parent_id === parentCible) {
+      return { ok: false, message: "La sous-chemise est déjà à cet emplacement." };
+    }
+    if (parentCible !== null) {
+      const cible = jeu.repertoires.find((r) => r.id === parentCible);
+      if (cible === undefined || estEnCorbeille(cible.supprime_le)) {
+        return { ok: false, message: "La sous-chemise de destination est introuvable." };
+      }
+    }
+    if (estDansDescendanceOuSoi(source.id, parentCible, jeu.repertoires)) {
+      return {
+        ok: false,
+        message: "Une sous-chemise ne peut pas aller dans sa propre descendance.",
+      };
+    }
+    if (
+      nomDejaPris(rep.nom, parentCible, {
+        repertoires: jeu.repertoires,
+        documents: jeu.documents,
+        saufId: rep.id,
+      })
+    ) {
+      return {
+        ok: false,
+        message: `« ${rep.nom} » existe déjà dans cette sous-chemise. Renommez-le d'abord.`,
+      };
+    }
+    return { ok: true, parentCible };
+  }
+
+  const doc = jeu.documents.find((d) => d.id === source.id);
+  if (doc === undefined || estEnCorbeille(doc.supprime_le)) {
+    return { ok: false, message: "Ce document n'est plus disponible." };
+  }
+  if (doc.repertoire_id === parentCible) {
+    return { ok: false, message: "Le document est déjà à cet emplacement." };
+  }
+  if (parentCible !== null) {
+    const cible = jeu.repertoires.find((r) => r.id === parentCible);
+    if (cible === undefined || estEnCorbeille(cible.supprime_le)) {
+      return { ok: false, message: "La sous-chemise de destination est introuvable." };
+    }
+  }
+  if (
+    nomDejaPris(doc.nom, parentCible, {
+      repertoires: jeu.repertoires,
+      documents: jeu.documents,
+      saufId: doc.id,
+    })
+  ) {
+    return {
+      ok: false,
+      message: `« ${doc.nom} » existe déjà dans cette sous-chemise. Renommez-le d'abord.`,
+    };
+  }
+  return { ok: true, parentCible };
+}
+
+/** MIME interne du glisser-déposer entre éléments du classeur. */
+export const MIME_DEPLACEMENT_CLASSEUR = "application/x-legalos-classeur";
+
+export function encoderSourceDeplacement(source: SourceDeplacement): string {
+  return JSON.stringify(source);
+}
+
+export function decoderSourceDeplacement(brut: string): SourceDeplacement | null {
+  try {
+    const valeur = JSON.parse(brut) as unknown;
+    if (valeur === null || typeof valeur !== "object") return null;
+    const obj = valeur as { kind?: unknown; id?: unknown };
+    if ((obj.kind === "repertoire" || obj.kind === "document") && typeof obj.id === "string") {
+      return { kind: obj.kind, id: obj.id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

@@ -60,6 +60,7 @@ Fichier déployé : `instance/powersync/sync-config.yaml`, monté via `sync_conf
 | `temps_saisis` / `brouillons_facture` / `taux_horaires` | J8 — flux publics / restreints (+ `taux_cabinet` sans dossier) |
 | `intercalaires_personnalises` / `intercalaire_elements` | Intercalaires personnalisés (§ 7.4) — flux publics / restreints |
 | `contacts` | Annuaire du cabinet (SIREN, n° TVA, type de client F8) — un flux, pas un seau par dossier |
+| `modeles_arborescence` / `modele_sous_chemises` | Modèles d'arborescence du cabinet (Classeur Documents) — lecture, un flux par table, filtre `cabinet_id` |
 | `agenda_elements` | Audiences, rendez-vous, tâches (§ 4.2 n° 4) — flux publics / restreints |
 | `invitations_agenda` | Invitation reçue par mail — un flux titulaire, sans dossier |
 | `brouillons_message` | Brouillon de message (J11) — propre à son auteur : un flux, un seau par auteur, sans dossier ; écrit par le poste (file d'upload), recopié dans le dossier Brouillons du serveur IMAP par l'API ; les pièces (`brouillons_message_pieces`, binaire) ne sont jamais synchronisées, seul leur résumé `pieces_texte` l'est |
@@ -100,6 +101,7 @@ Tous : `auto_subscribe: true`. Colonnes explicites (pas de `SELECT *` sur les ta
 | `intercalaire_elements_publics` | `intercalaire_elements` où `visibilite = 'public'` et `cabinet_id` de la fille — sans jointure |
 | `intercalaires_restreints` / `intercalaire_elements_restreints` | JOIN `groupe_acces_membres` (`auth.user_id()`) — **sans** filtre sur la `visibilite` fille |
 | `contacts_cabinet` | annuaire du cabinet, y compris un contact né d'un dossier restreint (nom et SIREN visibles de tous, sans lien vers le dossier) et les organismes du référentiel DILA (`nature_annuaire`, champs publics). L'historique (intervenants → dossiers) passe par `intervenants_publics` / `intervenants_restreints` |
+| `modeles_arborescence_cabinet` / `modele_sous_chemises_cabinet` | modèles d'arborescence du cabinet — lecture, filtre `cabinet_id`, sans jointure |
 | `contact_chambres_cabinet` / `contact_services_cabinet` | couche cabinet des juridictions et administrations (jamais écrasée par le référentiel) |
 | `contact_noms_historiques_cabinet` | anciens noms publics après renommage du référentiel |
 | `cabinet_referentiel_prefs` | types d'administration et départements synchronisés |

@@ -24,6 +24,7 @@ pub mod instances;
 pub mod intercalaires;
 pub mod invitations;
 pub mod messagerie;
+pub mod modeles_arborescence;
 pub mod modeles_documents;
 pub mod qualites;
 pub mod recherche_messages;
@@ -59,6 +60,18 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/dossiers", post(dossiers::creer_dossier))
         .route("/dossiers/{dossier_id}", patch(dossiers::patch_dossier))
+        .route(
+            "/dossiers/{dossier_id}/appliquer-modele-arborescence",
+            post(modeles_arborescence::appliquer_modele_arborescence),
+        )
+        .route(
+            "/modeles-arborescence",
+            get(modeles_arborescence::lister_modeles_arborescence),
+        )
+        .route(
+            "/modeles-arborescence/{modele_id}",
+            patch(modeles_arborescence::patch_modele_arborescence),
+        )
         .route(
             "/dossiers/{dossier_id}/parties",
             post(dossiers::creer_partie),

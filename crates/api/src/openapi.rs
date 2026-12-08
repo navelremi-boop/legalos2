@@ -31,6 +31,11 @@ use crate::routes::intercalaires::{
     RetirerIntercalaireRequest, RetirerIntercalaireResponse,
 };
 use crate::routes::invitations::{InvitationResponse, ReponseInvitationRequest};
+use crate::routes::modeles_arborescence::{
+    AppliquerModeleArborescenceRequest, AppliquerModeleArborescenceResponse,
+    ModeleArborescenceResponse, OperationSousChemiseModele, PatchModeleArborescenceRequest,
+    SousChemiseModeleResponse,
+};
 use crate::routes::modeles_documents::{
     DepotModele, LectureModele, ModeleScelle, ScellerModeleRequest,
 };
@@ -82,6 +87,9 @@ use crate::routes::redaction::{
         crate::routes::modeles_documents::preparer_modele,
         crate::routes::modeles_documents::sceller_modele,
         crate::routes::modeles_documents::lire_modele,
+        crate::routes::modeles_arborescence::lister_modeles_arborescence,
+        crate::routes::modeles_arborescence::patch_modele_arborescence,
+        crate::routes::modeles_arborescence::appliquer_modele_arborescence,
         crate::routes::redaction::composer,
         crate::routes::redaction::lire_signature,
         crate::routes::redaction::ecrire_signature,
@@ -248,6 +256,12 @@ use crate::routes::redaction::{
         ScellerModeleRequest,
         ModeleScelle,
         LectureModele,
+        ModeleArborescenceResponse,
+        SousChemiseModeleResponse,
+        PatchModeleArborescenceRequest,
+        OperationSousChemiseModele,
+        AppliquerModeleArborescenceRequest,
+        AppliquerModeleArborescenceResponse,
         CompositionRequest,
         CompositionResponse,
         PieceResume,

@@ -97,6 +97,29 @@ pub fn lire_octets_cache(chemin: String) -> Result<Vec<u8>, String> {
     std::fs::read(&chemin).map_err(|err| err.to_string())
 }
 
+#[derive(Clone, Serialize)]
+pub struct OctetsFichier {
+    pub nom: String,
+    pub octets: Vec<u8>,
+}
+
+/// Lit un fichier local pour l'import classeur. Les chemins restent hors construction d'URL
+/// de dépôt : seuls le nom et les octets remontent à l'interface.
+#[tauri::command]
+pub fn lire_octets_chemin(chemin: String) -> Result<OctetsFichier, String> {
+    let path = PathBuf::from(&chemin);
+    if !path.is_file() {
+        return Err("ce chemin n'est pas un fichier (les dossiers glissés ne sont pas encore importés)".to_owned());
+    }
+    let nom = path
+        .file_name()
+        .ok_or_else(|| "nom de fichier invalide".to_owned())?
+        .to_string_lossy()
+        .into_owned();
+    let octets = std::fs::read(&path).map_err(|err| err.to_string())?;
+    Ok(OctetsFichier { nom, octets })
+}
+
 #[tauri::command]
 pub fn ecrire_octets_cache(chemin: String, octets: Vec<u8>) -> Result<(), String> {
     std::fs::write(&chemin, octets).map_err(|err| err.to_string())

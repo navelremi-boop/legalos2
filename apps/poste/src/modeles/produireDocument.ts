@@ -136,7 +136,14 @@ async function verserOuDifferer(
   octets: Uint8Array,
 ): Promise<boolean> {
   try {
-    await verserDocument(entree.documentId, entree.dossierId, entree.nom, octets, entree.empreinte);
+    await verserDocument(
+      entree.documentId,
+      entree.dossierId,
+      entree.nom,
+      octets,
+      entree.empreinte,
+      entree.repertoireId ?? null,
+    );
     oublierAttente(stock, entree.documentId);
     return false;
   } catch (erreur) {

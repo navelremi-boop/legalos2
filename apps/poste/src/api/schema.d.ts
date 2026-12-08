@@ -900,6 +900,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dossiers/{dossier_id}/appliquer-modele-arborescence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["appliquer_modele_arborescence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dossiers/{dossier_id}/chrono-mails": {
         parameters: {
             query?: never;
@@ -1876,6 +1892,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/modeles-arborescence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lister_modeles_arborescence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modeles-arborescence/{modele_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_modele_arborescence"];
+        trace?: never;
+    };
     "/modeles-documents/{genre}": {
         parameters: {
             query?: never;
@@ -2237,6 +2285,15 @@ export interface components {
             denomination?: string | null;
             forme?: string | null;
             idempotence_cle: string;
+        };
+        AppliquerModeleArborescenceRequest: {
+            idempotence_cle: string;
+        };
+        AppliquerModeleArborescenceResponse: {
+            /** Format: uuid */
+            dossier_id: string;
+            /** Format: int64 */
+            repertoires_crees: number;
         };
         Autorisation: {
             state: string;
@@ -3494,6 +3551,21 @@ export interface components {
             lu: boolean;
             objet: string;
         };
+        ModeleArborescenceResponse: {
+            /** Format: uuid */
+            id: string;
+            nom: string;
+            /** Format: uuid */
+            repertoire_fusion_id?: string | null;
+            /** Format: uuid */
+            repertoire_import_id?: string | null;
+            /** Format: uuid */
+            repertoire_pieces_jointes_id?: string | null;
+            /** Format: int32 */
+            revision: number;
+            sous_chemises: components["schemas"]["SousChemiseModeleResponse"][];
+            type_dossier: string;
+        };
         ModeleResponse: {
             actif: boolean;
             corps_html: string;
@@ -3579,6 +3651,35 @@ export interface components {
             /** Format: int64 */
             revision: number;
             texte: string;
+        };
+        OperationSousChemiseModele: {
+            /** @enum {string} */
+            action: "ajouter";
+            /** Format: uuid */
+            id: string;
+            nom: string;
+            /** Format: int32 */
+            ordre?: number | null;
+            /** Format: uuid */
+            parent_id?: string | null;
+        } | {
+            /** @enum {string} */
+            action: "renommer";
+            /** Format: uuid */
+            id: string;
+            nom: string;
+        } | {
+            /** @enum {string} */
+            action: "ordonner";
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            ordre: number;
+        } | {
+            /** @enum {string} */
+            action: "retirer";
+            /** Format: uuid */
+            id: string;
         };
         OrganismeContactResponse: {
             /** Format: uuid */
@@ -3775,6 +3876,19 @@ export interface components {
             represente_societe?: boolean | null;
             source?: string | null;
             type_lien?: string | null;
+        };
+        PatchModeleArborescenceRequest: {
+            idempotence_cle: string;
+            operations?: components["schemas"]["OperationSousChemiseModele"][];
+            /** Format: uuid */
+            repertoire_fusion_id?: string | null;
+            /** Format: uuid */
+            repertoire_import_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Absent = inchangé ; `null` JSON = effacer la règle.
+             */
+            repertoire_pieces_jointes_id?: string | null;
         };
         PatchModeleRequest: {
             actif?: boolean | null;
@@ -4148,6 +4262,15 @@ export interface components {
              */
             revision: number;
             texte: string;
+        };
+        SousChemiseModeleResponse: {
+            /** Format: uuid */
+            id: string;
+            nom: string;
+            /** Format: int32 */
+            ordre: number;
+            /** Format: uuid */
+            parent_id?: string | null;
         };
         SyncReferentielResponse: {
             /** Format: int32 */
@@ -6925,6 +7048,60 @@ export interface operations {
                 };
             };
             /** @description Dossier introuvable ou hors de vos droits */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    appliquer_modele_arborescence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dossier dont le classeur est vide */
+                dossier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppliquerModeleArborescenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Modèle appliqué */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppliquerModeleArborescenceResponse"];
+                };
+            };
+            /** @description Classeur non vide ou type sans modèle */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -10006,6 +10183,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Sante"];
+                };
+            };
+        };
+    };
+    lister_modeles_arborescence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Modèles d'arborescence du cabinet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModeleArborescenceResponse"][];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    patch_modele_arborescence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Modèle d'arborescence */
+                modele_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchModeleArborescenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Modèle mis à jour */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModeleArborescenceResponse"];
+                };
+            };
+            /** @description Requête invalide */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Modèle introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
         };

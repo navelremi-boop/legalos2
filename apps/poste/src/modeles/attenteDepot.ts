@@ -4,6 +4,8 @@ export type DepotEnAttente = {
   nom: string;
   empreinte: string;
   chemin: string;
+  /** Absent = racine (fusion historique) ; présent = sous-chemise d'import. */
+  repertoireId?: string | null;
 };
 
 const CLE = "legalos.fusion.attente";
@@ -33,11 +35,21 @@ export function oublierAttente(stock: Storage, documentId: string): void {
 function estDepot(valeur: unknown): valeur is DepotEnAttente {
   if (valeur === null || typeof valeur !== "object") return false;
   const ligne = valeur as Record<string, unknown>;
-  return (
-    typeof ligne.documentId === "string" &&
-    typeof ligne.dossierId === "string" &&
-    typeof ligne.nom === "string" &&
-    typeof ligne.empreinte === "string" &&
-    typeof ligne.chemin === "string"
-  );
+  if (
+    typeof ligne.documentId !== "string" ||
+    typeof ligne.dossierId !== "string" ||
+    typeof ligne.nom !== "string" ||
+    typeof ligne.empreinte !== "string" ||
+    typeof ligne.chemin !== "string"
+  ) {
+    return false;
+  }
+  if (
+    ligne.repertoireId !== undefined &&
+    ligne.repertoireId !== null &&
+    typeof ligne.repertoireId !== "string"
+  ) {
+    return false;
+  }
+  return true;
 }

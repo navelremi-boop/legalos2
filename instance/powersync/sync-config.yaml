@@ -286,6 +286,14 @@ streams:
     auto_subscribe: true
     query: SELECT id, cabinet_id, code, libelle, CAST(admet_rattachement AS INTEGER) AS admet_rattachement, CAST(archivee AS INTEGER) AS archivee, revision, cree_le::text AS cree_le FROM qualites WHERE cabinet_id::text = auth.parameter('cabinet_id')
 
+  modeles_arborescence_cabinet:
+    auto_subscribe: true
+    query: SELECT id, cabinet_id, type_dossier, nom, repertoire_pieces_jointes_id, repertoire_fusion_id, repertoire_import_id, revision, cree_le::text AS cree_le FROM modeles_arborescence WHERE cabinet_id::text = auth.parameter('cabinet_id')
+
+  modele_sous_chemises_cabinet:
+    auto_subscribe: true
+    query: SELECT id, modele_id, cabinet_id, parent_id, nom, ordre, cree_le::text AS cree_le FROM modele_sous_chemises WHERE cabinet_id::text = auth.parameter('cabinet_id')
+
   factures_publics:
     auto_subscribe: true
     query: SELECT id, cabinet_id, dossier_id, contact_id, numero::text AS numero, montant_ht_centimes, montant_ttc_centimes, type, statut, objet, date_emission::text AS date_emission, date_echeance::text AS date_echeance, CASE WHEN irrecouvrable THEN 1 ELSE 0 END AS irrecouvrable, irrecouvrable_motif, irrecouvrable_le::text AS irrecouvrable_le, statut_pa FROM factures WHERE visibilite = 'public' AND cabinet_id::text = auth.parameter('cabinet_id')

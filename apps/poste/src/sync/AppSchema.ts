@@ -542,6 +542,34 @@ const qualites = new Table(
   { indexes: { cabinet: ["cabinet_id"], code: ["code"] } },
 );
 
+/** Modèles d'arborescence par type de dossier (Réglages ; règles de destination). */
+const modelesArborescence = new Table(
+  {
+    cabinet_id: column.text,
+    type_dossier: column.text,
+    nom: column.text,
+    repertoire_pieces_jointes_id: column.text,
+    repertoire_fusion_id: column.text,
+    repertoire_import_id: column.text,
+    revision: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { cabinet: ["cabinet_id"], type: ["type_dossier"] } },
+);
+
+/** Sous-chemises d'un modèle d'arborescence. */
+const modeleSousChemises = new Table(
+  {
+    modele_id: column.text,
+    cabinet_id: column.text,
+    parent_id: column.text,
+    nom: column.text,
+    ordre: column.integer,
+    cree_le: column.text,
+  },
+  { indexes: { modele: ["modele_id"], parent: ["parent_id"] } },
+);
+
 const factures = new Table(
   {
     cabinet_id: column.text,
@@ -823,6 +851,8 @@ export const AppSchema = new Schema({
   cabinet_referentiel_prefs: cabinetReferentielPrefs,
   dossier_instances: dossierInstances,
   qualites,
+  modeles_arborescence: modelesArborescence,
+  modele_sous_chemises: modeleSousChemises,
   factures,
   identite_cabinet: identiteCabinet,
   facture_encaissements: factureEncaissements,

@@ -101,7 +101,7 @@ export async function creerSousChemise(params: {
   return appelerJson("POST", "/repertoires", corps);
 }
 
-/** Renomme (ou déplace) une sous-chemise via `PATCH /repertoires/{id}`. */
+/** Renomme une sous-chemise via `PATCH /repertoires/{id}`. */
 export async function renommerSousChemise(params: {
   repertoireId: string;
   baseRevision: number;
@@ -113,6 +113,20 @@ export async function renommerSousChemise(params: {
     base_revision: params.baseRevision,
     idempotence_cle: crypto.randomUUID(),
     nom: valide.nom,
+  };
+  return appelerJson("PATCH", `/repertoires/${params.repertoireId}`, corps);
+}
+
+/** Déplace une sous-chemise (`parent_id` : null = racine). */
+export async function deplacerSousChemise(params: {
+  repertoireId: string;
+  baseRevision: number;
+  parentId: string | null;
+}): Promise<ResultatEcritureRepertoire> {
+  const corps: CorpsRequete<"PatchRepertoireRequest"> = {
+    base_revision: params.baseRevision,
+    idempotence_cle: crypto.randomUUID(),
+    parent_id: params.parentId,
   };
   return appelerJson("PATCH", `/repertoires/${params.repertoireId}`, corps);
 }

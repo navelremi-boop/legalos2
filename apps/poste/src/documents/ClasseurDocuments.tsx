@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -16,33 +17,46 @@ import {
   IconFileDescription,
   IconTrash,
 } from "@tabler/icons-react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   categorieFormat,
   chargerClasseur,
   chargerVersionsDocument,
   compterDocumentsSous,
+  decoderSourceDeplacement,
   documentsDuRepertoire,
   elementsCorbeille,
+  encoderSourceDeplacement,
   enfantsRepertoires,
   filEmplacement,
   formatExtension,
   libelleAuteur,
   lignesContenu,
+  MIME_DEPLACEMENT_CLASSEUR,
   nomDejaPris,
   rechercherDansClasseur,
+  validerDeplacement,
   validerNomClasseur,
   type DocumentClasseur,
   type JeuClasseur,
   type LigneContenu,
+  type SourceDeplacement,
   type TriClasseur,
   type VersionDocumentClasseur,
 } from "@/documents/classeurDonnees";
+import { deplacerDocument } from "@/documents/ecrireDocument";
 import {
   creerSousChemise,
+  deplacerSousChemise,
   mettreEnCorbeille,
   renommerSousChemise,
   restaurerDeCorbeille,
 } from "@/documents/ecrireRepertoire";
+import {
+  fichiersDepuisInput,
+  importerPlusieursFichiers,
+  lireFichiersDepuisChemins,
+} from "@/documents/importerDocuments";
 import { ouvrirDocument } from "@/documents/ouvrirDocument";
 import { fr } from "@/lib/fr";
 import { formatDateActe, formatDateCourte } from "@/lib/format";
@@ -70,6 +84,21 @@ function repertoireCourant(sel: Selection): string | null {
   return null;
 }
 
+function parentDepuisAttribut(valeur: string | null): string | null | undefined {
+  if (valeur === null) return undefined;
+  if (valeur === "") return null;
+  return valeur;
+}
+
+function parentDepuisElement(el: Element | null): string | null | undefined {
+  if (el === null) return undefined;
+  const marque = el.closest("[data-drop-repertoire]");
+  if (marque !== null) {
+    return parentDepuisAttribut(marque.getAttribute("data-drop-repertoire"));
+  }
+  return undefined;
+}
+
 export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [jeu, setJeu] = useState<JeuClasseur>(JEU_VIDE);
   const [selection, setSelection] = useState<Selection>({ kind: "racine" });
@@ -82,7 +111,15 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [message, setMessage] = useState("");
   const [versions, setVersions] = useState<VersionDocumentClasseur[]>([]);
   const [versionsOuvertes, setVersionsOuvertes] = useState(false);
+  const [cibleDrop, setCibleDrop] = useState<string | null | undefined>(undefined);
+  const [glisseInterne, setGlisseInterne] = useState<SourceDeplacement | null>(null);
+  const [importEnCours, setImportEnCours] = useState(false);
   const inputRenRef = useRef<HTMLInputElement>(null);
+  const inputFichierRef = useRef<HTMLInputElement>(null);
+  const jeuRef = useRef(jeu);
+  const parentContenuRef = useRef<string | null>(null);
+  const selectionRef = useRef(selection);
+  const rechercheRef = useRef(recherche);
 
   const recharger = useCallback(() => {
     void chargerClasseur(dossierId)
@@ -91,6 +128,18 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
         setJeu(JEU_VIDE);
       });
   }, [dossierId]);
+
+  useEffect(() => {
+    jeuRef.current = jeu;
+  }, [jeu]);
+
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
+
+  useEffect(() => {
+    rechercheRef.current = recherche;
+  }, [recherche]);
 
   useEffect(() => {
     recharger();
@@ -135,8 +184,18 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const corbeille = useMemo(() => elementsCorbeille(jeu), [jeu]);
   const nbCorbeille = corbeille.repertoires.length + corbeille.documents.length;
 
-  const parentPourContenu = selection.kind === "corbeille" ? null : repertoireCourant(selection);
+  const parentPourContenu =
+    selection.kind === "corbeille"
+      ? null
+      : selection.kind === "document"
+        ? (jeu.documents.find((d) => d.id === selection.id)?.repertoire_id ?? null)
+        : repertoireCourant(selection);
   const enRecherche = recherche.trim() !== "";
+
+  useEffect(() => {
+    parentContenuRef.current = parentPourContenu;
+  }, [parentPourContenu]);
+  const dropsAutorises = !enRecherche && selection.kind !== "corbeille";
   const lignes = useMemo((): LigneContenu[] => {
     if (enRecherche) return rechercherDansClasseur(recherche, jeu, tri);
     if (selection.kind === "corbeille") {
@@ -295,6 +354,200 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     recharger();
   }
 
+  const executerDeplacement = useCallback(
+    async (source: SourceDeplacement, parentCible: string | null) => {
+      const courantJeu = jeuRef.current;
+      const verdict = validerDeplacement(source, parentCible, courantJeu);
+      if (!verdict.ok) {
+        setMessage(fr(verdict.message));
+        return;
+      }
+      if (source.kind === "repertoire") {
+        const courant = courantJeu.repertoires.find((r) => r.id === source.id);
+        if (courant === undefined) return;
+        const resultat = await deplacerSousChemise({
+          repertoireId: source.id,
+          baseRevision: courant.revision,
+          parentId: parentCible,
+        });
+        if (!resultat.ok) {
+          setMessage(fr(resultat.message));
+          return;
+        }
+        const lieu =
+          parentCible === null
+            ? "Documents"
+            : (courantJeu.repertoires.find((r) => r.id === parentCible)?.nom ?? "Documents");
+        setMessage(fr(`« ${courant.nom} » déplacée vers « ${lieu} ».`));
+        recharger();
+        return;
+      }
+      const doc = courantJeu.documents.find((d) => d.id === source.id);
+      if (doc === undefined) return;
+      const resultat = await deplacerDocument({
+        documentId: source.id,
+        baseRevision: doc.revision,
+        repertoireId: parentCible,
+      });
+      if (!resultat.ok) {
+        setMessage(fr(resultat.message));
+        return;
+      }
+      const lieu =
+        parentCible === null
+          ? "Documents"
+          : (courantJeu.repertoires.find((r) => r.id === parentCible)?.nom ?? "Documents");
+      setMessage(fr(`« ${doc.nom} » déplacé vers « ${lieu} », avec ses versions.`));
+      recharger();
+    },
+    [recharger],
+  );
+
+  const executerImport = useCallback(
+    async (
+      fichiers: Awaited<ReturnType<typeof fichiersDepuisInput>>,
+      parentCible: string | null,
+      suite?: string,
+    ) => {
+      if (fichiers.length === 0) {
+        if (suite !== undefined && suite !== "") setMessage(fr(suite));
+        return;
+      }
+      setImportEnCours(true);
+      try {
+        const courantJeu = jeuRef.current;
+        const bilan = await importerPlusieursFichiers({
+          dossierId,
+          repertoireId: parentCible,
+          fichiers,
+          repertoires: courantJeu.repertoires,
+          documents: courantJeu.documents,
+        });
+        const texte = suite !== undefined && suite !== "" ? `${bilan.message} ${suite}` : bilan.message;
+        setMessage(fr(texte.trim()));
+        if (bilan.reussis.length > 0) {
+          const premier = bilan.reussis[0];
+          if (premier !== undefined) {
+            setSelection({ kind: "document", id: premier.documentId });
+          }
+          if (parentCible !== null) {
+            setOuverts((prev) => new Set(prev).add(parentCible));
+          }
+          recharger();
+        }
+      } finally {
+        setImportEnCours(false);
+      }
+    },
+    [dossierId, recharger],
+  );
+
+  const executerImportRef = useRef(executerImport);
+  const executerDeplacementRef = useRef(executerDeplacement);
+  useEffect(() => {
+    executerImportRef.current = executerImport;
+  }, [executerImport]);
+  useEffect(() => {
+    executerDeplacementRef.current = executerDeplacement;
+  }, [executerDeplacement]);
+
+  function commencerGlisseInterne(event: DragEvent, source: SourceDeplacement) {
+    if (!dropsAutorises) return;
+    event.dataTransfer.setData(MIME_DEPLACEMENT_CLASSEUR, encoderSourceDeplacement(source));
+    event.dataTransfer.setData("text/plain", source.id);
+    event.dataTransfer.effectAllowed = "move";
+    setGlisseInterne(source);
+  }
+
+  function survolCible(event: DragEvent, parentCible: string | null) {
+    const types = [...event.dataTransfer.types];
+    const interne = types.includes(MIME_DEPLACEMENT_CLASSEUR) || glisseInterne !== null;
+    const fichiers = types.includes("Files");
+    if (!interne && !fichiers) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = fichiers ? "copy" : "move";
+    setCibleDrop(parentCible);
+  }
+
+  function deposerSurCible(event: DragEvent, parentCible: string | null) {
+    event.preventDefault();
+    setCibleDrop(undefined);
+    const brut = event.dataTransfer.getData(MIME_DEPLACEMENT_CLASSEUR);
+    const source = brut !== "" ? decoderSourceDeplacement(brut) : glisseInterne;
+    setGlisseInterne(null);
+    if (source !== null) {
+      void executerDeplacementRef.current(source, parentCible);
+      return;
+    }
+    if (event.dataTransfer.files.length > 0) {
+      void fichiersDepuisInput(event.dataTransfer.files).then((fichiers) => {
+        void executerImportRef.current(fichiers, parentCible);
+      });
+    }
+  }
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let annule = false;
+    void (async () => {
+      try {
+        stop = await getCurrentWebview().onDragDropEvent((event) => {
+          if (annule) return;
+          const sel = selectionRef.current;
+          const rech = rechercheRef.current.trim() !== "";
+          if (rech || sel.kind === "corbeille") {
+            setCibleDrop(undefined);
+            return;
+          }
+          if (event.payload.type === "leave") {
+            setCibleDrop(undefined);
+            return;
+          }
+          const ratio = window.devicePixelRatio || 1;
+          const x = event.payload.position.x / ratio;
+          const y = event.payload.position.y / ratio;
+          const sous = document.elementFromPoint(x, y);
+          let parent = parentDepuisElement(sous);
+          if (parent === undefined) {
+            const cont = sous?.closest('[data-testid="documents-contenu"]');
+            if (cont) parent = parentContenuRef.current;
+          }
+          if (event.payload.type === "enter" || event.payload.type === "over") {
+            if (parent !== undefined) setCibleDrop(parent);
+            else setCibleDrop(undefined);
+            return;
+          }
+          // type === "drop"
+          setCibleDrop(undefined);
+          const cible = parent !== undefined ? parent : parentContenuRef.current;
+          const chemins = event.payload.paths;
+          void lireFichiersDepuisChemins(chemins).then(({ fichiers, ignores }) => {
+            const suite =
+              ignores.length > 0
+                ? `${String(ignores.length)} élément${ignores.length > 1 ? "s" : ""} ignoré${ignores.length > 1 ? "s" : ""} (dossier ou illisible).`
+                : undefined;
+            if (fichiers.length === 0) {
+              setMessage(
+                fr(
+                  suite ??
+                    "Les dossiers glissés ne sont pas encore importés. Importez les fichiers un par un.",
+                ),
+              );
+              return;
+            }
+            void executerImportRef.current(fichiers, cible, suite);
+          });
+        });
+      } catch {
+        /* hors shell Tauri (tests web) : le dépôt HTML reste disponible */
+      }
+    })();
+    return () => {
+      annule = true;
+      stop?.();
+    };
+  }, [dossierId]);
+
   function onToucheGlobale(event: KeyboardEvent<HTMLDivElement>) {
     if (edition !== null) return;
     if (event.key === "F2" && selection.kind === "repertoire") {
@@ -334,8 +587,41 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
               aria-expanded={subs.length > 0 ? ouvert : undefined}
               data-testid="repertoire"
               data-repertoire-id={rep.id}
+              data-drop-repertoire={rep.id}
+              draggable={dropsAutorises && !enEdition}
+              onDragStart={(e) => {
+                commencerGlisseInterne(e, { kind: "repertoire", id: rep.id });
+              }}
+              onDragEnd={() => {
+                setGlisseInterne(null);
+                setCibleDrop(undefined);
+              }}
+              onDragOver={(e) => {
+                if (!dropsAutorises) return;
+                survolCible(e, rep.id);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setCibleDrop((c) => (c === rep.id ? undefined : c));
+                }
+              }}
+              onDrop={(e) => {
+                if (!dropsAutorises) return;
+                deposerSurCible(e, rep.id);
+              }}
             >
-              <div className={actif ? "classeur-arbre__ligne classeur-arbre__ligne--sel" : "classeur-arbre__ligne"}>
+              <div
+                className={[
+                  "classeur-arbre__ligne",
+                  actif ? "classeur-arbre__ligne--sel" : "",
+                  cibleDrop === rep.id ? "classeur-arbre__ligne--cible" : "",
+                  glisseInterne?.kind === "repertoire" && glisseInterne.id === rep.id
+                    ? "classeur-arbre__ligne--glisse"
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
                 <button
                   type="button"
                   className="classeur-arbre__chev"
@@ -521,8 +807,29 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
       <div className="classeur-arbre" data-testid="documents-arbre" role="tree" aria-label={fr("Sous-chemises du dossier")}>
         <ul role="group">
-          <li role="treeitem" aria-level={1} aria-selected={racineActive}>
-            <div className={racineActive ? "classeur-arbre__ligne classeur-arbre__ligne--sel" : "classeur-arbre__ligne"}>
+          <li
+            role="treeitem"
+            aria-level={1}
+            aria-selected={racineActive}
+            data-drop-repertoire=""
+            onDragOver={(e) => {
+              if (!dropsAutorises) return;
+              survolCible(e, null);
+            }}
+            onDrop={(e) => {
+              if (!dropsAutorises) return;
+              deposerSurCible(e, null);
+            }}
+          >
+            <div
+              className={[
+                "classeur-arbre__ligne",
+                racineActive ? "classeur-arbre__ligne--sel" : "",
+                cibleDrop === null ? "classeur-arbre__ligne--cible" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
               <span className="classeur-arbre__chev" />
               <span className="classeur-arbre__icone" aria-hidden>
                 <IconFolder size={16} stroke={1.6} />
@@ -584,7 +891,28 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
         </ul>
       </div>
 
-      <div className="classeur-contenu" data-testid="documents-contenu">
+      <div
+        className={
+          dropsAutorises && cibleDrop === parentPourContenu
+            ? "classeur-contenu classeur-contenu--cible"
+            : "classeur-contenu"
+        }
+        data-testid="documents-contenu"
+        data-drop-repertoire={dropsAutorises ? (parentPourContenu ?? "") : undefined}
+        onDragOver={(e) => {
+          if (!dropsAutorises) return;
+          survolCible(e, parentPourContenu);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setCibleDrop((c) => (c === parentPourContenu ? undefined : c));
+          }
+        }}
+        onDrop={(e) => {
+          if (!dropsAutorises) return;
+          deposerSurCible(e, parentPourContenu);
+        }}
+      >
         {selection.kind === "corbeille" && !enRecherche ? (
           <div className="classeur-corb-note">
             {fr(
@@ -656,11 +984,45 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                     return (
                       <tr
                         key={`r-${ligne.repertoire.id}`}
-                        className={actif ? "classeur-lig classeur-lig--sel" : "classeur-lig"}
+                        className={[
+                          "classeur-lig",
+                          actif ? "classeur-lig--sel" : "",
+                          cibleDrop === ligne.repertoire.id ? "classeur-lig--cible" : "",
+                          glisseInterne?.kind === "repertoire" &&
+                          glisseInterne.id === ligne.repertoire.id
+                            ? "classeur-lig--glisse"
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
                         tabIndex={0}
                         data-testid="repertoire"
                         data-repertoire-id={ligne.repertoire.id}
+                        data-drop-repertoire={
+                          selection.kind === "corbeille" ? undefined : ligne.repertoire.id
+                        }
+                        draggable={dropsAutorises && !enEdition}
                         aria-selected={actif}
+                        onDragStart={(e) => {
+                          commencerGlisseInterne(e, {
+                            kind: "repertoire",
+                            id: ligne.repertoire.id,
+                          });
+                        }}
+                        onDragEnd={() => {
+                          setGlisseInterne(null);
+                          setCibleDrop(undefined);
+                        }}
+                        onDragOver={(e) => {
+                          if (!dropsAutorises) return;
+                          e.stopPropagation();
+                          survolCible(e, ligne.repertoire.id);
+                        }}
+                        onDrop={(e) => {
+                          if (!dropsAutorises) return;
+                          e.stopPropagation();
+                          deposerSurCible(e, ligne.repertoire.id);
+                        }}
                         onClick={() => {
                           if (selection.kind === "corbeille") return;
                           ouvrirRepertoire(ligne.repertoire.id);
@@ -754,11 +1116,27 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                   return (
                     <tr
                       key={`d-${doc.id}`}
-                      className={actif ? "classeur-lig classeur-lig--sel" : "classeur-lig"}
+                      className={[
+                        "classeur-lig",
+                        actif ? "classeur-lig--sel" : "",
+                        glisseInterne?.kind === "document" && glisseInterne.id === doc.id
+                          ? "classeur-lig--glisse"
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                       tabIndex={0}
                       data-testid="document"
                       data-document-id={doc.id}
+                      draggable={dropsAutorises}
                       aria-selected={actif}
+                      onDragStart={(e) => {
+                        commencerGlisseInterne(e, { kind: "document", id: doc.id });
+                      }}
+                      onDragEnd={() => {
+                        setGlisseInterne(null);
+                        setCibleDrop(undefined);
+                      }}
                       onClick={() => {
                         setSelection({ kind: "document", id: doc.id });
                       }}
@@ -814,13 +1192,20 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
             </table>
           )}
           {!enRecherche && selection.kind !== "corbeille" ? (
-            <div className="classeur-dep">
+            <div
+              className={
+                cibleDrop === parentPourContenu ? "classeur-dep classeur-dep--cible" : "classeur-dep"
+              }
+            >
               {fr(
-                `Déposez ici des fichiers de votre ordinateur : ils rejoignent « ${
-                  parentPourContenu === null
-                    ? "Documents"
-                    : (jeu.repertoires.find((r) => r.id === parentPourContenu)?.nom ?? "Documents")
-                } », version 1 scellée.`,
+                importEnCours
+                  ? "Import en cours…"
+                  : `Déposez ici des fichiers de votre ordinateur : ils rejoignent « ${
+                      parentPourContenu === null
+                        ? "Documents"
+                        : (jeu.repertoires.find((r) => r.id === parentPourContenu)?.nom ??
+                          "Documents")
+                    } », version 1 scellée.`,
               )}
             </div>
           ) : null}
@@ -876,18 +1261,38 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           type="button"
           className="classeur-dock__btn"
           data-testid="documents-importer"
-          disabled
-          title={fr("À brancher : import et glisser-déposer")}
+          disabled={selection.kind === "corbeille" || enRecherche || importEnCours}
+          title={fr("Choisir des fichiers à importer dans la sous-chemise ouverte")}
+          onClick={() => {
+            inputFichierRef.current?.click();
+          }}
         >
           <IconFileImport size={15} stroke={1.7} aria-hidden />
           {fr("Importer")}
         </button>
+        <input
+          ref={inputFichierRef}
+          type="file"
+          multiple
+          hidden
+          data-testid="documents-importer-input"
+          onChange={(e) => {
+            const liste = e.target.files;
+            e.target.value = "";
+            if (liste === null || liste.length === 0) return;
+            void fichiersDepuisInput(liste).then((fichiers) => {
+              void executerImport(fichiers, parentPourContenu);
+            });
+          }}
+        />
         <button
           type="button"
           className="classeur-dock__btn"
           data-testid="documents-modele"
           disabled
-          title={fr("À brancher : modèles d'arborescence")}
+          title={fr(
+            "Application d'un modèle d'arborescence à un classeur vide : disponible après l'écran Réglages des modèles",
+          )}
         >
           <IconFileDescription size={15} stroke={1.7} aria-hidden />
           {fr("Depuis un modèle")}
