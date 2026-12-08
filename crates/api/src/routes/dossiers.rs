@@ -28,7 +28,13 @@ const CHEMISES: &[&str] = &[
 ];
 
 const ROLES_PARTIE: &[&str] = &["client", "adversaire", "confrere"];
-const TYPES_DOSSIER: &[&str] = &["contentieux", "conseil", "autre"];
+const TYPES_DOSSIER: &[&str] = &[
+    "contentieux",
+    "conseil",
+    "recouvrement",
+    "procedure_collective",
+    "autre",
+];
 const ETAPES_DOSSIER: &[&str] = &[
     "ouverture",
     "instruction",
@@ -309,6 +315,20 @@ pub async fn creer_dossier(
         .await
         .map_err(|_| ApiError::internal("droit dossier"))?;
     }
+
+    let visibilite = if body.restreint {
+        "restreint"
+    } else {
+        "public"
+    };
+    crate::modeles_arborescence::appliquer_modele_a_dossier(
+        &mut tx,
+        claims.cabinet_id,
+        body.id,
+        type_dossier,
+        visibilite,
+    )
+    .await?;
 
     tx.commit()
         .await

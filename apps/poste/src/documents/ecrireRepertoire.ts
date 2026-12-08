@@ -119,28 +119,70 @@ export async function renommerSousChemise(params: {
 
 export type CibleCorbeille = { kind: "repertoire" | "document"; id: string };
 
-/**
- * Mise en corbeille : en attente des routes `POST …/corbeille` côté instance.
- */
-export function mettreEnCorbeille(cible: CibleCorbeille): Promise<{ ok: false; message: string }> {
-  return Promise.resolve({
-    ok: false,
-    message:
-      cible.kind === "repertoire"
-        ? "La mise en corbeille des sous-chemises n'est pas encore disponible sur cette instance."
-        : "La mise en corbeille des documents n'est pas encore disponible sur cette instance.",
-  });
+export type ResultatCorbeille = { ok: true } | { ok: false; message: string };
+
+async function appelerCorbeille(
+  methode: "POST",
+  chemin: string,
+  corps: CorpsRequete<"CorbeilleRequest">,
+): Promise<ResultatCorbeille> {
+  const instanceUrl = loadInstanceUrl();
+  if (instanceUrl === null || instanceUrl.trim() === "") {
+    return { ok: false, message: "Adresse de l'instance inconnue. Reconnectez-vous." };
+  }
+  const jeton = await assurerJetonAcces();
+  if (jeton === null) {
+    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
+  }
+  try {
+    const reponse = await fetch(apiUrl(instanceUrl, chemin), {
+      method: methode,
+      headers: {
+        authorization: `Bearer ${jeton}`,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify(corps),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const texte = await reponse.text();
+    let json: unknown = null;
+    if (texte !== "") {
+      try {
+        json = JSON.parse(texte) as unknown;
+      } catch {
+        return { ok: false, message: "Réponse inattendue du serveur." };
+      }
+    }
+    if (!reponse.ok) {
+      return { ok: false, message: messageErreurHttp(reponse.status, json) };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "L'instance est injoignable." };
+  }
 }
 
-/**
- * Restauration depuis la corbeille : en attente des routes `POST …/restaurer` côté instance.
- */
-export function restaurerDeCorbeille(cible: CibleCorbeille): Promise<{ ok: false; message: string }> {
-  return Promise.resolve({
-    ok: false,
-    message:
-      cible.kind === "repertoire"
-        ? "La restauration des sous-chemises n'est pas encore disponible sur cette instance."
-        : "La restauration des documents n'est pas encore disponible sur cette instance.",
-  });
+/** Met une sous-chemise ou un document en corbeille (`POST …/corbeille`). */
+export function mettreEnCorbeille(cible: CibleCorbeille): Promise<ResultatCorbeille> {
+  const corps: CorpsRequete<"CorbeilleRequest"> = {
+    idempotence_cle: crypto.randomUUID(),
+  };
+  const chemin =
+    cible.kind === "repertoire"
+      ? `/repertoires/${cible.id}/corbeille`
+      : `/documents/${cible.id}/corbeille`;
+  return appelerCorbeille("POST", chemin, corps);
+}
+
+/** Restaure depuis la corbeille (`POST …/restaurer`). */
+export function restaurerDeCorbeille(cible: CibleCorbeille): Promise<ResultatCorbeille> {
+  const corps: CorpsRequete<"CorbeilleRequest"> = {
+    idempotence_cle: crypto.randomUUID(),
+  };
+  const chemin =
+    cible.kind === "repertoire"
+      ? `/repertoires/${cible.id}/restaurer`
+      : `/documents/${cible.id}/restaurer`;
+  return appelerCorbeille("POST", chemin, corps);
 }

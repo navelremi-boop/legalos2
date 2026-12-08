@@ -610,3 +610,387 @@ fn extraction_texte_docx_et_pdf() {
     let vide = extraire_texte("sans-texte.pdf", &pdf);
     assert_eq!(vide, "", "pdf sans couche texte → chaîne vide");
 }
+
+#[tokio::test]
+async fn corbeille_repertoire_propage_puis_restaure() {
+    ensure_test_env();
+    require_database_url();
+    let (app, pool) = test_app().await;
+    let token = access_token(&app, "docs-corbeille-rep").await;
+    let dossier_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/dossiers",
+        &token,
+        json!({
+            "id": dossier_id,
+            "idempotence_cle": format!("creer-d-{dossier_id}"),
+            "nom": "Dossier corbeille répertoire",
+            "chemise": "kraft",
+            "juridiction": "TJ Lyon",
+            "numero_rg": "26/00921",
+            "restreint": false
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let parent_id = Uuid::now_v7();
+    let enfant_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/repertoires",
+        &token,
+        json!({
+            "id": parent_id,
+            "dossier_id": dossier_id,
+            "parent_id": null,
+            "nom": "Pieces",
+            "idempotence_cle": format!("rep-{parent_id}")
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/repertoires",
+        &token,
+        json!({
+            "id": enfant_id,
+            "dossier_id": dossier_id,
+            "parent_id": parent_id,
+            "nom": "Courriers",
+            "idempotence_cle": format!("rep-{enfant_id}")
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let document_id = Uuid::now_v7();
+    sqlx::query(
+        r#"
+        INSERT INTO documents (id, cabinet_id, dossier_id, repertoire_id, nom, visibilite, dossier_texte, revision)
+        SELECT $1, $2, dossiers.id, $3, 'note-fictive.docx', dossiers.visibilite, dossiers.id::text, 1
+        FROM dossiers WHERE dossiers.id = $4
+        "#,
+    )
+    .bind(document_id)
+    .bind(uuid_recette(DEMO_CABINET_ID))
+    .bind(enfant_id)
+    .bind(dossier_id)
+    .execute(&pool)
+    .await
+    .expect("document");
+
+    let (st, corps) = json_auth(
+        &app,
+        "POST",
+        &format!("/repertoires/{parent_id}/corbeille"),
+        &token,
+        json!({ "idempotence_cle": format!("corb-{parent_id}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{corps:?}");
+
+    let vivants: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint FROM repertoires
+        WHERE dossier_id = $1 AND id IN ($2, $3) AND supprime_le IS NULL
+        "#,
+    )
+    .bind(dossier_id)
+    .bind(parent_id)
+    .bind(enfant_id)
+    .fetch_one(&pool)
+    .await
+    .expect("vivants");
+    assert_eq!(vivants, 0, "répertoires absents du vivant");
+
+    let doc_corb: bool =
+        sqlx::query_scalar("SELECT (supprime_le IS NOT NULL) FROM documents WHERE id = $1")
+            .bind(document_id)
+            .fetch_one(&pool)
+            .await
+            .expect("doc");
+    assert!(doc_corb, "document suit la sous-chemise");
+
+    let parent_avant: Option<Uuid> =
+        sqlx::query_scalar("SELECT parent_avant FROM repertoires WHERE id = $1")
+            .bind(parent_id)
+            .fetch_one(&pool)
+            .await
+            .expect("parent_avant");
+    assert_eq!(parent_avant, None);
+
+    let enfant_parent: Option<Uuid> =
+        sqlx::query_scalar("SELECT parent_id FROM repertoires WHERE id = $1")
+            .bind(enfant_id)
+            .fetch_one(&pool)
+            .await
+            .expect("parent_id enfant");
+    assert_eq!(enfant_parent, Some(parent_id), "parent_id enfant conservé");
+
+    // Idempotence : second appel OK.
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        &format!("/repertoires/{parent_id}/corbeille"),
+        &token,
+        json!({ "idempotence_cle": format!("corb-{parent_id}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Conflit de nom à la restauration : une autre « Pieces » créée entre-temps.
+    let doublon_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/repertoires",
+        &token,
+        json!({
+            "id": doublon_id,
+            "dossier_id": dossier_id,
+            "parent_id": null,
+            "nom": "Pieces",
+            "idempotence_cle": format!("rep-{doublon_id}")
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, rest) = json_auth(
+        &app,
+        "POST",
+        &format!("/repertoires/{parent_id}/restaurer"),
+        &token,
+        json!({ "idempotence_cle": format!("rest-{parent_id}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{rest:?}");
+    assert_eq!(rest["nom"], "Pieces (2)");
+
+    let restaurés: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint FROM repertoires
+        WHERE id IN ($1, $2) AND supprime_le IS NULL
+        "#,
+    )
+    .bind(parent_id)
+    .bind(enfant_id)
+    .fetch_one(&pool)
+    .await
+    .expect("restaurés");
+    assert_eq!(restaurés, 2);
+    let doc_ok: bool =
+        sqlx::query_scalar("SELECT (supprime_le IS NULL) FROM documents WHERE id = $1")
+            .bind(document_id)
+            .fetch_one(&pool)
+            .await
+            .expect("doc restauré");
+    assert!(doc_ok);
+
+    let err = sqlx::query("DELETE FROM repertoires WHERE id = $1")
+        .bind(parent_id)
+        .execute(&pool)
+        .await
+        .expect_err("delete physique");
+    assert!(
+        err.to_string().contains("suppression physique interdite"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn corbeille_document_et_restauration_racine_si_parent_corbeille() {
+    ensure_test_env();
+    require_database_url();
+    let (app, pool) = test_app().await;
+    let token = access_token(&app, "docs-corbeille-doc").await;
+    let dossier_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/dossiers",
+        &token,
+        json!({
+            "id": dossier_id,
+            "idempotence_cle": format!("creer-d-{dossier_id}"),
+            "nom": "Dossier corbeille document",
+            "chemise": "kraft",
+            "juridiction": "TJ Lyon",
+            "numero_rg": "26/00922",
+            "restreint": false
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let rep_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/repertoires",
+        &token,
+        json!({
+            "id": rep_id,
+            "dossier_id": dossier_id,
+            "parent_id": null,
+            "nom": "Archive",
+            "idempotence_cle": format!("rep-{rep_id}")
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let document_id = Uuid::now_v7();
+    sqlx::query(
+        r#"
+        INSERT INTO documents (
+            id, cabinet_id, dossier_id, repertoire_id, nom, visibilite, dossier_texte, revision
+        )
+        SELECT $1, $2, dossiers.id, $3, 'piece.docx', dossiers.visibilite, dossiers.id::text, 1
+        FROM dossiers WHERE dossiers.id = $4
+        "#,
+    )
+    .bind(document_id)
+    .bind(uuid_recette(DEMO_CABINET_ID))
+    .bind(rep_id)
+    .bind(dossier_id)
+    .execute(&pool)
+    .await
+    .expect("document");
+
+    let (st, corps) = json_auth(
+        &app,
+        "POST",
+        &format!("/documents/{document_id}/corbeille"),
+        &token,
+        json!({ "idempotence_cle": format!("corb-doc-{document_id}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{corps:?}");
+
+    let vivant: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM documents WHERE id = $1 AND supprime_le IS NULL",
+    )
+    .bind(document_id)
+    .fetch_one(&pool)
+    .await
+    .expect("vivant");
+    assert_eq!(vivant, 0);
+
+    // Mettre le parent en corbeille : restauration du document → racine.
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        &format!("/repertoires/{rep_id}/corbeille"),
+        &token,
+        json!({ "idempotence_cle": format!("corb-rep-{rep_id}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, rest) = json_auth(
+        &app,
+        "POST",
+        &format!("/documents/{document_id}/restaurer"),
+        &token,
+        json!({ "idempotence_cle": format!("rest-doc-{document_id}") }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{rest:?}");
+    assert!(rest["repertoire_id"].is_null(), "{rest:?}");
+
+    let err = sqlx::query("DELETE FROM documents WHERE id = $1")
+        .bind(document_id)
+        .execute(&pool)
+        .await
+        .expect_err("delete physique document");
+    assert!(
+        err.to_string().contains("suppression physique interdite"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn creation_dossier_applique_modele_contentieux_sans_doublon() {
+    ensure_test_env();
+    require_database_url();
+    let (app, pool) = test_app().await;
+    let token = access_token(&app, "docs-modele-arbo").await;
+    let dossier_id = Uuid::now_v7();
+    let cle = format!("creer-modele-{dossier_id}");
+    let corps = json!({
+        "id": dossier_id,
+        "idempotence_cle": cle,
+        "nom": "Dossier modèle contentieux",
+        "chemise": "bleu-classeur",
+        "juridiction": "TJ Paris",
+        "numero_rg": "26/00923",
+        "restreint": false,
+        "type_dossier": "contentieux"
+    });
+    let (st, _) = json_auth(&app, "POST", "/dossiers", &token, corps.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let noms: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT nom FROM repertoires
+        WHERE dossier_id = $1 AND parent_id IS NULL AND supprime_le IS NULL
+        ORDER BY ordre, nom
+        "#,
+    )
+    .bind(dossier_id)
+    .fetch_all(&pool)
+    .await
+    .expect("racines");
+    assert_eq!(
+        noms,
+        vec![
+            "Procédure".to_string(),
+            "Pièces".to_string(),
+            "Correspondance".to_string(),
+            "Facturation".to_string(),
+            "Notes internes".to_string(),
+        ]
+    );
+
+    let sous: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint FROM repertoires r
+        INNER JOIN repertoires p ON r.parent_id = p.id
+        WHERE r.dossier_id = $1 AND p.nom = 'Procédure'
+        "#,
+    )
+    .bind(dossier_id)
+    .fetch_one(&pool)
+    .await
+    .expect("sous");
+    assert_eq!(sous, 2);
+
+    let (st, _) = json_auth(&app, "POST", "/dossiers", &token, corps).await;
+    assert_eq!(st, StatusCode::OK);
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*)::bigint FROM repertoires WHERE dossier_id = $1")
+            .bind(dossier_id)
+            .fetch_one(&pool)
+            .await
+            .expect("total");
+    assert_eq!(total, 9, "rejeu ne double pas les sous-chemises");
+
+    let modeles: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint FROM modeles_arborescence
+        WHERE cabinet_id = $1
+        "#,
+    )
+    .bind(uuid_recette(DEMO_CABINET_ID))
+    .fetch_one(&pool)
+    .await
+    .expect("modeles");
+    assert_eq!(modeles, 4);
+}

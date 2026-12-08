@@ -276,12 +276,23 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
         ? ({ kind: "repertoire" as const, id: selection.id })
         : ({ kind: "document" as const, id: selection.id });
     const resultat = await mettreEnCorbeille(cible);
-    setMessage(fr(resultat.message));
+    if (!resultat.ok) {
+      setMessage(fr(resultat.message));
+      return;
+    }
+    setMessage(fr("Élément placé dans la corbeille."));
+    setSelection({ kind: "corbeille" });
+    recharger();
   }
 
   async function restaurer(kind: "repertoire" | "document", id: string) {
     const resultat = await restaurerDeCorbeille({ kind, id });
-    setMessage(fr(resultat.message));
+    if (!resultat.ok) {
+      setMessage(fr(resultat.message));
+      return;
+    }
+    setMessage(fr("Élément restauré."));
+    recharger();
   }
 
   function onToucheGlobale(event: KeyboardEvent<HTMLDivElement>) {

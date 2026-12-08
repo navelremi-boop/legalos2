@@ -126,6 +126,7 @@ const repertoires = new Table(
     supprime_le: column.text,
     supprime_par: column.text,
     parent_avant: column.text,
+    origine_modele_sous_chemise_id: column.text,
     visibilite: column.text,
     revision: column.integer,
     cree_le: column.text,

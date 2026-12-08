@@ -222,6 +222,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/repertoires/{repertoire_id}",
             patch(documents::patch_repertoire),
         )
+        .route(
+            "/repertoires/{repertoire_id}/corbeille",
+            post(documents::corbeille_repertoire),
+        )
+        .route(
+            "/repertoires/{repertoire_id}/restaurer",
+            post(documents::restaurer_repertoire),
+        )
         .route("/documents", post(documents::creer_document))
         .route(
             "/modeles-documents/{genre}",
@@ -232,6 +240,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(modeles_documents::sceller_modele),
         )
         .route("/documents/{document_id}", patch(documents::patch_document))
+        .route(
+            "/documents/{document_id}/corbeille",
+            post(documents::corbeille_document),
+        )
+        .route(
+            "/documents/{document_id}/restaurer",
+            post(documents::restaurer_document),
+        )
         .route(
             "/documents/{document_id}/versions",
             post(documents::preparer_version),

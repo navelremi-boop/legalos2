@@ -853,3 +853,11 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur Documents, tranche UI : intercalaire `documents`, `ClasseurDocuments` 3 volets, création/renommage API, tests 13/13 ; rustfmt `0fa3f2a` ; UI `535477a`.
 
 **État de session.** Fait : TDB VALIDÉ ; classeur migration+API+UI. En cours : Classeur Documents. Prochaine action : CI `535477a` ; corbeille API + modèles arborescence + import DnD ; recette `documents-classeur.mjs`. Points ouverts : xtask install défauts (avant J15) ; B22.
+
+## Incident — relances sans travail
+
+08/12/2026 15:18 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. .mission/STOP créé (ordre d'opération § 4.7).
+
+2026-12-08 — Classeur Documents, tranche corbeille+modèles ([e9cd1e6e](e9cd1e6e-4dcd-48ae-ad05-56a72e358eb0)) : migration 086 (4 modèles seed), routes corbeille/restaurer, application modèle à la création de dossier ; branchement poste `mettreEnCorbeille`/`restaurerDeCorbeille` ; sync `origine_modele_sous_chemise_id`. Tests arborescence 7/7, lint/typecheck OK. STOP § 4.7 (relances vides 15:18) — session arrêtée après commit.
+
+**État de session.** Fait : TDB VALIDÉ ; classeur 085+UI+corbeille/modèles 086. En cours : Classeur Documents (STOP). Prochaine action : retirer `.mission/STOP`, CI tip, sync tables modèles + Réglages admin, import DnD, recette `documents-classeur.mjs`, contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.

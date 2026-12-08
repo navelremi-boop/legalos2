@@ -17,6 +17,7 @@ pub mod indexation_corps;
 pub mod install;
 pub mod invitations;
 pub mod mentions_facture;
+pub mod modeles_arborescence;
 pub mod moteur_mail;
 pub mod oauth_mail;
 pub mod openapi;

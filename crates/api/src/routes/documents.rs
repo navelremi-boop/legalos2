@@ -100,6 +100,11 @@ pub struct ScellerVersionRequest {
     pub idempotence_cle: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CorbeilleRequest {
+    pub idempotence_cle: String,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct VersionScellee {
     pub document_id: Uuid,
@@ -625,6 +630,521 @@ pub async fn patch_document(
 
 #[utoipa::path(
     post,
+    path = "/repertoires/{repertoire_id}/corbeille",
+    tag = "documents",
+    security(("bearer_auth" = [])),
+    request_body = CorbeilleRequest,
+    responses(
+        (status = 200, description = "Répertoire mis en corbeille (idempotent)", body = RepertoireResponse),
+        (status = 400, description = "Clé d'idempotence manquante", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Répertoire introuvable", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn corbeille_repertoire(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(repertoire_id): axum::extract::Path<Uuid>,
+    Json(body): Json<CorbeilleRequest>,
+) -> Result<Json<RepertoireResponse>, ApiError> {
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+            .await
+            .map(Json);
+    }
+    let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool)>(
+        r#"
+        SELECT dossier_id, parent_id, (supprime_le IS NOT NULL)
+        FROM repertoires
+        WHERE id = $1 AND cabinet_id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(repertoire_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture répertoire"))?
+    .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?;
+    exiger_visible_pour(
+        &state,
+        claims.cabinet_id,
+        claims.sub,
+        courant.0,
+        "Répertoire introuvable",
+    )
+    .await?;
+    if !courant.2 {
+        let maintenant = time::OffsetDateTime::now_utc();
+        sqlx::query(
+            r#"
+            UPDATE repertoires
+            SET parent_avant = parent_id,
+                supprime_le = $1,
+                supprime_par = $2,
+                revision = revision + 1
+            WHERE id = $3 AND supprime_le IS NULL
+            "#,
+        )
+        .bind(maintenant)
+        .bind(claims.sub)
+        .bind(repertoire_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("corbeille répertoire"))?;
+        sqlx::query(
+            r#"
+            WITH RECURSIVE descendance AS (
+                SELECT id FROM repertoires WHERE id = $1
+                UNION ALL
+                SELECT r.id
+                FROM repertoires r
+                INNER JOIN descendance d ON r.parent_id = d.id
+            )
+            UPDATE repertoires
+            SET parent_avant = COALESCE(parent_avant, parent_id),
+                supprime_le = $2,
+                supprime_par = $3,
+                revision = revision + 1
+            WHERE id IN (SELECT id FROM descendance WHERE id <> $1)
+              AND cabinet_id = $4
+              AND dossier_id = $5
+              AND supprime_le IS NULL
+            "#,
+        )
+        .bind(repertoire_id)
+        .bind(maintenant)
+        .bind(claims.sub)
+        .bind(claims.cabinet_id)
+        .bind(courant.0)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("corbeille descendants"))?;
+        sqlx::query(
+            r#"
+            WITH RECURSIVE descendance AS (
+                SELECT id FROM repertoires WHERE id = $1
+                UNION ALL
+                SELECT r.id
+                FROM repertoires r
+                INNER JOIN descendance d ON r.parent_id = d.id
+            )
+            UPDATE documents
+            SET parent_avant = COALESCE(parent_avant, repertoire_id),
+                supprime_le = $2,
+                supprime_par = $3,
+                revision = revision + 1
+            WHERE dossier_id = $4
+              AND cabinet_id = $5
+              AND repertoire_id IN (SELECT id FROM descendance)
+              AND supprime_le IS NULL
+            "#,
+        )
+        .bind(repertoire_id)
+        .bind(maintenant)
+        .bind(claims.sub)
+        .bind(courant.0)
+        .bind(claims.cabinet_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("corbeille documents"))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+        .await
+        .map(Json)
+}
+
+#[utoipa::path(
+    post,
+    path = "/repertoires/{repertoire_id}/restaurer",
+    tag = "documents",
+    security(("bearer_auth" = [])),
+    request_body = CorbeilleRequest,
+    responses(
+        (status = 200, description = "Répertoire restauré (idempotent)", body = RepertoireResponse),
+        (status = 400, description = "Clé d'idempotence manquante", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Répertoire introuvable", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn restaurer_repertoire(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(repertoire_id): axum::extract::Path<Uuid>,
+    Json(body): Json<CorbeilleRequest>,
+) -> Result<Json<RepertoireResponse>, ApiError> {
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+            .await
+            .map(Json);
+    }
+    let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>, String, bool)>(
+        r#"
+        SELECT dossier_id, parent_id, parent_avant, nom, (supprime_le IS NOT NULL)
+        FROM repertoires
+        WHERE id = $1 AND cabinet_id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(repertoire_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture répertoire"))?
+    .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?;
+    exiger_visible_pour(
+        &state,
+        claims.cabinet_id,
+        claims.sub,
+        courant.0,
+        "Répertoire introuvable",
+    )
+    .await?;
+    if courant.4 {
+        let parent_cible =
+            parent_restauration_valide(&mut tx, claims.cabinet_id, courant.0, courant.2).await?;
+        let nom = nom_libre_avec_suffixe_repertoire(
+            &mut tx,
+            claims.cabinet_id,
+            courant.0,
+            parent_cible,
+            &courant.3,
+            Some(repertoire_id),
+        )
+        .await?;
+        sqlx::query(
+            r#"
+            UPDATE repertoires
+            SET parent_id = $1,
+                nom = $2,
+                parent_avant = NULL,
+                supprime_le = NULL,
+                supprime_par = NULL,
+                revision = revision + 1
+            WHERE id = $3
+            "#,
+        )
+        .bind(parent_cible)
+        .bind(&nom)
+        .bind(repertoire_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("restauration répertoire"))?;
+        sqlx::query(
+            r#"
+            WITH RECURSIVE descendance AS (
+                SELECT id FROM repertoires WHERE id = $1
+                UNION ALL
+                SELECT r.id
+                FROM repertoires r
+                INNER JOIN descendance d ON r.parent_id = d.id
+            )
+            UPDATE repertoires
+            SET parent_avant = NULL,
+                supprime_le = NULL,
+                supprime_par = NULL,
+                revision = revision + 1
+            WHERE id IN (SELECT id FROM descendance WHERE id <> $1)
+              AND cabinet_id = $2
+              AND dossier_id = $3
+              AND supprime_le IS NOT NULL
+            "#,
+        )
+        .bind(repertoire_id)
+        .bind(claims.cabinet_id)
+        .bind(courant.0)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("restauration descendants"))?;
+        sqlx::query(
+            r#"
+            WITH RECURSIVE descendance AS (
+                SELECT id FROM repertoires WHERE id = $1
+                UNION ALL
+                SELECT r.id
+                FROM repertoires r
+                INNER JOIN descendance d ON r.parent_id = d.id
+            )
+            UPDATE documents
+            SET parent_avant = NULL,
+                supprime_le = NULL,
+                supprime_par = NULL,
+                revision = revision + 1
+            WHERE dossier_id = $2
+              AND cabinet_id = $3
+              AND repertoire_id IN (SELECT id FROM descendance)
+              AND supprime_le IS NOT NULL
+            "#,
+        )
+        .bind(repertoire_id)
+        .bind(courant.0)
+        .bind(claims.cabinet_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("restauration documents"))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+        .await
+        .map(Json)
+}
+
+#[utoipa::path(
+    post,
+    path = "/documents/{document_id}/corbeille",
+    tag = "documents",
+    security(("bearer_auth" = [])),
+    request_body = CorbeilleRequest,
+    responses(
+        (status = 200, description = "Document mis en corbeille (idempotent)", body = DocumentResponse),
+        (status = 400, description = "Clé d'idempotence manquante", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Document introuvable", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn corbeille_document(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(document_id): axum::extract::Path<Uuid>,
+    Json(body): Json<CorbeilleRequest>,
+) -> Result<Json<DocumentResponse>, ApiError> {
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return lire_document(&state, claims.cabinet_id, document_id)
+            .await
+            .map(Json);
+    }
+    let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool)>(
+        r#"
+        SELECT dossier_id, repertoire_id, (supprime_le IS NOT NULL)
+        FROM documents
+        WHERE id = $1 AND cabinet_id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(document_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture document"))?
+    .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
+    exiger_visible_pour(
+        &state,
+        claims.cabinet_id,
+        claims.sub,
+        courant.0,
+        "Document introuvable",
+    )
+    .await?;
+    if !courant.2 {
+        sqlx::query(
+            r#"
+            UPDATE documents
+            SET parent_avant = repertoire_id,
+                supprime_le = $1,
+                supprime_par = $2,
+                revision = revision + 1
+            WHERE id = $3 AND supprime_le IS NULL
+            "#,
+        )
+        .bind(time::OffsetDateTime::now_utc())
+        .bind(claims.sub)
+        .bind(document_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("corbeille document"))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    lire_document(&state, claims.cabinet_id, document_id)
+        .await
+        .map(Json)
+}
+
+#[utoipa::path(
+    post,
+    path = "/documents/{document_id}/restaurer",
+    tag = "documents",
+    security(("bearer_auth" = [])),
+    request_body = CorbeilleRequest,
+    responses(
+        (status = 200, description = "Document restauré (idempotent)", body = DocumentResponse),
+        (status = 400, description = "Clé d'idempotence manquante", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Document introuvable", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn restaurer_document(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    axum::extract::Path(document_id): axum::extract::Path<Uuid>,
+    Json(body): Json<CorbeilleRequest>,
+) -> Result<Json<DocumentResponse>, ApiError> {
+    if body.idempotence_cle.trim().is_empty() {
+        return Err(ApiError::bad_request("Clé d'idempotence requise"));
+    }
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
+    if !reserver_idempotence(&mut tx, &cle).await? {
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?;
+        return lire_document(&state, claims.cabinet_id, document_id)
+            .await
+            .map(Json);
+    }
+    let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>, String, bool)>(
+        r#"
+        SELECT dossier_id, repertoire_id, parent_avant, nom, (supprime_le IS NOT NULL)
+        FROM documents
+        WHERE id = $1 AND cabinet_id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(document_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture document"))?
+    .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
+    exiger_visible_pour(
+        &state,
+        claims.cabinet_id,
+        claims.sub,
+        courant.0,
+        "Document introuvable",
+    )
+    .await?;
+    if courant.4 {
+        let parent_cible =
+            parent_restauration_valide(&mut tx, claims.cabinet_id, courant.0, courant.2).await?;
+        let nom = nom_libre_avec_suffixe_document(
+            &mut tx,
+            claims.cabinet_id,
+            courant.0,
+            parent_cible,
+            &courant.3,
+            Some(document_id),
+        )
+        .await?;
+        sqlx::query(
+            r#"
+            UPDATE documents
+            SET repertoire_id = $1,
+                nom = $2,
+                parent_avant = NULL,
+                supprime_le = NULL,
+                supprime_par = NULL,
+                revision = revision + 1
+            WHERE id = $3
+            "#,
+        )
+        .bind(parent_cible)
+        .bind(&nom)
+        .bind(document_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("restauration document"))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    lire_document(&state, claims.cabinet_id, document_id)
+        .await
+        .map(Json)
+}
+
+#[utoipa::path(
+    post,
     path = "/documents/{document_id}/versions",
     tag = "documents",
     security(("bearer_auth" = [])),
@@ -948,7 +1468,11 @@ async fn verifier_repertoire_du_dossier(
     repertoire_id: Uuid,
 ) -> Result<(), ApiError> {
     let ok = sqlx::query_as::<_, (Uuid,)>(
-        "SELECT id FROM repertoires WHERE id = $1 AND dossier_id = $2 AND cabinet_id = $3",
+        r#"
+        SELECT id FROM repertoires
+        WHERE id = $1 AND dossier_id = $2 AND cabinet_id = $3
+          AND supprime_le IS NULL
+        "#,
     )
     .bind(repertoire_id)
     .bind(dossier_id)
@@ -969,8 +1493,12 @@ async fn verifier_parent_repertoire(
     parent_id: Uuid,
     exclus: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let parent = sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
-        "SELECT dossier_id, parent_id FROM repertoires WHERE id = $1 AND cabinet_id = $2",
+    let parent = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool)>(
+        r#"
+        SELECT dossier_id, parent_id, (supprime_le IS NOT NULL)
+        FROM repertoires
+        WHERE id = $1 AND cabinet_id = $2
+        "#,
     )
     .bind(parent_id)
     .bind(cabinet_id)
@@ -984,6 +1512,11 @@ async fn verifier_parent_repertoire(
     .ok_or_else(|| ApiError::not_found("Répertoire parent introuvable"))?;
     if parent.0 != dossier_id {
         return Err(ApiError::bad_request("Répertoire parent hors dossier"));
+    }
+    if parent.2 {
+        return Err(ApiError::bad_request(
+            "répertoire parent déjà dans la corbeille",
+        ));
     }
     if let Some(id) = exclus {
         let mut courant = Some(parent_id);
@@ -1207,4 +1740,169 @@ async fn lire_document(
 
 fn cle_objet(document_id: Uuid, numero: i32) -> String {
     format!("documents/{document_id}/v{numero}")
+}
+
+async fn parent_restauration_valide(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    parent_avant: Option<Uuid>,
+) -> Result<Option<Uuid>, ApiError> {
+    let Some(parent_id) = parent_avant else {
+        return Ok(None);
+    };
+    let ok = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM repertoires
+            WHERE id = $1
+              AND cabinet_id = $2
+              AND dossier_id = $3
+              AND supprime_le IS NULL
+        )
+        "#,
+    )
+    .bind(parent_id)
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture parent restauration"))?;
+    if ok {
+        Ok(Some(parent_id))
+    } else {
+        Ok(None)
+    }
+}
+
+async fn nom_libre_avec_suffixe_repertoire(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    parent_id: Option<Uuid>,
+    nom: &str,
+    exclus: Option<Uuid>,
+) -> Result<String, ApiError> {
+    if !nom_pris_sous_chemise(tx, cabinet_id, dossier_id, parent_id, nom, exclus, None).await? {
+        return Ok(nom.to_owned());
+    }
+    for n in 2_i32..=10_000 {
+        let candidat = format!("{nom} ({n})");
+        if !nom_pris_sous_chemise(
+            tx, cabinet_id, dossier_id, parent_id, &candidat, exclus, None,
+        )
+        .await?
+        {
+            return Ok(candidat);
+        }
+    }
+    Err(ApiError::internal("suffixe répertoire"))
+}
+
+async fn nom_libre_avec_suffixe_document(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    repertoire_id: Option<Uuid>,
+    nom: &str,
+    exclus: Option<Uuid>,
+) -> Result<String, ApiError> {
+    if !nom_pris_sous_chemise(tx, cabinet_id, dossier_id, repertoire_id, nom, None, exclus).await? {
+        return Ok(nom.to_owned());
+    }
+    for n in 2_i32..=10_000 {
+        let candidat = nom_document_suffixe(nom, n);
+        if !nom_pris_sous_chemise(
+            tx,
+            cabinet_id,
+            dossier_id,
+            repertoire_id,
+            &candidat,
+            None,
+            exclus,
+        )
+        .await?
+        {
+            return Ok(candidat);
+        }
+    }
+    Err(ApiError::internal("suffixe document"))
+}
+
+async fn nom_pris_sous_chemise(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    parent_id: Option<Uuid>,
+    nom: &str,
+    exclus_repertoire: Option<Uuid>,
+    exclus_document: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let conflit_repertoire = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM repertoires
+            WHERE cabinet_id = $1
+              AND dossier_id = $2
+              AND parent_id IS NOT DISTINCT FROM $3
+              AND lower(nom) = lower($4)
+              AND supprime_le IS NULL
+              AND ($5::uuid IS NULL OR id <> $5)
+        )
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .bind(parent_id)
+    .bind(nom)
+    .bind(exclus_repertoire)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("unicité nom répertoire"))?;
+    if conflit_repertoire {
+        return Ok(true);
+    }
+    let conflit_document = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM documents
+            WHERE cabinet_id = $1
+              AND dossier_id = $2
+              AND repertoire_id IS NOT DISTINCT FROM $3
+              AND lower(nom) = lower($4)
+              AND supprime_le IS NULL
+              AND ($5::uuid IS NULL OR id <> $5)
+        )
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(dossier_id)
+    .bind(parent_id)
+    .bind(nom)
+    .bind(exclus_document)
+    .fetch_one(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("unicité nom document"))?;
+    Ok(conflit_document)
+}
+
+fn nom_document_suffixe(nom: &str, n: i32) -> String {
+    if let Some((stem, ext)) = nom.rsplit_once('.') {
+        if !stem.is_empty() && !ext.is_empty() && !ext.contains(['/', '\\']) {
+            return format!("{stem} ({n}).{ext}");
+        }
+    }
+    format!("{nom} ({n})")
 }

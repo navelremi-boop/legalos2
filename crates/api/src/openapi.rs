@@ -16,9 +16,9 @@ use crate::routes::collaborateurs::{
 };
 use crate::routes::destinataires::DestinataireSuggere;
 use crate::routes::documents::{
-    CreerDocumentRequest, CreerRepertoireRequest, DepotDocument, DocumentResponse, LectureDocument,
-    PatchDocumentRequest, PatchRepertoireRequest, PreparerVersionRequest, RepertoireResponse,
-    ScellerVersionRequest, VersionScellee,
+    CorbeilleRequest, CreerDocumentRequest, CreerRepertoireRequest, DepotDocument,
+    DocumentResponse, LectureDocument, PatchDocumentRequest, PatchRepertoireRequest,
+    PreparerVersionRequest, RepertoireResponse, ScellerVersionRequest, VersionScellee,
 };
 use crate::routes::dossiers::{
     CreerDossierRequest, CreerPartieRequest, DossierResponse, PartieResponse,
@@ -70,8 +70,12 @@ use crate::routes::redaction::{
         crate::routes::collaborateurs::lister_collaborateurs,
         crate::routes::documents::creer_repertoire,
         crate::routes::documents::patch_repertoire,
+        crate::routes::documents::corbeille_repertoire,
+        crate::routes::documents::restaurer_repertoire,
         crate::routes::documents::creer_document,
         crate::routes::documents::patch_document,
+        crate::routes::documents::corbeille_document,
+        crate::routes::documents::restaurer_document,
         crate::routes::documents::preparer_version,
         crate::routes::documents::sceller_version,
         crate::routes::documents::lire_version,
@@ -231,6 +235,7 @@ use crate::routes::redaction::{
         CreerRepertoireRequest,
         PatchRepertoireRequest,
         RepertoireResponse,
+        CorbeilleRequest,
         CreerDocumentRequest,
         PatchDocumentRequest,
         DocumentResponse,
