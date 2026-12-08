@@ -415,13 +415,16 @@ try {
   const debutOuverture = Date.now();
   await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
   let ouvertPerf = false;
-  while (Date.now() - debutOuverture < 5_000) {
-    ouvertPerf = await evaluate(`Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
+  while (Date.now() - debutOuverture < 30_000) {
+    // Chronométrer jusqu'à ce que le jeu synchronisé soit rendu (pas la coque vide).
+    ouvertPerf = await evaluate(
+      `([...document.querySelectorAll("[data-testid=repertoire]")].filter((el) => (el.textContent || "").includes("Perf-")).length >= 200)`,
+    );
     if (ouvertPerf) break;
     await sleep(16);
   }
   const msOuverture = Date.now() - debutOuverture;
-  if (!ouvertPerf) fail("intercalaire perf : arbre absent");
+  if (!ouvertPerf) fail("intercalaire perf : 200 sous-chemises Perf-* absentes de l'arbre");
   if (msOuverture >= 500) fail(`ouverture intercalaire perf ${msOuverture} ms (≥ 500)`);
   ok(`ouverture intercalaire 2000 docs en ${msOuverture} ms`);
 
