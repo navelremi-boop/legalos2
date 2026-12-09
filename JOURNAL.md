@@ -911,3 +911,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — Fix poste serde 1.0.230 2c0bbff ; cargo deny poste exit 0 ; CI [48323552339](https://github.com/navelremi-boop/legalos2/actions/runs/48323552339) ; recontrôleur [8bb61123](8bb61123-cb0c-4d1e-8e55-8a6f78e9ede2).
 
 **État de session.** Fait : refus yank poste corrigé 2c0bbff. En cours : Classeur Documents (recontrôleur + CI rust). Prochaine action : si VALIDÉ → plan: coche ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
+2026-12-09 — Recontrôleur REFUSÉ ([8bb61123](8bb61123-cb0c-4d1e-8e55-8a6f78e9ede2)) : CI facturx HTTP 429 Maven ; curl --retry dans ci.yml.
+2026-12-09 — CI 2c0bbff [48323552339](https://github.com/navelremi-boop/legalos2/actions/runs/48323552339) 7/7 (facturx OK après rerun 429). Retry curl ci.yml en stash (jeu protégé). Recontrôleur.
+
+**État de session.** Fait : CI 7/7 sur 2c0bbff. En cours : Classeur Documents (recontrôleur). Prochaine action : plan: coche si VALIDÉ ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP ; stash ci-retry-curl.
