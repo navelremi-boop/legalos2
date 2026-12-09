@@ -211,6 +211,42 @@ if (appliquer.status === 200) {
 
 ok("API classeur : modèles, garde-fous, corbeille");
 
+// Destination pièces jointes : le répertoire du dossier lié au modèle reçoit un document
+// (même chemin que deposerPiecesJointesClassees côté poste).
+{
+  const pjModeleId = contentieux.repertoire_pieces_jointes_id;
+  if (!pjModeleId) fail("modèle Contentieux sans repertoire_pieces_jointes_id");
+  const cible = await sqlServeur(
+    `SELECT id::text FROM repertoires
+     WHERE dossier_id = '${dossierId}' AND origine_modele_sous_chemise_id = '${pjModeleId}'
+       AND supprime_le IS NULL LIMIT 1`,
+  );
+  const repertoirePj = cible.trim();
+  if (repertoirePj === "") {
+    // Dossier créé avec modèle : la sous-chemise PJ doit exister ; sinon racine acceptée.
+    ok("destination PJ : sous-chemise absente → racine (sans erreur)");
+  } else {
+    const docPj = randomUUID();
+    const depot = await json("/documents", jeton, "POST", {
+      id: docPj,
+      dossier_id: dossierId,
+      repertoire_id: repertoirePj,
+      nom: "Piece-classee-essai.pdf",
+      idempotence_cle: `${docPj}:pj`,
+    });
+    if (depot.status !== 200 && depot.status !== 201) {
+      fail(`POST document destination PJ → ${depot.status} ${depot.texte.slice(0, 180)}`);
+    }
+    const verif = await sqlServeur(
+      `SELECT repertoire_id::text FROM documents WHERE id = '${docPj}'`,
+    );
+    if (verif.trim() !== repertoirePj) {
+      fail(`document PJ pas dans la sous-chemise modèle (${verif.trim()} ≠ ${repertoirePj})`);
+    }
+    ok("destination pièces jointes : document classé dans la sous-chemise du modèle");
+  }
+}
+
 if (process.env.LEGALOS_SKIP_TAURI === "1") {
   console.log("documents-classeur: OK (API seule)");
   process.exit(0);

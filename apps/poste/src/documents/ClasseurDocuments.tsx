@@ -55,6 +55,7 @@ import {
   restaurerDeCorbeille,
 } from "@/documents/ecrireRepertoire";
 import { destinationParRegle } from "@/documents/destinationModele";
+import { lireAttente } from "@/modeles/attenteDepot";
 import {
   fichiersDepuisInput,
   importerArbreDepuisNoeuds,
@@ -121,6 +122,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [glisseInterne, setGlisseInterne] = useState<SourceDeplacement | null>(null);
   const [importEnCours, setImportEnCours] = useState(false);
   const [pressePapier, setPressePapier] = useState<SourceDeplacement | null>(null);
+  const [idsAttenteEnvoi, setIdsAttenteEnvoi] = useState<Set<string>>(() => new Set());
   const inputRenRef = useRef<HTMLInputElement>(null);
   const inputFichierRef = useRef<HTMLInputElement>(null);
   const jeuRef = useRef(jeu);
@@ -128,13 +130,22 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const selectionRef = useRef(selection);
   const rechercheRef = useRef(recherche);
 
+  const rafraichirAttentes = useCallback(() => {
+    try {
+      setIdsAttenteEnvoi(new Set(lireAttente(localStorage).map((e) => e.documentId)));
+    } catch {
+      setIdsAttenteEnvoi(new Set());
+    }
+  }, []);
+
   const recharger = useCallback(() => {
     void chargerClasseur(dossierId)
       .then(setJeu)
       .catch(() => {
         setJeu(JEU_VIDE);
       });
-  }, [dossierId]);
+    rafraichirAttentes();
+  }, [dossierId, rafraichirAttentes]);
 
   useEffect(() => {
     jeuRef.current = jeu;
@@ -182,12 +193,29 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   }, [dossierId, recherche, tri, jeu]);
 
   useEffect(() => {
-    recharger();
+    const immediat = window.setTimeout(() => {
+      recharger();
+    }, 0);
     const timer = window.setInterval(recharger, 1_500);
     return () => {
+      window.clearTimeout(immediat);
       window.clearInterval(timer);
     };
   }, [recharger]);
+
+  useEffect(() => {
+    function surSimulation(event: Event) {
+      const texte = (event as CustomEvent<{ message?: string }>).detail.message;
+      if (typeof texte === "string" && texte !== "") {
+        setMessage(fr(texte));
+      }
+      rafraichirAttentes();
+    }
+    window.addEventListener("legalos-classeur-simuler", surSimulation);
+    return () => {
+      window.removeEventListener("legalos-classeur-simuler", surSimulation);
+    };
+  }, [rafraichirAttentes]);
 
   useEffect(() => {
     if (edition !== null) {
@@ -1258,6 +1286,11 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                           </span>
                           <span className="classeur-nomc__t">
                             {fr(doc.nom)}
+                            {idsAttenteEnvoi.has(doc.id) ? (
+                              <span className="classeur-etat-env" data-testid="document-attente-envoi">
+                                {fr("En attente d'envoi")}
+                              </span>
+                            ) : null}
                             {ligne.chemin !== undefined && ligne.chemin !== "" ? (
                               <small className="classeur-nomc__chemin">{fr(ligne.chemin)}</small>
                             ) : null}

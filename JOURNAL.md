@@ -889,3 +889,9 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur : documents-suite exit 0 (recherche contenu + sélecteurs intercalaire Documents) ; s6/s7 exit 0 ; captures 24 PNG.
 2026-12-08 — Classeur : modeles-fusion exit 0 (suffixe nom) ; clippy -D warnings exit 0 ; sans-bouchon exit 0 ; CI 656b89a 7/7 ; tip edb6369 en watch ; controleur Classeur lancé.
 2026-12-08 — Classeur : documents-classeur exit 0 avec mesure perf — ouverture intercalaire 2000 documents / 200 sous-chemises en 28 ms (seuil 500 ms).
+2026-12-08 — Classeur : mesure perf corrigée — attendre 200 sous-chemises Perf-* rendues ; documents-classeur exit 0, ouverture 125 ms (<500). Commit/push 90d9817 (CI en cours). Contrôleur précédent REFUSÉ : perf coque vide, PJ→GED non branché, captures Tenue vides, DnD. Sous-agents messagerie (PJ) et poste-interface (seed+captures) en cours.
+
+**État de session.** Fait : TDB VALIDÉ ; classeur API/UI/import/recette/perf 125 ms 90d9817. En cours : Classeur Documents (PJ→GED, captures enrichies, recontrôleur). Prochaine action : intégrer PJ et captures ; non-régression ; CI 7/7 tip ; contrôleur. Points ouverts : xtask install défauts (avant J15) ; B22.
+2026-12-08 — Classeur : seed tenue-demo (modèles + docs + corbeille) ; captures enrichies (refus, dépôt, arbre) exit 0 ; badge En attente d envoi ; deposerPiecesJointesClassees branché sur classer (octets encore vides — récupération IMAP ouverte) ; destination PJ prouvée API documents-classeur ; lint exit 0 ; CI 90d9817 7/7.
+
+**État de session.** Fait : TDB VALIDÉ ; classeur perf 125 ms ; captures Documents enrichies. En cours : Classeur Documents (recontrôleur). Prochaine action : commit/push captures+PJ caller ; contrôleur ; plan: coche si VALIDÉ. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.

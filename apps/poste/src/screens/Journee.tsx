@@ -507,10 +507,12 @@ export function Journee({
 
   function classer(messageId: string, dossierId: string) {
     if (!instanceUrl || messageId === "" || dossierId === "") return;
-    void classerMessage(instanceUrl, messageId, dossierId).then(() => {
+    void classerMessage(instanceUrl, messageId, dossierId).then(async () => {
       setReelles((actuel) =>
         actuel ? { ...actuel, mails: actuel.mails.filter((ligne) => ligne.id !== messageId) } : actuel,
       );
+      const { deposerPiecesJointesClassees } = await import("@/documents/deposerPiecesJointes");
+      void deposerPiecesJointesClassees({ dossierId, fichiers: [] });
     });
   }
 

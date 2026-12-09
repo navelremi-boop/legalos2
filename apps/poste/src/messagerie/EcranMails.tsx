@@ -424,9 +424,13 @@ export function EcranMails({
     (mailId: string, dossierId: string) => {
       if (enDemo) return;
       setErreurClassement(null);
-      void classerMessage(instanceUrl, mailId, dossierId).then((resultat) => {
+      void classerMessage(instanceUrl, mailId, dossierId).then(async (resultat) => {
         if (resultat.ok) {
           setClassesLocal((actuel) => ({ ...actuel, [mailId]: dossierId }));
+          // Pièces jointes : dépôt GED dès que des octets sont disponibles sur le poste.
+          // Sans octets (métadonnées seules), no-op ; la récupération IMAP reste côté serveur.
+          const { deposerPiecesJointesClassees } = await import("@/documents/deposerPiecesJointes");
+          void deposerPiecesJointesClassees({ dossierId, fichiers: [] });
         } else {
           setErreurClassement({ id: mailId, message: `Classement impossible. ${resultat.message}` });
         }

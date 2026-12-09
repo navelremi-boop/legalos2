@@ -150,6 +150,7 @@ await assurerMails();
 await assurerContacts();
 if (presents >= NOMS.length) {
   await assurerDiligencesFacturees();
+  await assurerDocumentsClasseur();
   process.exit(0);
 }
 
@@ -228,6 +229,121 @@ const comptes = await sql(
 ok(`jeu chargé sur l'instance de démonstration (${comptes})`);
 await assurerMails();
 await assurerDiligencesFacturees();
+await assurerDocumentsClasseur();
+
+/**
+ * Classeur Documents pour les captures Tenue : modèles appliqués aux dossiers vides,
+ * quelques documents fictifs et une entrée en corbeille sur le premier dossier.
+ */
+async function assurerDocumentsClasseur() {
+  const idDe = (nom) => {
+    const h = createHash("sha1").update(`legalos-demo-classeur:${nom}`).digest("hex");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  };
+  const lignes = await sql(
+    `SELECT id || '|' || COALESCE(type_dossier, '') FROM dossiers WHERE nom LIKE 'Tenue — %' ORDER BY nom`,
+  );
+  const dossiers = lignes
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [id, type] = l.split("|");
+      return { id, type };
+    });
+  let modeles = 0;
+  for (const d of dossiers) {
+    const reps = Number(
+      await sql(
+        `SELECT COUNT(*) FROM repertoires WHERE dossier_id = '${d.id}' AND supprime_le IS NULL`,
+      ),
+    );
+    if (reps > 0) continue;
+    const reponse = await fetch(`${demoApi}/dossiers/${d.id}/appliquer-modele-arborescence`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
+      body: JSON.stringify({ idempotence_cle: `tenue-demo-modele-${d.id}` }),
+    });
+    if (!reponse.ok) {
+      const texte = await reponse.text();
+      fail(`appliquer-modele ${d.id} → ${reponse.status} ${texte.slice(0, 160)}`);
+    }
+    modeles += 1;
+  }
+  if (modeles > 0) ok(`modèles d'arborescence appliqués : ${modeles}`);
+
+  const premier = dossiers[0];
+  if (premier === undefined) {
+    ok("aucun dossier Tenue pour le classeur");
+    return;
+  }
+  const cabinet = await sql(`SELECT cabinet_id FROM dossiers WHERE id = '${premier.id}'`);
+  const racine = await sql(
+    `SELECT id FROM repertoires
+     WHERE dossier_id = '${premier.id}' AND parent_id IS NULL AND supprime_le IS NULL
+     ORDER BY ordre, nom LIMIT 1`,
+  );
+  if (racine === "") {
+    fail(`aucune sous-chemise sur ${premier.id} après modèle`);
+  }
+  const docsActifs = Number(
+    await sql(
+      `SELECT COUNT(*) FROM documents WHERE dossier_id = '${premier.id}' AND supprime_le IS NULL`,
+    ),
+  );
+  let sqlTouche = false;
+  if (docsActifs < 3) {
+    const noms = ["Assignation.pdf", "Conclusions.docx", "Courrier client.txt"];
+    for (const nom of noms) {
+      const docId = idDe(`doc:${premier.id}:${nom}`);
+      const present = Number(await sql(`SELECT COUNT(*) FROM documents WHERE id = '${docId}'`)) > 0;
+      if (present) continue;
+      await sql(
+        `INSERT INTO documents (
+           id, cabinet_id, dossier_id, nom, repertoire_id, revision, visibilite, dossier_texte
+         ) VALUES (
+           '${docId}', '${cabinet}', '${premier.id}', '${nom.replace(/'/g, "''")}',
+           '${racine}', 1, 'public', '${premier.id}'
+         )`,
+      );
+      sqlTouche = true;
+    }
+  }
+  const corbeilleId = idDe(`doc:${premier.id}:corbeille`);
+  const corbeillePresente =
+    Number(await sql(`SELECT COUNT(*) FROM documents WHERE id = '${corbeilleId}'`)) > 0;
+  if (!corbeillePresente) {
+    const auteur = await sql(
+      `SELECT id FROM utilisateurs WHERE cabinet_id = '${cabinet}' ORDER BY cree_le LIMIT 1`,
+    );
+    if (auteur === "") fail("aucun utilisateur pour soft-delete corbeille tenue");
+    await sql(
+      `INSERT INTO documents (
+         id, cabinet_id, dossier_id, nom, repertoire_id, revision, visibilite, dossier_texte,
+         supprime_le, supprime_par, parent_avant
+       ) VALUES (
+         '${corbeilleId}', '${cabinet}', '${premier.id}', 'Piece retiree.pdf',
+         NULL, 1, 'public', '${premier.id}',
+         NOW(), '${auteur}', '${racine}'
+       )`,
+    );
+    sqlTouche = true;
+  }
+  if (sqlTouche) {
+    spawnSync("docker", ["restart", "legalos-demo-powersync-1"], { stdio: "inherit" });
+    await new Promise((r) => setTimeout(r, 8_000));
+  }
+  const verif = await sql(
+    `SELECT
+       (SELECT COUNT(*) FROM repertoires r JOIN dossiers d ON d.id = r.dossier_id
+         WHERE d.nom LIKE 'Tenue — %' AND r.supprime_le IS NULL) || ',' ||
+       (SELECT COUNT(*) FROM documents doc JOIN dossiers d ON d.id = doc.dossier_id
+         WHERE d.nom LIKE 'Tenue — %' AND doc.supprime_le IS NULL) || ',' ||
+       (SELECT COUNT(*) FROM documents doc JOIN dossiers d ON d.id = doc.dossier_id
+         WHERE d.nom LIKE 'Tenue — %' AND doc.supprime_le IS NOT NULL)`,
+  );
+  ok(`classeur tenue (reps,docs,corbeille)=(${verif})`);
+}
 
 /** Au moins une diligence facturée sur un dossier Tenue (captures filtre Facturées). */
 async function assurerDiligencesFacturees() {

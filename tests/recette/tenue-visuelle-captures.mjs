@@ -133,10 +133,22 @@ const ECRANS = [
     documents: "creation",
   },
   {
+    id: "dossier-documents-refus",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    documents: "refus",
+  },
+  {
     id: "dossier-documents-corbeille",
     nav: "nav-dossiers",
     testid: "ecran-dossiers",
     documents: "corbeille",
+  },
+  {
+    id: "dossier-documents-depot",
+    nav: "nav-dossiers",
+    testid: "ecran-dossiers",
+    documents: "depot",
   },
   {
     id: "reglages-modeles-arborescence",
@@ -336,7 +348,7 @@ async function aller(ecran) {
   await sleep(300);
 }
 
-/** Intercalaire Documents du dossier Tenue (arbre, saisie, corbeille). */
+/** Intercalaire Documents du dossier Tenue (arbre, saisie, refus, corbeille, dépôt). */
 async function etapeDocuments(mode) {
   await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
   await evaluate(
@@ -351,9 +363,67 @@ async function etapeDocuments(mode) {
   await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
   await evaluate(send, `document.querySelector("[data-testid=intercalaire-documents]")?.click(); true`);
   await attendre("arbre documents", `Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
+  await attendre(
+    "sous-chemises modèle",
+    `document.querySelectorAll("[data-testid=repertoire]").length > 0`,
+  );
+  // Ouvre la première sous-chemise (captures « sous-chemise ouverte »).
+  await evaluate(
+    send,
+    `document.querySelector("[data-testid=repertoire] .classeur-arbre__nom")?.click()
+      || document.querySelector("[data-testid=repertoire]")?.click(); true`,
+  );
+  await attendre(
+    "contenu sous-chemise ou vide",
+    `Boolean(document.querySelector("[data-testid=documents-contenu]"))`,
+  );
+  await sleep(300);
   if (mode === "creation") {
+    // Création à la racine : plus prévisible pour le champ visible dans l'arbre.
+    await evaluate(
+      send,
+      `document.querySelector("[data-testid=documents-fil] button")?.click()
+        || document.querySelector("[data-testid=documents-arbre]")?.click(); true`,
+    );
+    await sleep(200);
     await evaluate(send, `document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click(); true`);
     await attendre("saisie sous-chemise", `Boolean(document.querySelector("[data-testid=documents-creation] input"))`);
+  }
+  if (mode === "refus") {
+    const nomExistant = await evaluate(
+      send,
+      `(() => {
+        const bouton = document.querySelector("[data-testid=repertoire] .classeur-arbre__nom");
+        return (bouton?.textContent || "").trim();
+      })()`,
+    );
+    if (!nomExistant || typeof nomExistant !== "string") fail("refus doublon : nom de sous-chemise introuvable");
+    await evaluate(
+      send,
+      `document.querySelector("[data-testid=documents-fil] button")?.click()
+        || document.querySelector("[data-testid=documents-arbre]")?.click(); true`,
+    );
+    await sleep(200);
+    await evaluate(send, `document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click(); true`);
+    await attendre("saisie sous-chemise", `Boolean(document.querySelector("[data-testid=documents-creation] input"))`);
+    const nomJson = JSON.stringify(nomExistant);
+    await evaluate(
+      send,
+      `(() => {
+        const input = document.querySelector("[data-testid=documents-creation] input");
+        if (!input) return false;
+        const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+        proto?.set?.call(input, ${nomJson});
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        return true;
+      })()`,
+    );
+    await attendre(
+      "refus doublon",
+      `Boolean(document.querySelector("[data-testid=documents-creation] .classeur-ren--err, [data-testid=documents-creation] [aria-invalid=true]"))
+        || (document.body.innerText || "").includes("déjà pris")`,
+    );
   }
   if (mode === "corbeille") {
     await evaluate(
@@ -363,6 +433,41 @@ async function etapeDocuments(mode) {
     await attendre(
       "corbeille active",
       `document.querySelector("[data-testid=documents-corbeille]")?.getAttribute("aria-selected") === "true"`,
+    );
+  }
+  if (mode === "depot") {
+    const docId = await evaluate(
+      send,
+      `(async () => {
+        const visible = document.querySelector("[data-testid=document]")?.getAttribute("data-document-id");
+        if (visible) return visible;
+        const rows = await window.__legalosRecette.lireSqlite(
+          "SELECT d.id AS id FROM documents d JOIN dossiers dos ON dos.id = d.dossier_id WHERE dos.nom LIKE 'Tenue%' AND (d.supprime_le IS NULL OR d.supprime_le = '') LIMIT 1",
+        );
+        return rows?.[0]?.id || "00000000-0000-5000-a000-000000000001";
+      })()`,
+    );
+    await evaluate(
+      send,
+      `(() => {
+        const entree = {
+          documentId: ${JSON.stringify(docId)},
+          dossierId: "tenue-depot",
+          nom: "Depot en cours.pdf",
+          empreinte: ${JSON.stringify("0".repeat(64))},
+          chemin: "cache/depot-en-cours.pdf",
+        };
+        localStorage.setItem("legalos.fusion.attente", JSON.stringify([entree]));
+        window.dispatchEvent(new CustomEvent("legalos-classeur-simuler", {
+          detail: { message: "1 fichier en attente d'envoi (reprise à la reconnexion)." },
+        }));
+        return true;
+      })()`,
+    );
+    await attendre(
+      "avis dépôt en cours",
+      `Boolean(document.querySelector("[data-testid=documents-avis]"))
+        || Boolean(document.querySelector("[data-testid=document-attente-envoi]"))`,
     );
   }
 }
