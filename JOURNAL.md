@@ -901,3 +901,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — CI 3a748ab rouge : cargo-deny yanked serde 1.0.229 ; fix 904811c (serde 1.0.230) ; CI [48313752809](https://github.com/navelremi-boop/legalos2/actions/runs/48313752809) ; controleur en cours.
 
 **État de session.** Fait : Classeur captures 3a748ab ; serde yank 904811c. En cours : controleur Classeur + CI tip. Prochaine action : attendre VALIDÉ/REFUSÉ et CI 7/7 ; plan: coche si VALIDÉ. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
+2026-12-09 — Reprise Classeur : tip 64ffd95 CI 7/7 [48313831152](https://github.com/navelremi-boop/legalos2/actions/runs/48313831152) ; documents-classeur OK 257 ms (controleur) ; documents-suite a échoué EADDRINUSE/beforeDevCommand — relance nreg + captures + controleur.
+
+**État de session.** Fait : tip vert 64ffd95. En cours : Classeur Documents (nreg + controleur). Prochaine action : documents-suite/s7/modeles-fusion/captures exit 0 ; controleur ; plan: coche si VALIDÉ. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
