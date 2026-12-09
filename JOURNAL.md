@@ -918,3 +918,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — Classeur Documents **VALIDÉ** contrôleur [1b9f16f6](1b9f16f6-74d6-4f0c-9598-73d3c902b865) ; tip 2c0bbff ; CI [48323552339](https://github.com/navelremi-boop/legalos2/actions/runs/48323552339) 7/7. plan: e0557f6. Dette : octets PJ IMAP ; note hors jalon 0xc0000354.
 
 **État de session.** Fait : Classeur Documents VALIDÉ et coché. En cours : **Stabilisation du poste** (série A : 15× j11 + gflags, avant toute modif powersync). Prochaine action : procédure gflags + 15 passes j11-connexion-boites. Points ouverts : xtask défauts (avant J15) ; B22 ; octets PJ IMAP ; stash ci-retry-curl.
+2026-12-09 — Stabilisation série A : tas pleine page confirmé (IFEO legal-os-poste.exe GlobalFlag 0x02000000, PageHeapFlags 0x3). Lancement 15× j11-connexion-boites --build (log .mission/serie-a-stabilisation.log). Aucune modif powersync avant la mesure.
+
+**État de session.** Fait : Classeur VALIDÉ ; gflags pleine page actif. En cours : Stabilisation série A (15 passes). Prochaine action : consignercrashs/piles dans JOURNAL ; puis critères synchro/jeton/cache. Points ouverts : xtask défauts ; B22 ; octets PJ IMAP ; stash ci-retry-curl.
