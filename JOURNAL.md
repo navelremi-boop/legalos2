@@ -921,3 +921,10 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — Stabilisation série A : tas pleine page confirmé (IFEO legal-os-poste.exe GlobalFlag 0x02000000, PageHeapFlags 0x3). Lancement 15× j11-connexion-boites --build (log .mission/serie-a-stabilisation.log). Aucune modif powersync avant la mesure.
 
 **État de session.** Fait : Classeur VALIDÉ ; gflags pleine page actif. En cours : Stabilisation série A (15 passes). Prochaine action : consignercrashs/piles dans JOURNAL ; puis critères synchro/jeton/cache. Points ouverts : xtask défauts ; B22 ; octets PJ IMAP ; stash ci-retry-curl.
+
+## Incident — relances sans travail
+
+09/12/2026 22:27 (heure de Paris) — deux relances consécutives sans commande exécutée ni commit. .mission/STOP créé (ordre d'opération § 4.7).
+2026-12-09 — Reprise après STOP (relances vides) : commandement « Mission en cours ». Jalon : Stabilisation du poste, série A en cours.
+
+**État de session.** Fait : Classeur VALIDÉ ; gflags actif ; série A lancée. En cours : Stabilisation série A. Prochaine action : attendre fin 15 passes, consigner crashes/piles ; puis critères synchro (sans modif powersync avant mesure A). Points ouverts : xtask défauts ; B22 ; octets PJ IMAP ; stash ci-retry-curl.
