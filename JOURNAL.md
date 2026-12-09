@@ -908,3 +908,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 
 **État de session.** Fait : nreg + captures tip 5ad025. En cours : Classeur Documents (controleur + CI). Prochaine action : si VALIDÉ → plan: coche puis Stabilisation série A ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
 2026-12-09 — Contrôleur Classeur REFUSÉ ([f3dd6f9d](f3dd6f9d-660f-4725-a4d2-f389deb3fff2)) : serde 1.0.229 yanké dans pps/poste/src-tauri/Cargo.lock ; correctif 1.0.230.
+2026-12-09 — Fix poste serde 1.0.230 2c0bbff ; cargo deny poste exit 0 ; CI [48323552339](https://github.com/navelremi-boop/legalos2/actions/runs/48323552339) ; recontrôleur [8bb61123](8bb61123-cb0c-4d1e-8e55-8a6f78e9ede2).
+
+**État de session.** Fait : refus yank poste corrigé 2c0bbff. En cours : Classeur Documents (recontrôleur + CI rust). Prochaine action : si VALIDÉ → plan: coche ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
