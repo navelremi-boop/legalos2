@@ -898,3 +898,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur : push 3a748ab (captures+PJ caller) ; CI [48311217639](https://github.com/navelremi-boop/legalos2/actions/runs/48311217639) ; controleur relance.
 
 **État de session.** Fait : captures Documents enrichies 3a748ab. En cours : Classeur Documents (controleur + CI). Prochaine action : attendre controleur et CI 7/7 ; plan: coche si VALIDÉ ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
+2026-12-09 — CI 3a748ab rouge : cargo-deny yanked serde 1.0.229 ; fix 904811c (serde 1.0.230) ; CI [48313752809](https://github.com/navelremi-boop/legalos2/actions/runs/48313752809) ; controleur en cours.
+
+**État de session.** Fait : Classeur captures 3a748ab ; serde yank 904811c. En cours : controleur Classeur + CI tip. Prochaine action : attendre VALIDÉ/REFUSÉ et CI 7/7 ; plan: coche si VALIDÉ. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
