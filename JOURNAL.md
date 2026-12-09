@@ -895,3 +895,6 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-08 — Classeur : seed tenue-demo (modèles + docs + corbeille) ; captures enrichies (refus, dépôt, arbre) exit 0 ; badge En attente d envoi ; deposerPiecesJointesClassees branché sur classer (octets encore vides — récupération IMAP ouverte) ; destination PJ prouvée API documents-classeur ; lint exit 0 ; CI 90d9817 7/7.
 
 **État de session.** Fait : TDB VALIDÉ ; classeur perf 125 ms ; captures Documents enrichies. En cours : Classeur Documents (recontrôleur). Prochaine action : commit/push captures+PJ caller ; contrôleur ; plan: coche si VALIDÉ. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
+2026-12-08 — Classeur : push 3a748ab (captures+PJ caller) ; CI [48311217639](https://github.com/navelremi-boop/legalos2/actions/runs/48311217639) ; controleur relance.
+
+**État de session.** Fait : captures Documents enrichies 3a748ab. En cours : Classeur Documents (controleur + CI). Prochaine action : attendre controleur et CI 7/7 ; plan: coche si VALIDÉ ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
