@@ -907,3 +907,4 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — Classeur nreg complète : s7/modeles-fusion/documents-suite/clippy/lint/sans-bouchon exit 0 ; captures exit 0 ; tip 5ad025 ; CI [48318681937](https://github.com/navelremi-boop/legalos2/actions/runs/48318681937) ; controleur [f3dd6f9d](f3dd6f9d-660f-4725-a4d2-f389deb3fff2).
 
 **État de session.** Fait : nreg + captures tip 5ad025. En cours : Classeur Documents (controleur + CI). Prochaine action : si VALIDÉ → plan: coche puis Stabilisation série A ; sinon corriger. Points ouverts : xtask install défauts (avant J15) ; B22 ; octets PJ IMAP.
+2026-12-09 — Contrôleur Classeur REFUSÉ ([f3dd6f9d](f3dd6f9d-660f-4725-a4d2-f389deb3fff2)) : serde 1.0.229 yanké dans pps/poste/src-tauri/Cargo.lock ; correctif 1.0.230.
