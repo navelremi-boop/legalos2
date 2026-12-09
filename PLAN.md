@@ -1,6 +1,6 @@
 # LEGAL OS — Plan de mission
 
-Dernière mise à jour : 2026-12-08 (**Tableau de bord** validé ; jalon en cours : **Classeur Documents** ; lots **Stabilisation du poste**, **Exploitation de l'instance** et **Durcissement du serveur** inscrits ; **Facturation, suite**, **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
+Dernière mise à jour : 2026-12-09 (**Classeur Documents** validé ; jalon en cours : **Stabilisation du poste** ; lots **Stabilisation du poste**, **Exploitation de l'instance** et **Durcissement du serveur** inscrits ; **Facturation, suite**, **Conventions d'honoraires**, **Diligences**, **Structures et capital**, **Juridictions et administrations**, **J8, lot correctif Factur-X**, **Annuaire** et **Tenue visuelle** validés, veto B9 levé à titre provisoire le 30/10/2026 ; le crash `0xC0000374` bloque J14).
 
 Références : `docs/cahier-des-charges.md`, `docs/ordre-operation.md`, scénarios S1–S14.
 
@@ -432,7 +432,7 @@ Preuve visuelle commune à tout jalon d'écran : le contrôleur rend la maquette
     - `node tests/recette/tenue-visuelle-captures.mjs` → exit 0 (consigne du 28/10/2026 : captures jour et nuit à 1 366 × 768, 1 920 × 1 080 et 2 560 × 1 440, sur le jeu de démonstration).
     - `pnpm --filter @legal-os/poste lint:ci` → exit 0 ; contrôleur VALIDÉ ; CI verte.
 
-- [ ] **Classeur Documents** — § 4.2 n° 6 — critères validés par l'architecte le 07/12/2026 — après Tableau de bord, avant Stabilisation du poste — détail : `docs/consignes/criteres-documents.md` ; maquette `design/maquettes/prototype-documents.html`
+- [x] **Classeur Documents** — VALIDÉ `2c0bbff` (contrôleur [1b9f16f6](1b9f16f6-74d6-4f0c-9598-73d3c902b865), CI [48323552339](https://github.com/navelremi-boop/legalos2/actions/runs/48323552339)) — critères validés par l'architecte le 07/12/2026 — après Tableau de bord, avant Stabilisation du poste — détail : `docs/consignes/criteres-documents.md` ; maquette `design/maquettes/prototype-documents.html`
   - **Critères d'acceptation (commandes)** :
     - `node tests/recette/documents-classeur.mjs` → exit 0 (API, Postgres réel, puis app Tauri) :
       - **Intercalaire « Documents »** : intercalaire standard (identifiant `documents`), d'après la maquette : arborescence des sous-chemises à gauche (ordre du modèle, compteur de documents, corbeille en bas), contenu de la sous-chemise ouverte au centre (sous-chemises d'abord, puis documents ; tri par nom ou par date de modification), aperçu à droite (jalon suivant ; d'ici là, nom, format, taille, auteur et versions), fil d'emplacement cliquable, recherche dans le dossier (nom de document, emplacement affiché sous le nom), barre du bas « Nouvelle sous-chemise », « Importer », « Depuis un modèle ». `data-testid` stables.
