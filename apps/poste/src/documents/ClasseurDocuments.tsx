@@ -23,7 +23,7 @@ import {
   chargerClasseur,
   chargerVersionsDocument,
   cheminAffiche,
-  compterDocumentsSous,
+  compteursDocumentsParRepertoire,
   decoderSourceDeplacement,
   documentsDuRepertoire,
   elementsCorbeille,
@@ -153,15 +153,9 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const jeuRef = useRef(jeu);
   const parentContenuRef = useRef<string | null>(null);
   const selectionRef = useRef(selection);
+  const pressePapierRef = useRef<SourceDeplacement | null>(null);
+  const glisseInterneRef = useRef<SourceDeplacement | null>(null);
   const rechercheRef = useRef(recherche);
-
-  const rafraichirAttentes = useCallback(() => {
-    try {
-      setIdsAttenteEnvoi(new Set(lireAttente(localStorage).map((e) => e.documentId)));
-    } catch {
-      setIdsAttenteEnvoi(new Set());
-    }
-  }, []);
 
   const recharger = useCallback(() => {
     void chargerClasseur(dossierId)
@@ -187,6 +181,10 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   useEffect(() => {
     selectionRef.current = selection;
   }, [selection]);
+
+  useEffect(() => {
+    pressePapierRef.current = pressePapier;
+  }, [pressePapier]);
 
   useEffect(() => {
     rechercheRef.current = recherche;
@@ -238,17 +236,17 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   useEffect(() => {
     function surSimulation(event: Event) {
-      const texte = (event as CustomEvent<{ message?: string }>).detail.message;
+      const texte = (event as CustomEvent<{ message?: string }>).detail?.message;
       if (typeof texte === "string" && texte !== "") {
         setMessage(fr(texte));
       }
-      rafraichirAttentes();
+      recharger();
     }
     window.addEventListener("legalos-classeur-simuler", surSimulation);
     return () => {
       window.removeEventListener("legalos-classeur-simuler", surSimulation);
     };
-  }, [rafraichirAttentes]);
+  }, [recharger]);
 
   useEffect(() => {
     if (edition !== null) {
@@ -284,6 +282,10 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   const corbeille = useMemo(() => elementsCorbeille(jeu), [jeu]);
   const nbCorbeille = corbeille.repertoires.length + corbeille.documents.length;
+  const compteursDocs = useMemo(
+    () => compteursDocumentsParRepertoire(jeu.repertoires, jeu.documents),
+    [jeu.documents, jeu.repertoires],
+  );
   const classeurVide = useMemo(
     () =>
       jeu.repertoires.every((r) => r.supprime_le !== null) &&
@@ -467,12 +469,13 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   }
 
   async function supprimerSelection() {
-    if (selection.kind === "racine" || selection.kind === "corbeille") return;
+    const sel = selectionRef.current;
+    if (sel.kind === "racine" || sel.kind === "corbeille") return;
     if (edition !== null) return;
     const cible =
-      selection.kind === "repertoire"
-        ? ({ kind: "repertoire" as const, id: selection.id })
-        : ({ kind: "document" as const, id: selection.id });
+      sel.kind === "repertoire"
+        ? ({ kind: "repertoire" as const, id: sel.id })
+        : ({ kind: "document" as const, id: sel.id });
     const resultat = await mettreEnCorbeille(cible);
     if (!resultat.ok) {
       setMessage(fr(resultat.message));
@@ -648,12 +651,16 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     event.dataTransfer.setData(MIME_DEPLACEMENT_CLASSEUR, encoderSourceDeplacement(source));
     event.dataTransfer.setData("text/plain", source.id);
     event.dataTransfer.effectAllowed = "move";
+    glisseInterneRef.current = source;
     setGlisseInterne(source);
   }
 
   function survolCible(event: DragEvent, parentCible: string | null) {
     const types = [...event.dataTransfer.types];
-    const interne = types.includes(MIME_DEPLACEMENT_CLASSEUR) || glisseInterne !== null;
+    const interne =
+      types.includes(MIME_DEPLACEMENT_CLASSEUR) ||
+      glisseInterneRef.current !== null ||
+      glisseInterne !== null;
     const fichiers = types.includes("Files");
     if (!interne && !fichiers) return;
     event.preventDefault();
@@ -665,7 +672,9 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     event.preventDefault();
     setCibleDrop(undefined);
     const brut = event.dataTransfer.getData(MIME_DEPLACEMENT_CLASSEUR);
-    const source = brut !== "" ? decoderSourceDeplacement(brut) : glisseInterne;
+    const source =
+      brut !== "" ? decoderSourceDeplacement(brut) : (glisseInterneRef.current ?? glisseInterne);
+    glisseInterneRef.current = null;
     setGlisseInterne(null);
     if (source !== null) {
       void executerDeplacementRef.current(source, parentCible);
@@ -755,28 +764,33 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     if (edition !== null) return;
     const cible = event.target as HTMLElement | null;
     if (cible?.tagName === "INPUT" || cible?.tagName === "TEXTAREA") return;
-    if (event.key === "F2" && selection.kind === "repertoire") {
+    const sel = selectionRef.current;
+    if (event.key === "F2" && sel.kind === "repertoire") {
       event.preventDefault();
-      commencerRenommage(selection.id, "arbre");
+      commencerRenommage(sel.id, "arbre");
       return;
     }
-    if (event.key === "F2" && selection.kind === "document") {
+    if (event.key === "F2" && sel.kind === "document") {
       event.preventDefault();
-      commencerRenommageDocument(selection.id);
+      commencerRenommageDocument(sel.id);
       return;
     }
     if ((event.ctrlKey || event.metaKey) && (event.key === "x" || event.key === "X")) {
-      if (selection.kind === "repertoire" || selection.kind === "document") {
+      if (sel.kind === "repertoire" || sel.kind === "document") {
         event.preventDefault();
-        setPressePapier({ kind: selection.kind, id: selection.id });
+        const coupe: SourceDeplacement = { kind: sel.kind, id: sel.id };
+        pressePapierRef.current = coupe;
+        setPressePapier(coupe);
         setMessage(fr("Élément prêt à déplacer. Ctrl+V pour le coller dans la sous-chemise ouverte."));
       }
       return;
     }
     if ((event.ctrlKey || event.metaKey) && (event.key === "v" || event.key === "V")) {
-      if (pressePapier !== null && selection.kind !== "corbeille") {
+      const coupe = pressePapierRef.current;
+      if (coupe !== null && sel.kind !== "corbeille") {
         event.preventDefault();
-        void executerDeplacement(pressePapier, parentPourContenu).then(() => {
+        void executerDeplacementRef.current(coupe, parentContenuRef.current).then(() => {
+          pressePapierRef.current = null;
           setPressePapier(null);
         });
       }
@@ -802,7 +816,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
             edition?.kind === "renommage" &&
             edition.repertoireId === rep.id &&
             edition.lieu === "arbre";
-          const nb = compterDocumentsSous(rep.id, jeu.repertoires, jeu.documents);
+          const nb = compteursDocs.get(rep.id) ?? 0;
           return (
             <li
               key={rep.id}
@@ -871,6 +885,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                 {enEdition ? (
                   <input
                     ref={inputRenRef}
+                    data-testid="documents-renommage"
                     className={erreurSaisie !== "" ? "classeur-ren classeur-ren--err" : "classeur-ren"}
                     value={saisie}
                     aria-label={fr("Nom de la sous-chemise")}
@@ -896,6 +911,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                   <button
                     type="button"
                     className="classeur-arbre__nom"
+                    data-testid="documents-nom-sous-chemise"
                     tabIndex={actif ? 0 : -1}
                     onClick={() => {
                       ouvrirRepertoire(rep.id);
@@ -1069,20 +1085,15 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
               >
                 {fr("Documents")}
               </button>
-              {documentsDuRepertoire(jeu.documents, null).length +
-                enfantsRepertoires(jeu.repertoires, null).reduce(
-                  (n, r) => n + compterDocumentsSous(r.id, jeu.repertoires, jeu.documents),
-                  0,
-                ) >
-              0 ? (
-                <span className="classeur-arbre__nb">
-                  {documentsDuRepertoire(jeu.documents, null).length +
-                    enfantsRepertoires(jeu.repertoires, null).reduce(
-                      (n, r) => n + compterDocumentsSous(r.id, jeu.repertoires, jeu.documents),
-                      0,
-                    )}
-                </span>
-              ) : null}
+              {(() => {
+                const nbRacine =
+                  documentsDuRepertoire(jeu.documents, null).length +
+                  enfantsRepertoires(jeu.repertoires, null).reduce(
+                    (n, r) => n + (compteursDocs.get(r.id) ?? 0),
+                    0,
+                  );
+                return nbRacine > 0 ? <span className="classeur-arbre__nb">{nbRacine}</span> : null;
+              })()}
             </div>
             {renduArbre(null, 2)}
           </li>
@@ -1367,6 +1378,11 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                       }}
                       onClick={() => {
                         setSelection({ kind: "document", id: doc.id });
+                      }}
+                      onDoubleClick={() => {
+                        if (selection.kind === "corbeille") return;
+                        setSelection({ kind: "document", id: doc.id });
+                        commencerRenommageDocument(doc.id);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
