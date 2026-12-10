@@ -17,7 +17,7 @@ import {
   IconFileDescription,
   IconTrash,
 } from "@tabler/icons-react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
 import {
   categorieFormat,
   chargerClasseur,
@@ -58,9 +58,9 @@ import { destinationParRegle } from "@/documents/destinationModele";
 import { lireAttente } from "@/modeles/attenteDepot";
 import {
   fichiersDepuisInput,
-  importerArbreDepuisNoeuds,
+  importerDepuisDepot,
   importerPlusieursFichiers,
-  lireArbresDepuisChemins,
+  type MetaNoeudDepot,
 } from "@/documents/importerDocuments";
 import { appliquerModeleArborescence } from "@/documents/modelesArborescenceApi";
 import { ouvrirDocument } from "@/documents/ouvrirDocument";
@@ -527,25 +527,25 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     [dossierId, recharger, resoudreParentImport],
   );
 
-  const executerImportArbre = useCallback(
-    async (chemins: readonly string[], parentCible: string | null) => {
+  const executerImportDepot = useCallback(
+    async (
+      identifiant: string,
+      noeuds: readonly MetaNoeudDepot[],
+      parentCible: string | null,
+    ) => {
       setImportEnCours(true);
       try {
-        const { noeuds, messageErreur } = await lireArbresDepuisChemins(chemins);
-        if (messageErreur !== null) {
-          setMessage(fr(messageErreur));
-          return;
-        }
         if (noeuds.length === 0) {
           setMessage(fr("Aucun fichier à importer."));
           return;
         }
         const courantJeu = jeuRef.current;
         const repertoireId = await resoudreParentImport(parentCible);
-        const bilan = await importerArbreDepuisNoeuds({
+        const bilan = await importerDepuisDepot({
+          identifiant,
+          noeuds,
           dossierId,
           parentId: repertoireId,
-          noeuds,
           repertoires: courantJeu.repertoires,
           documents: courantJeu.documents,
         });
@@ -568,14 +568,14 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   );
 
   const executerImportRef = useRef(executerImport);
-  const executerImportArbreRef = useRef(executerImportArbre);
+  const executerImportDepotRef = useRef(executerImportDepot);
   const executerDeplacementRef = useRef(executerDeplacement);
   useEffect(() => {
     executerImportRef.current = executerImport;
   }, [executerImport]);
   useEffect(() => {
-    executerImportArbreRef.current = executerImportArbre;
-  }, [executerImportArbre]);
+    executerImportDepotRef.current = executerImportDepot;
+  }, [executerImportDepot]);
   useEffect(() => {
     executerDeplacementRef.current = executerDeplacement;
   }, [executerDeplacement]);
@@ -616,49 +616,75 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   }
 
   useEffect(() => {
-    let stop: (() => void) | undefined;
+    let stopSurvol: (() => void) | undefined;
+    let stopPret: (() => void) | undefined;
     let annule = false;
+
+    function parentDepuisPosition(xPhysique: number, yPhysique: number): string | null {
+      const ratio = window.devicePixelRatio || 1;
+      const x = xPhysique / ratio;
+      const y = yPhysique / ratio;
+      const sous = document.elementFromPoint(x, y);
+      let parent = parentDepuisElement(sous);
+      if (parent === undefined) {
+        const cont = sous?.closest('[data-testid="documents-contenu"]');
+        if (cont) parent = parentContenuRef.current;
+      }
+      return parent !== undefined ? parent : parentContenuRef.current;
+    }
+
     void (async () => {
       try {
-        stop = await getCurrentWebview().onDragDropEvent((event) => {
+        // Survol : positions seules (Rust), jamais de chemins OS.
+        stopSurvol = await listen<{ phase: string; x: number; y: number }>(
+          "depot-survol",
+          (event) => {
+            if (annule) return;
+            const sel = selectionRef.current;
+            const rech = rechercheRef.current.trim() !== "";
+            if (rech || sel.kind === "corbeille") {
+              setCibleDrop(undefined);
+              return;
+            }
+            if (event.payload.phase === "leave") {
+              setCibleDrop(undefined);
+              return;
+            }
+            setCibleDrop(parentDepuisPosition(event.payload.x, event.payload.y));
+          },
+        );
+        stopPret = await listen<{
+          identifiant: string | null;
+          noeuds: MetaNoeudDepot[];
+          erreur: string | null;
+          x: number;
+          y: number;
+        }>("depot-pret", (event) => {
           if (annule) return;
+          setCibleDrop(undefined);
           const sel = selectionRef.current;
           const rech = rechercheRef.current.trim() !== "";
-          if (rech || sel.kind === "corbeille") {
-            setCibleDrop(undefined);
+          if (rech || sel.kind === "corbeille") return;
+          if (event.payload.erreur !== null && event.payload.erreur !== undefined) {
+            setMessage(fr(event.payload.erreur));
             return;
           }
-          if (event.payload.type === "leave") {
-            setCibleDrop(undefined);
+          const identifiant = event.payload.identifiant;
+          if (identifiant === null || identifiant === undefined || identifiant === "") {
+            setMessage(fr("Dépôt de fichiers invalide."));
             return;
           }
-          const ratio = window.devicePixelRatio || 1;
-          const x = event.payload.position.x / ratio;
-          const y = event.payload.position.y / ratio;
-          const sous = document.elementFromPoint(x, y);
-          let parent = parentDepuisElement(sous);
-          if (parent === undefined) {
-            const cont = sous?.closest('[data-testid="documents-contenu"]');
-            if (cont) parent = parentContenuRef.current;
-          }
-          if (event.payload.type === "enter" || event.payload.type === "over") {
-            if (parent !== undefined) setCibleDrop(parent);
-            else setCibleDrop(undefined);
-            return;
-          }
-          // type === "drop"
-          setCibleDrop(undefined);
-          const cible = parent !== undefined ? parent : parentContenuRef.current;
-          const chemins = event.payload.paths;
-          void executerImportArbreRef.current(chemins, cible);
+          const cible = parentDepuisPosition(event.payload.x, event.payload.y);
+          void executerImportDepotRef.current(identifiant, event.payload.noeuds, cible);
         });
       } catch {
-        /* hors shell Tauri (tests web) : le dépôt HTML reste disponible */
+        /* hors shell Tauri (tests web) : le sélecteur HTML reste disponible */
       }
     })();
     return () => {
       annule = true;
-      stop?.();
+      stopSurvol?.();
+      stopPret?.();
     };
   }, [dossierId]);
 

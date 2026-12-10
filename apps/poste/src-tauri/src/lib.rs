@@ -1,6 +1,7 @@
 // Feature `test-webdriver` : WebDriver embarqué réservé aux builds CI (§ 22-tauri).
 
 mod document_cache;
+mod import_depot;
 mod journal_erreurs;
 mod oauth_boucle;
 mod powersync_connect;
@@ -50,7 +51,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_powersync::init())
         .manage(document_cache::SurveillanceDocuments::default())
+        .manage(import_depot::EtatDepots::default())
         .manage(oauth_boucle::EtatBouclage::default())
+        .on_webview_event(|webview, event| {
+            import_depot::accrocher_ecoute_webview(webview, event);
+        })
         .invoke_handler(tauri::generate_handler![
             powersync_connect::connect_powersync,
             trousseau::assurer_repertoire_poste,
@@ -63,12 +68,13 @@ pub fn run() {
             document_cache::telecharger_vers_cache,
             document_cache::chemin_cache_document,
             document_cache::lire_octets_cache,
-            document_cache::lire_octets_chemin,
-            document_cache::lire_arbres_chemins,
             document_cache::ecrire_octets_cache,
             document_cache::deposer_octets_url,
             document_cache::surveiller_cache_document,
             document_cache::arreter_surveillance_document,
+            import_depot::fixer_limite_taille_document,
+            import_depot::abandonner_depot,
+            import_depot::importer_depot,
             oauth_boucle::oauth_ecouter_bouclage,
             oauth_boucle::oauth_attendre_retour,
             oauth_boucle::oauth_annuler_bouclage,

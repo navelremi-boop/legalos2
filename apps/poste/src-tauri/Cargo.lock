@@ -2447,12 +2447,14 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-powersync",
  "tauri-plugin-wdio-webdriver",
+ "tokio",
 ]
 
 [[package]]

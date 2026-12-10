@@ -128,19 +128,24 @@ export async function lireModeleDistant(genre: GenreModele): Promise<Uint8Array 
   }
 }
 
+export type LienDepotDocument = {
+  url: string;
+  entetes: Record<string, string>;
+  /** `false` si le document existait déjà (409) : pas de PUT à refaire. */
+  depotRequis: boolean;
+};
+
 /**
- * Crée le document versionné (version 1 scellée). Une coupure réseau lève `DepotDiffere`
- * sans rien confirmer : l'appelant garde le fichier en cache et réessaie.
+ * Crée le document et renvoie l'URL de dépôt présignée (sans envoyer les octets).
+ * Une coupure réseau lève `DepotDiffere`.
  */
-export async function verserDocument(
+export async function preparerDocumentVersement(
   documentId: string,
   dossierId: string,
   nom: string,
-  octets: Uint8Array,
-  empreinte: string,
   repertoireId: string | null = null,
   cleIdempotence = `fusion:${documentId}`,
-): Promise<void> {
+): Promise<LienDepotDocument> {
   const { jeton, base } = await session();
   const entetes = {
     authorization: `Bearer ${jeton}`,
@@ -170,19 +175,36 @@ export async function verserDocument(
     for (const [cle, valeur] of Object.entries(depot.entetes ?? {})) {
       if (typeof valeur === "string") entetesDepot[cle] = valeur;
     }
-    await deposer(url, octets, entetesDepot);
-  } else if (preparation.status >= 500) {
-    throw new DepotDiffere();
-  } else if (preparation.status !== 409) {
-    const corps = await lireReponse(preparation).catch(() => null);
-    const message =
-      corps !== null &&
-      typeof corps === "object" &&
-      typeof (corps as { message?: unknown }).message === "string"
-        ? (corps as { message: string }).message.trim()
-        : "";
-    throw new Error(message !== "" ? message : "création du document refusée");
+    return { url, entetes: entetesDepot, depotRequis: true };
   }
+  if (preparation.status >= 500) {
+    throw new DepotDiffere();
+  }
+  if (preparation.status === 409) {
+    return { url: "", entetes: {}, depotRequis: false };
+  }
+  const corps = await lireReponse(preparation).catch(() => null);
+  const message =
+    corps !== null &&
+    typeof corps === "object" &&
+    typeof (corps as { message?: unknown }).message === "string"
+      ? (corps as { message: string }).message.trim()
+      : "";
+  throw new Error(message !== "" ? message : "création du document refusée");
+}
+
+/** Scelle la version 1 avec l'empreinte calculée hors webview (Rust) ou côté File. */
+export async function scellerDocumentVersion(
+  documentId: string,
+  empreinte: string,
+  cleIdempotence = `fusion:${documentId}`,
+): Promise<void> {
+  const { jeton, base } = await session();
+  const entetes = {
+    authorization: `Bearer ${jeton}`,
+    accept: "application/json",
+    "content-type": "application/json",
+  };
   let sceau: Response;
   try {
     sceau = await fetch(apiUrl(base, `/documents/${documentId}/versions/1/sceller`), {
@@ -207,4 +229,30 @@ export async function verserDocument(
         : "";
     throw new Error(message !== "" ? message : "scellement du document refusé");
   }
+}
+
+/**
+ * Crée le document versionné (version 1 scellée). Une coupure réseau lève `DepotDiffere`
+ * sans rien confirmer : l'appelant garde le fichier en cache et réessaie.
+ */
+export async function verserDocument(
+  documentId: string,
+  dossierId: string,
+  nom: string,
+  octets: Uint8Array,
+  empreinte: string,
+  repertoireId: string | null = null,
+  cleIdempotence = `fusion:${documentId}`,
+): Promise<void> {
+  const lien = await preparerDocumentVersement(
+    documentId,
+    dossierId,
+    nom,
+    repertoireId,
+    cleIdempotence,
+  );
+  if (lien.depotRequis) {
+    await deposer(lien.url, octets, lien.entetes);
+  }
+  await scellerDocumentVersion(documentId, empreinte, cleIdempotence);
 }
