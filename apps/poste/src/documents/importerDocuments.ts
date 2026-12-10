@@ -437,6 +437,7 @@ export async function importerDepuisDepot(params: {
   }
 
   const plans: PlanFichierDepot[] = [];
+  const horsLigne: FichierPlanifie[] = [];
   const reussis: ResultatImportOk[] = [];
   const echecs = [...echecsPrealables];
 
@@ -465,15 +466,80 @@ export async function importerDepuisDepot(params: {
       });
     } catch (erreur) {
       if (erreur instanceof DepotDiffere) {
-        echecs.push({
-          nom: entree.nom,
-          message: "Réseau indisponible pendant la préparation du dépôt.",
-        });
+        horsLigne.push(entree);
       } else {
         const message = erreur instanceof Error ? erreur.message : "Import refusé.";
         echecs.push({ nom: entree.nom, message });
       }
     }
+  }
+
+  // Coupure totale : lit les octets hors webview (URLs vides), met en file d'attente.
+  if (horsLigne.length > 0 && plans.length === 0) {
+    try {
+      const resultats = await invoke<ResultatFichierDepot[]>("importer_depot", {
+        identifiant: params.identifiant,
+        plans: horsLigne.map((p) => ({
+          relatif: p.noeud.relatif,
+          url: "",
+          entetes: {},
+          document_id: p.documentId,
+          nom_fichier: p.nom,
+        })),
+        tailleMaxOctets: limite,
+      });
+      for (const resultat of resultats) {
+        const plan = horsLigne.find((p) => p.documentId === resultat.document_id);
+        const nom = plan?.nom ?? resultat.relatif;
+        memoriserAttente(stock, {
+          documentId: resultat.document_id,
+          dossierId: params.dossierId,
+          nom,
+          empreinte: resultat.empreinte,
+          chemin: resultat.chemin_cache,
+          repertoireId: plan?.repertoireId ?? null,
+        });
+        reussis.push({
+          ok: true,
+          documentId: resultat.document_id,
+          nom,
+          enAttente: true,
+        });
+      }
+    } catch (erreur) {
+      const message =
+        typeof erreur === "string"
+          ? erreur
+          : erreur instanceof Error
+            ? erreur.message
+            : "Import hors ligne impossible.";
+      for (const entree of horsLigne) {
+        echecs.push({ nom: entree.nom, message });
+      }
+      try {
+        await invoke("abandonner_depot", { identifiant: params.identifiant });
+      } catch {
+        /* déjà consommé */
+      }
+    }
+    const messageBilan = composerMessageBilan(reussis, echecs, params.parentId, repertoires);
+    const prefixe =
+      repertoiresCrees > 0
+        ? `${String(repertoiresCrees)} sous-chemise${repertoiresCrees > 1 ? "s" : ""} créée${repertoiresCrees > 1 ? "s" : ""}. `
+        : "";
+    return {
+      reussis,
+      echecs,
+      message: `${prefixe}${messageBilan}`.trim(),
+      repertoiresCrees,
+    };
+  }
+
+  for (const entree of horsLigne) {
+    echecs.push({
+      nom: entree.nom,
+      message: "Réseau indisponible pendant la préparation du dépôt.",
+    });
   }
 
   if (plans.length === 0) {
@@ -502,8 +568,8 @@ export async function importerDepuisDepot(params: {
         relatif: p.relatif,
         url: p.url,
         entetes: p.entetes,
-        documentId: p.documentId,
-        nomFichier: p.nomFichier,
+        document_id: p.documentId,
+        nom_fichier: p.nomFichier,
       })),
       tailleMaxOctets: limite,
     });

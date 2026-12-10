@@ -1091,26 +1091,28 @@ async fn deplacement_concurrent_croise_refuse_un_des_deux() {
         res_ab,
         res_ba
     );
-    let message = refus[0].0.1["message"].as_str().unwrap_or("");
+    let message = refus[0].0 .1["message"].as_str().unwrap_or("");
     assert!(
         message.contains("descendance"),
         "message FR attendu, reçu {message:?}"
     );
 
-    let parents: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, parent_id FROM repertoires WHERE id = ANY($1) ORDER BY nom",
-    )
-    .bind(&[a_id, b_id])
-    .fetch_all(&pool)
-    .await
-    .expect("parents");
+    let parents: Vec<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, parent_id FROM repertoires WHERE id = ANY($1) ORDER BY nom")
+            .bind(&[a_id, b_id])
+            .fetch_all(&pool)
+            .await
+            .expect("parents");
     let parent_a = parents.iter().find(|(id, _)| *id == a_id).map(|(_, p)| *p);
     let parent_b = parents.iter().find(|(id, _)| *id == b_id).map(|(_, p)| *p);
     let cycle = matches!(
         (parent_a, parent_b),
         (Some(Some(pa)), Some(Some(pb))) if pa == b_id && pb == a_id
     );
-    assert!(!cycle, "pas de cycle en base : A.parent={parent_a:?} B.parent={parent_b:?}");
+    assert!(
+        !cycle,
+        "pas de cycle en base : A.parent={parent_a:?} B.parent={parent_b:?}"
+    );
 }
 
 #[tokio::test]

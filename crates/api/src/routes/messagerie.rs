@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use axum::http::StatusCode;
 use legalos_messagerie::{
     analyser_composition, borner_date_entete, decider, integrer_releve, CurseurReleve,
     DecisionClassement, DossierPourClassement, EntreeClassement, FournisseurMail, MessageReleve,

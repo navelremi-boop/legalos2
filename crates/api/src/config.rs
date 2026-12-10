@@ -82,8 +82,10 @@ impl Config {
         let refresh_token_ttl_secs = parse_u64_env("JWT_REFRESH_TTL_SECS", 2_592_000);
         let s3 = parametres_s3();
         let messagerie = parametres_messagerie();
-        let document_taille_max_octets =
-            parse_u64_env("DOCUMENT_TAILLE_MAX_OCTETS", DOCUMENT_TAILLE_MAX_OCTETS_DEFAUT);
+        let document_taille_max_octets = parse_u64_env(
+            "DOCUMENT_TAILLE_MAX_OCTETS",
+            DOCUMENT_TAILLE_MAX_OCTETS_DEFAUT,
+        );
 
         Ok(Self {
             bind,

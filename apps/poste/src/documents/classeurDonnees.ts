@@ -48,6 +48,8 @@ export async function chargerClasseur(dossierId: string): Promise<JeuClasseur> {
      ORDER BY ordre, nom COLLATE NOCASE`,
     [dossierId],
   );
+  // Métadonnées de version : une seule sous-requête corrélée (row) + COUNT.
+  // Les 4 sous-requêtes d'origine coûtaient trop cher à 2 000 documents.
   const docs = await database.getAll<DocumentRow>(
     `SELECT d.id, d.nom, d.repertoire_id, d.cree_le, d.revision,
             d.supprime_le, d.supprime_par, d.parent_avant,

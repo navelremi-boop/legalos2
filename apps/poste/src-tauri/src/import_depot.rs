@@ -128,6 +128,30 @@ pub fn fixer_limite_taille_document(
     Ok(())
 }
 
+/// Enregistre un dépôt à partir de chemins OS (recette / hooks) — jamais exposés à l'interface.
+/// Renvoie l'identifiant et les métadonnées (noms relatifs, tailles), comme un drop OS.
+#[derive(Clone, Debug, Serialize)]
+pub struct DepotEnregistre {
+    pub identifiant: String,
+    pub noeuds: Vec<MetaNoeudDepot>,
+}
+
+#[tauri::command]
+pub fn enregistrer_depot_chemins(
+    etat: State<'_, EtatDepots>,
+    chemins: Vec<String>,
+) -> Result<DepotEnregistre, String> {
+    if chemins.is_empty() {
+        return Err("aucun chemin à enregistrer".to_owned());
+    }
+    let paths: Vec<PathBuf> = chemins.into_iter().map(PathBuf::from).collect();
+    let (identifiant, noeuds) = etat.enregistrer_chemins(&paths)?;
+    Ok(DepotEnregistre {
+        identifiant,
+        noeuds,
+    })
+}
+
 /// Abandonne un dépôt non importé (chemins oubliés).
 #[tauri::command]
 pub fn abandonner_depot(

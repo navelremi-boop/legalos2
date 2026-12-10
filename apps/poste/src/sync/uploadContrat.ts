@@ -15,6 +15,8 @@ export const TABLES_MODIFIABLES = [
   "intercalaires_personnalises",
   "contacts",
   "agenda_elements",
+  "repertoires",
+  "documents",
 ] as const;
 
 export type TableModifiable = (typeof TABLES_MODIFIABLES)[number];
@@ -46,6 +48,8 @@ export const CHAMPS_PAR_TABLE: Record<TableModifiable, readonly string[]> = {
   intercalaires_personnalises: ["nom"],
   contacts: ["nom", "siren", "numero_tva", "type_client"],
   agenda_elements: ["titre", "debut", "rappel_le", "origine_calcul"],
+  repertoires: ["nom", "parent_id", "ordre"],
+  documents: ["nom", "repertoire_id"],
 };
 
 /** Champ unique utilisé pour la preuve « un champ seul par table ». */
@@ -61,6 +65,8 @@ export const CHAMP_SEUL_PAR_TABLE: Record<TableModifiable, string> = {
   intercalaires_personnalises: "nom",
   contacts: "nom",
   agenda_elements: "titre",
+  repertoires: "nom",
+  documents: "nom",
 };
 
 export type OperationCrud = "PUT" | "PATCH" | "DELETE";
@@ -93,6 +99,10 @@ export function cheminPatch(table: TableModifiable, id: string): string {
       return `/api/contacts/${id}`;
     case "agenda_elements":
       return `/api/agenda/${id}`;
+    case "repertoires":
+      return `/api/repertoires/${id}`;
+    case "documents":
+      return `/api/documents/${id}`;
   }
 }
 

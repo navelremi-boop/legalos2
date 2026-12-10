@@ -125,6 +125,7 @@ export type RecetteHooks = {
     identifiant: string,
     dossierId: string,
     repertoireId: string | null,
+    tailleMaxOctets?: number,
   ) => Promise<BilanImportArbre>;
   /** Reprend les fichiers en file d'attente d'envoi (après reconnect). */
   reprendreDepots: () => Promise<number>;
@@ -273,7 +274,7 @@ export function createRecetteHooks(): RecetteHooks {
     async fixerLimiteTailleDocument(tailleMaxOctets) {
       await invoke("fixer_limite_taille_document", { tailleMaxOctets });
     },
-    async importerDepotRecette(identifiant, dossierId, repertoireId) {
+    async importerDepotRecette(identifiant, dossierId, repertoireId, tailleMaxOctets) {
       const jeu = await chargerClasseur(dossierId);
       const noeuds = (
         window as unknown as { __legalosDepotNoeuds?: Record<string, MetaNoeudDepot[]> }
@@ -288,6 +289,7 @@ export function createRecetteHooks(): RecetteHooks {
         parentId: repertoireId,
         repertoires: jeu.repertoires,
         documents: jeu.documents,
+        tailleMaxOctets,
       });
       const win = window as unknown as { __legalosDepotNoeuds?: Record<string, MetaNoeudDepot[]> };
       const cache = win.__legalosDepotNoeuds;

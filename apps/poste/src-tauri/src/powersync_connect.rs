@@ -166,6 +166,16 @@ async fn traiter_entree(
         return Ok(());
     }
 
+    // Corbeille / restauration (soft-delete) : POST dédiés, pas un PATCH métier.
+    if matches!(entry.update_type, UpdateType::Patch)
+        && (entry.table == "repertoires" || entry.table == "documents")
+    {
+        if let Some(action) = action_corbeille_depuis_data(entry.data.as_ref()) {
+            return envoyer_corbeille_ou_restaurer(session, db, &entry.table, &entry.id, action)
+                .await;
+        }
+    }
+
     let Some(ressource) = ressource_connue(&entry.table) else {
         consign_refus(
             db,
@@ -459,6 +469,24 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         champs_entiers: &["nombre_titres"],
         champs_booleens: &[],
     };
+    static REPERTOIRES: Ressource = Ressource {
+        table: "repertoires",
+        patch_chemin: |id| format!("/api/repertoires/{id}"),
+        put_chemin: |_| Ok("/api/repertoires".into()),
+        champs_modifiables: &["nom", "parent_id", "ordre"],
+        champs_entiers: &["ordre"],
+        champs_booleens: &[],
+    };
+    static DOCUMENTS: Ressource = Ressource {
+        table: "documents",
+        patch_chemin: |id| format!("/api/documents/{id}"),
+        put_chemin: |_| {
+            Err("création de document hors dépôt non prise en charge depuis le poste".into())
+        },
+        champs_modifiables: &["nom", "repertoire_id"],
+        champs_entiers: &[],
+        champs_booleens: &[],
+    };
     match table {
         "cabinets" => Some(&CABINETS),
         "dossiers" => Some(&DOSSIERS),
@@ -479,6 +507,8 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
         "agenda_elements" => Some(&AGENDA),
         "participation_groupes" => Some(&PARTICIPATION_GROUPES),
         "participations" => Some(&PARTICIPATIONS),
+        "repertoires" => Some(&REPERTOIRES),
+        "documents" => Some(&DOCUMENTS),
         _ => None,
     }
 }
@@ -782,8 +812,97 @@ fn champs_creation(table: &str) -> Option<&'static [&'static str]> {
             "levee_le",
             "date_hors_application",
         ]),
+        "repertoires" => Some(&["dossier_id", "parent_id", "nom", "ordre"]),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionCorbeille {
+    Mettre,
+    Restaurer,
+}
+
+/// Détecte un soft-delete / une restauration d'après les colonnes locales changées.
+fn action_corbeille_depuis_data(data: Option<&Map<String, Value>>) -> Option<ActionCorbeille> {
+    let data = data?;
+    let Some(valeur) = data.get("supprime_le") else {
+        return None;
+    };
+    match valeur {
+        Value::Null => Some(ActionCorbeille::Restaurer),
+        Value::String(s) if s.trim().is_empty() => Some(ActionCorbeille::Restaurer),
+        Value::String(_) => Some(ActionCorbeille::Mettre),
+        _ => Some(ActionCorbeille::Mettre),
+    }
+}
+
+async fn envoyer_corbeille_ou_restaurer(
+    session: &Arc<Mutex<SessionSync>>,
+    db: &PowerSyncDatabase,
+    table: &str,
+    id: &str,
+    action: ActionCorbeille,
+) -> Result<(), PowerSyncError> {
+    let segment = if table == "documents" {
+        "documents"
+    } else {
+        "repertoires"
+    };
+    let suffixe = match action {
+        ActionCorbeille::Mettre => "corbeille",
+        ActionCorbeille::Restaurer => "restaurer",
+    };
+    let chemin = format!("/api/{segment}/{id}/{suffixe}");
+    let body = json!({
+        "idempotence_cle": format!("{id}:{suffixe}"),
+    });
+    let etiquette = match action {
+        ActionCorbeille::Mettre => "CORBEILLE",
+        ActionCorbeille::Restaurer => "RESTAURER",
+    };
+    envoyer_http_post(session, db, table, id, etiquette, &chemin, &body).await
+}
+
+/// POST JSON (corbeille / restaurer) — même traitement des refus que `envoyer_http`.
+async fn envoyer_http_post(
+    session: &Arc<Mutex<SessionSync>>,
+    db: &PowerSyncDatabase,
+    table: &str,
+    id: &str,
+    operation: &str,
+    chemin: &str,
+    body: &impl Serialize,
+) -> Result<(), PowerSyncError> {
+    let (instance_url, token) = {
+        let session = session
+            .lock()
+            .map_err(|_| upload_err("session sync verrouillée"))?;
+        (session.instance_url.clone(), session.access_token.clone())
+    };
+    let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
+    let client = reqwest::Client::new();
+    let response = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await?;
+    let status = response.status();
+    let corps = response.text().await.unwrap_or_default();
+    if status == StatusCode::OK || status == StatusCode::CREATED {
+        return Ok(());
+    }
+    if est_refus_definitif(status) {
+        let message = message_refus(&corps, status);
+        consign_refus(db, table, id, operation, Some(status.as_u16()), &message).await?;
+        return Ok(());
+    }
+    Err(upload_err(format!(
+        "{operation} {table}/{id} → HTTP {} {}",
+        status.as_u16(),
+        corps.chars().take(160).collect::<String>()
+    )))
 }
 
 /// Création d'un état du capital hors ligne : lit les catégories locales et les envoie imbriquées.

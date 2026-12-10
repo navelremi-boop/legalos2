@@ -125,16 +125,50 @@ export function elementsCorbeille(jeu: JeuClasseur): {
   };
 }
 
+/**
+ * Compteurs de documents (non corbeillés) sous chaque sous-chemise, en une passe.
+ * Évite le O(n²) de `compterDocumentsSous` répété sur tout l'arbre à l'ouverture.
+ */
+export function compteursDocumentsParRepertoire(
+  repertoires: readonly RepertoireClasseur[],
+  documents: readonly DocumentClasseur[],
+): Map<string, number> {
+  const enfants = new Map<string, string[]>();
+  for (const r of repertoires) {
+    if (estEnCorbeille(r.supprime_le)) continue;
+    const cle = r.parent_id ?? "";
+    const liste = enfants.get(cle);
+    if (liste) liste.push(r.id);
+    else enfants.set(cle, [r.id]);
+  }
+  const directs = new Map<string, number>();
+  for (const d of documents) {
+    if (estEnCorbeille(d.supprime_le) || d.repertoire_id === null) continue;
+    directs.set(d.repertoire_id, (directs.get(d.repertoire_id) ?? 0) + 1);
+  }
+  const memo = new Map<string, number>();
+  function sous(id: string): number {
+    const deja = memo.get(id);
+    if (deja !== undefined) return deja;
+    let total = directs.get(id) ?? 0;
+    for (const enfantId of enfants.get(id) ?? []) {
+      total += sous(enfantId);
+    }
+    memo.set(id, total);
+    return total;
+  }
+  for (const r of repertoires) {
+    if (!estEnCorbeille(r.supprime_le)) sous(r.id);
+  }
+  return memo;
+}
+
 export function compterDocumentsSous(
   repertoireId: string,
   repertoires: readonly RepertoireClasseur[],
   documents: readonly DocumentClasseur[],
 ): number {
-  let total = documentsDuRepertoire(documents, repertoireId).length;
-  for (const enfant of enfantsRepertoires(repertoires, repertoireId)) {
-    total += compterDocumentsSous(enfant.id, repertoires, documents);
-  }
-  return total;
+  return compteursDocumentsParRepertoire(repertoires, documents).get(repertoireId) ?? 0;
 }
 
 export function filEmplacement(

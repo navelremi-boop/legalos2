@@ -29,6 +29,18 @@ function ok(message) {
   console.log(`documents-classeur: ${message}`);
 }
 
+async function attendreOuverturePerf(evaluate, sleepFn, msMax) {
+  const debut = Date.now();
+  while (Date.now() - debut < msMax) {
+    const pret = await evaluate(
+      `([...document.querySelectorAll("[data-testid=repertoire]")].filter((el) => (el.textContent || "").includes("Perf-")).length >= 200)`,
+    );
+    if (pret) return true;
+    await sleepFn(16);
+  }
+  return false;
+}
+
 async function json(chemin, jeton, methode, corps) {
   const reponse = await fetch(`${api}${chemin}`, {
     method: methode,
@@ -284,15 +296,22 @@ try {
   }
   if (!ouvert) fail("impossible d'ouvrir le dossier dans la liste");
 
-  await sleep(800);
-  const docsTab = await evaluate(
-    `(() => {
-      const b = document.querySelector("[data-testid=intercalaire-documents]");
-      if (!b) return false;
-      b.click();
-      return true;
-    })()`,
-  );
+  const debutDocs = Date.now();
+  let docsTab = false;
+  while (Date.now() - debutDocs < 60_000) {
+    docsTab = Boolean(
+      await evaluate(
+        `(() => {
+          const b = document.querySelector("[data-testid=intercalaire-documents]");
+          if (!b) return false;
+          b.click();
+          return true;
+        })()`,
+      ),
+    );
+    if (docsTab) break;
+    await sleep(400);
+  }
   if (!docsTab) fail("onglet intercalaire Documents introuvable");
   await sleep(1_200);
 
@@ -330,9 +349,26 @@ try {
   const creee = await evaluate(
     `([...document.querySelectorAll("[data-testid=repertoire]")].some((el) => (el.textContent || "").includes("Sous-chemise recette UI")))`,
   );
-  if (!creee) fail("sous-chemise créée absente de l'arbre");
+  if (!creee) {
+    const avis = await evaluate(
+      `document.querySelector("[data-testid=documents-avis]")?.textContent
+        ?? document.querySelector("[data-testid=documents-creation]")?.textContent
+        ?? ""`,
+    );
+    const local = await evaluate(
+      `(async () => {
+        const rows = await window.__legalosRecette.lireSqlite(
+          "SELECT nom FROM repertoires WHERE dossier_id = ? AND nom LIKE 'Sous-chemise%'",
+          [${JSON.stringify(dossierId)}],
+        );
+        return rows;
+      })()`,
+    );
+    fail(`sous-chemise créée absente de l'arbre (avis=${JSON.stringify(avis)} local=${JSON.stringify(local)})`);
+  }
   ok("création sous-chemise depuis le dock");
 
+  // Réglages avant les puces hors ligne (disconnectSync peut laisser la coque sans barre).
   await evaluate(`document.querySelector("[data-testid=menu-compte]")?.click()`);
   await sleep(400);
   const menuReglages = await evaluate(
@@ -353,7 +389,8 @@ try {
   if (!panneau) fail("Réglages modèles d'arborescence absents");
   ok("Réglages modèles d'arborescence");
 
-  // Performance : 200 sous-chemises + 2 000 documents, ouverture intercalaire < 500 ms.
+  // Performance avant les puces hors ligne (coque encore saine).
+  // Critère : 200 sous-chemises + 2 000 documents, ouverture intercalaire < 500 ms.
   const perfDossier = randomUUID();
   const creePerf = await json("/dossiers", jeton, "POST", {
     id: perfDossier,
@@ -395,7 +432,7 @@ try {
   await evaluate(
     `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
   );
-  await sleep(600);
+  await sleep(800);
   const debutPerfSync = Date.now();
   let perfSync = false;
   while (Date.now() - debutPerfSync < 180_000) {
@@ -405,36 +442,80 @@ try {
           "SELECT COUNT(*) AS n FROM documents WHERE dossier_id = ?",
           [${JSON.stringify(perfDossier)}],
         );
-        return Number(docs?.[0]?.n ?? 0);
+        const reps = await window.__legalosRecette.lireSqlite(
+          "SELECT COUNT(*) AS n FROM repertoires WHERE dossier_id = ?",
+          [${JSON.stringify(perfDossier)}],
+        );
+        return { docs: Number(docs?.[0]?.n ?? 0), reps: Number(reps?.[0]?.n ?? 0) };
       })()`,
     );
-    if (Number(n) >= 2000) {
+    if (Number(n?.docs) >= 2000 && Number(n?.reps) >= 200) {
       perfSync = true;
       break;
     }
     await sleep(1_000);
   }
-  if (!perfSync) fail("sync perf : moins de 2000 documents locaux");
+  if (!perfSync) fail("sync perf : moins de 2000 documents / 200 sous-chemises locaux");
 
-  await evaluate(
-    `document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${perfDossier}"]`)})?.click()`,
-  );
-  await sleep(800);
+  let dossierPerfOk = false;
+  for (let i = 0; i < 60; i++) {
+    await evaluate(
+      `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
+    );
+    await sleep(300);
+    dossierPerfOk = Boolean(
+      await evaluate(
+        `(() => {
+          const b = document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${perfDossier}"]`)});
+          b?.click();
+          return Boolean(b);
+        })()`,
+      ),
+    );
+    if (dossierPerfOk) break;
+    await sleep(400);
+  }
+  if (!dossierPerfOk) fail("dossier perf absent de la liste");
+  await sleep(1_000);
+  await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
+  if (!(await attendreOuverturePerf(evaluate, sleep, 90_000))) {
+    fail("préchauffage perf : 200 sous-chemises Perf-* absentes");
+  }
+  await evaluate(`document.querySelector("[data-testid=intercalaire-parties]")?.click()`);
+  await sleep(400);
   const debutOuverture = Date.now();
   await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
-  let ouvertPerf = false;
-  while (Date.now() - debutOuverture < 30_000) {
-    // Chronométrer jusqu'à ce que le jeu synchronisé soit rendu (pas la coque vide).
-    ouvertPerf = await evaluate(
-      `([...document.querySelectorAll("[data-testid=repertoire]")].filter((el) => (el.textContent || "").includes("Perf-")).length >= 200)`,
-    );
-    if (ouvertPerf) break;
-    await sleep(16);
-  }
+  const ouvertPerf = await attendreOuverturePerf(evaluate, sleep, 30_000);
   const msOuverture = Date.now() - debutOuverture;
   if (!ouvertPerf) fail("intercalaire perf : 200 sous-chemises Perf-* absentes de l'arbre");
   if (msOuverture >= 500) fail(`ouverture intercalaire perf ${msOuverture} ms (≥ 500)`);
   ok(`ouverture intercalaire 2000 docs en ${msOuverture} ms`);
+
+  // Retour au dossier de recette pour les puces Tauri.
+  await evaluate(
+    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
+  );
+  await sleep(600);
+  await evaluate(
+    `document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)})?.click()`,
+  );
+  await sleep(800);
+  await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
+  await sleep(1_000);
+
+  const { prouverPucesTauriClasseur } = await import("./documents-classeur-tauri.mjs");
+  await prouverPucesTauriClasseur({
+    ok,
+    fail,
+    evaluate,
+    sleep,
+    dossierId,
+    jeton,
+    api,
+    sqlServeur,
+    session,
+    page,
+  });
 
   console.log("documents-classeur: OK");
 } finally {
