@@ -154,5 +154,6 @@ pub async fn build_app_state(
                 chiffrement: legalos_messagerie::ChiffrementSmtp::selon_le_port(m.smtp_port),
                 jeton_acces: None,
             }),
+        document_taille_max_octets: config.document_taille_max_octets,
     }))
 }

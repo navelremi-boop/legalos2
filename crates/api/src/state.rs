@@ -21,4 +21,6 @@ pub struct AppState {
     pub messagerie: Option<ParametresCompte>,
     /// SMTP de la file d'envoi (même hôte GreenMail en test).
     pub messagerie_smtp: Option<ParametresSmtp>,
+    /// Taille maximale d'un document (octets), configurable (`DOCUMENT_TAILLE_MAX_OCTETS`).
+    pub document_taille_max_octets: u64,
 }

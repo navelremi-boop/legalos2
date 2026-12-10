@@ -507,12 +507,11 @@ export function Journee({
 
   function classer(messageId: string, dossierId: string) {
     if (!instanceUrl || messageId === "" || dossierId === "") return;
-    void classerMessage(instanceUrl, messageId, dossierId).then(async () => {
+    void classerMessage(instanceUrl, messageId, dossierId).then(() => {
       setReelles((actuel) =>
         actuel ? { ...actuel, mails: actuel.mails.filter((ligne) => ligne.id !== messageId) } : actuel,
       );
-      const { deposerPiecesJointesClassees } = await import("@/documents/deposerPiecesJointes");
-      void deposerPiecesJointesClassees({ dossierId, fichiers: [] });
+      // Pièces jointes : dépôt GED côté serveur (octets IMAP) lors du POST /classer.
     });
   }
 

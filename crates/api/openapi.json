@@ -9927,9 +9927,15 @@
           "id",
           "slug",
           "nom",
-          "totp_obligatoire"
+          "totp_obligatoire",
+          "document_taille_max_octets"
         ],
         "properties": {
+          "document_taille_max_octets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Limite de taille d'un document (octets), configurable via `DOCUMENT_TAILLE_MAX_OCTETS`."
+          },
           "id": {
             "type": "string",
             "format": "uuid"

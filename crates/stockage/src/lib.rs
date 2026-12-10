@@ -71,6 +71,13 @@ impl StockageFichiers {
     pub async fn lire(&self, cle: &str) -> Result<Vec<u8>, StockageError> {
         Ok(self.interne.read(cle).await?.to_vec())
     }
+
+    /// Écrit les octets sous la clé (création ou remplacement). Réservé aux dépôts
+    /// faits par l'instance elle-même (ex. pièces jointes classées depuis IMAP).
+    pub async fn ecrire(&self, cle: &str, octets: Vec<u8>) -> Result<(), StockageError> {
+        self.interne.write(cle, octets).await?;
+        Ok(())
+    }
 }
 
 fn operateur(endpoint: &str, parametres: &ParametresS3) -> Result<Operator, StockageError> {

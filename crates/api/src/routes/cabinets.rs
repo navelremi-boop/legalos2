@@ -23,6 +23,8 @@ pub struct CabinetResponse {
     pub slug: String,
     pub nom: String,
     pub totp_obligatoire: bool,
+    /// Limite de taille d'un document (octets), configurable via `DOCUMENT_TAILLE_MAX_OCTETS`.
+    pub document_taille_max_octets: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -187,6 +189,8 @@ async fn charger_cabinet(state: &AppState, cabinet_id: Uuid) -> Result<CabinetRe
         slug: row.1,
         nom: row.2,
         totp_obligatoire: row.3,
+        document_taille_max_octets: i64::try_from(state.document_taille_max_octets)
+            .unwrap_or(i64::MAX),
     })
 }
 

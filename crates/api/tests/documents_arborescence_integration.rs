@@ -488,6 +488,17 @@ async fn cycle_profond_refuse_et_delete_physique_refuse() {
         err.to_string().contains("descendance"),
         "déclencheur SQL: {err}"
     );
+
+    let corps: String = sqlx::query_scalar(
+        "SELECT prosrc FROM pg_proc WHERE proname = 'repertoires_parent_meme_dossier'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("corps fonction cycle");
+    assert!(
+        corps.contains("1000") && corps.contains("profondeur"),
+        "garde de profondeur 087 absente"
+    );
 }
 
 #[tokio::test]
@@ -993,4 +1004,126 @@ async fn creation_dossier_applique_modele_contentieux_sans_doublon() {
     .await
     .expect("modeles");
     assert_eq!(modeles, 4);
+}
+
+/// Deux déplacements simultanés A→B et B→A (sous-chemises sœurs) : une seule passe,
+/// l'autre refuse le cycle. Le verrou consultatif sur le dossier sérialise les deux
+/// transactions (sans lui, les deux contrôles de cycle passeraient).
+#[tokio::test]
+async fn deplacement_concurrent_croise_refuse_un_des_deux() {
+    ensure_test_env();
+    require_database_url();
+    let (app, pool) = test_app().await;
+    let token = access_token(&app, "docs-concurrent-poste").await;
+    let dossier_id = Uuid::now_v7();
+    let (st, _) = json_auth(
+        &app,
+        "POST",
+        "/dossiers",
+        &token,
+        json!({
+            "id": dossier_id,
+            "idempotence_cle": format!("creer-d-{dossier_id}"),
+            "nom": "Dossier déplacement concurrent",
+            "chemise": "kraft",
+            "juridiction": "TJ Lyon",
+            "numero_rg": "26/00999",
+            "restreint": false
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let a_id = Uuid::now_v7();
+    let b_id = Uuid::now_v7();
+    for (id, nom) in [(a_id, "SousA"), (b_id, "SousB")] {
+        let (st, _) = json_auth(
+            &app,
+            "POST",
+            "/repertoires",
+            &token,
+            json!({
+                "id": id,
+                "dossier_id": dossier_id,
+                "parent_id": null,
+                "nom": nom,
+                "idempotence_cle": format!("rep-{id}")
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    let app_a = app.clone();
+    let app_b = app.clone();
+    let token_a = token.clone();
+    let token_b = token.clone();
+    let uri_a = format!("/repertoires/{a_id}");
+    let uri_b = format!("/repertoires/{b_id}");
+    let corps_ab = json!({
+        "base_revision": 1,
+        "idempotence_cle": format!("move-a-sous-b-{a_id}"),
+        "parent_id": b_id
+    });
+    let corps_ba = json!({
+        "base_revision": 1,
+        "idempotence_cle": format!("move-b-sous-a-{b_id}"),
+        "parent_id": a_id
+    });
+    let (res_ab, res_ba) = tokio::join!(
+        json_auth(&app_a, "PATCH", &uri_a, &token_a, corps_ab),
+        json_auth(&app_b, "PATCH", &uri_b, &token_b, corps_ba),
+    );
+
+    let ok = [res_ab.0, res_ba.0]
+        .into_iter()
+        .filter(|s| *s == StatusCode::OK)
+        .count();
+    let refus = [(&res_ab, a_id), (&res_ba, b_id)]
+        .into_iter()
+        .filter(|(r, _)| r.0 == StatusCode::BAD_REQUEST)
+        .collect::<Vec<_>>();
+    assert_eq!(ok, 1, "une seule passe : A→B={:?} B→A={:?}", res_ab, res_ba);
+    assert_eq!(
+        refus.len(),
+        1,
+        "une seule refuse : A→B={:?} B→A={:?}",
+        res_ab,
+        res_ba
+    );
+    let message = refus[0].0.1["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("descendance"),
+        "message FR attendu, reçu {message:?}"
+    );
+
+    let parents: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, parent_id FROM repertoires WHERE id = ANY($1) ORDER BY nom",
+    )
+    .bind(&[a_id, b_id])
+    .fetch_all(&pool)
+    .await
+    .expect("parents");
+    let parent_a = parents.iter().find(|(id, _)| *id == a_id).map(|(_, p)| *p);
+    let parent_b = parents.iter().find(|(id, _)| *id == b_id).map(|(_, p)| *p);
+    let cycle = matches!(
+        (parent_a, parent_b),
+        (Some(Some(pa)), Some(Some(pb))) if pa == b_id && pb == a_id
+    );
+    assert!(!cycle, "pas de cycle en base : A.parent={parent_a:?} B.parent={parent_b:?}");
+}
+
+#[tokio::test]
+async fn cabinets_me_expose_la_limite_de_taille_document() {
+    ensure_test_env();
+    require_database_url();
+    let (app, _pool) = test_app().await;
+    let token = access_token(&app, "docs-limite-taille").await;
+    let (st, corps) = json_auth(&app, "GET", "/cabinets/me", &token, Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "{corps:?}");
+    assert_eq!(
+        corps["document_taille_max_octets"],
+        json!(104_857_600),
+        "défaut 100 Mio exposé au poste"
+    );
 }

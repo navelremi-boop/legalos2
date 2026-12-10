@@ -2351,6 +2351,11 @@ export interface components {
             revision: number;
         };
         CabinetResponse: {
+            /**
+             * Format: int64
+             * @description Limite de taille d'un document (octets), configurable via `DOCUMENT_TAILLE_MAX_OCTETS`.
+             */
+            document_taille_max_octets: number;
             /** Format: uuid */
             id: string;
             nom: string;

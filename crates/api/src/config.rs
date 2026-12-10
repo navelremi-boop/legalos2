@@ -22,7 +22,12 @@ pub struct Config {
     pub refresh_token_ttl_secs: u64,
     pub s3: Option<ParametresS3>,
     pub messagerie: Option<ParametresMessagerie>,
+    /// Taille maximale d'un document (octets), exposée au poste et contrôlée au scellement.
+    pub document_taille_max_octets: u64,
 }
+
+/// Défaut : 100 Mio.
+pub const DOCUMENT_TAILLE_MAX_OCTETS_DEFAUT: u64 = 104_857_600;
 
 #[derive(Debug, Clone)]
 pub struct ParametresMessagerie {
@@ -77,6 +82,8 @@ impl Config {
         let refresh_token_ttl_secs = parse_u64_env("JWT_REFRESH_TTL_SECS", 2_592_000);
         let s3 = parametres_s3();
         let messagerie = parametres_messagerie();
+        let document_taille_max_octets =
+            parse_u64_env("DOCUMENT_TAILLE_MAX_OCTETS", DOCUMENT_TAILLE_MAX_OCTETS_DEFAUT);
 
         Ok(Self {
             bind,
@@ -92,6 +99,7 @@ impl Config {
             refresh_token_ttl_secs,
             s3,
             messagerie,
+            document_taille_max_octets,
         })
     }
 }

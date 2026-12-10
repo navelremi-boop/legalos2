@@ -251,6 +251,36 @@ pub async fn patch_repertoire(
             .await
             .map(Json);
     }
+    // Lecture sans verrou de ligne : l'id dossier sert au verrou consultatif avant
+    // le FOR UPDATE, sinon A→B / B→A concurrentes s'interbloquent (FK vs FOR UPDATE).
+    let dossier_vu = sqlx::query_as::<_, (Uuid,)>(
+        "SELECT dossier_id FROM repertoires WHERE id = $1 AND cabinet_id = $2",
+    )
+    .bind(repertoire_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture répertoire"))?
+    .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?
+    .0;
+    exiger_visible_pour(
+        &state,
+        claims.cabinet_id,
+        claims.sub,
+        dossier_vu,
+        "Répertoire introuvable",
+    )
+    .await?;
+    // Avant le contrôle de cycle : sérialise les déplacements du même dossier.
+    if body.parent_id.is_some() {
+        crate::verrous::verrouiller_uuid(&mut tx, dossier_vu)
+            .await
+            .map_err(|_| ApiError::internal("verrou dossier"))?;
+    }
     let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32, i32)>(
         r#"
         SELECT dossier_id, parent_id, nom, ordre, revision
@@ -269,14 +299,6 @@ pub async fn patch_repertoire(
     .await
     .map_err(|_| ApiError::internal("lecture répertoire"))?
     .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?;
-    exiger_visible_pour(
-        &state,
-        claims.cabinet_id,
-        claims.sub,
-        courant.0,
-        "Répertoire introuvable",
-    )
-    .await?;
     let revision_courante = i64::from(courant.4);
     valider_base_revision(body.base_revision, revision_courante)?;
     let mut revision = revision_courante;
@@ -371,7 +393,7 @@ pub async fn patch_repertoire(
                 .map_err(|_| ApiError::internal("Transaction"))?,
         )
         .await
-        .map_err(|_| ApiError::internal("mise à jour répertoire"))?;
+        .map_err(erreur_maj_repertoire)?;
     }
     tx.commit()
         .await
@@ -1317,6 +1339,12 @@ pub async fn sceller_version(
         ));
     }
     let taille = i64::try_from(octets.len()).unwrap_or(0);
+    let limite = i64::try_from(state.document_taille_max_octets).unwrap_or(i64::MAX);
+    if taille > limite {
+        return Err(ApiError::bad_request(format!(
+            "document trop volumineux : la limite de l'instance est de {limite} octets"
+        )));
+    }
     let nom = sqlx::query_as::<_, (String,)>(
         "SELECT nom FROM documents WHERE id = $1 AND cabinet_id = $2",
     )
@@ -1565,6 +1593,20 @@ async fn verifier_parent_repertoire(
         }
     }
     Ok(())
+}
+
+fn erreur_maj_repertoire(err: sqlx::Error) -> ApiError {
+    if let sqlx::Error::Database(db) = &err {
+        let message = db.message();
+        if message.contains("descendance")
+            || message.contains("profondeur")
+            || message.contains("hors dossier")
+            || message.contains("introuvable")
+        {
+            return ApiError::bad_request(message.to_owned());
+        }
+    }
+    ApiError::internal("mise à jour répertoire")
 }
 
 const CARACTERES_INTERDITS_NOM: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
@@ -1929,4 +1971,208 @@ fn nom_document_suffixe(nom: &str, n: i32) -> String {
         }
     }
     format!("{nom} ({n})")
+}
+
+/// Sous-chemise cible des pièces jointes classées (règle du modèle), ou `None` = racine.
+/// Même logique que `destinationParRegle(..., "pieces_jointes")` côté poste : identifiant
+/// d'origine du modèle ; absente, renommée hors dossier, ou à la corbeille → racine.
+pub(crate) async fn destination_pieces_jointes(
+    pool: &sqlx::PgPool,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    let type_dossier = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT type_dossier FROM dossiers WHERE id = $1 AND cabinet_id = $2",
+    )
+    .bind(dossier_id)
+    .bind(cabinet_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::internal("type dossier"))?
+    .flatten();
+    let Some(type_dossier) = type_dossier.filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let cible_modele = sqlx::query_scalar::<_, Option<Uuid>>(
+        r#"
+        SELECT repertoire_pieces_jointes_id
+        FROM modeles_arborescence
+        WHERE cabinet_id = $1 AND type_dossier = $2
+        LIMIT 1
+        "#,
+    )
+    .bind(cabinet_id)
+    .bind(&type_dossier)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::internal("règle pièces jointes"))?
+    .flatten();
+    let Some(cible_modele) = cible_modele else {
+        return Ok(None);
+    };
+    let repertoire = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        SELECT id FROM repertoires
+        WHERE dossier_id = $1
+          AND origine_modele_sous_chemise_id = $2
+          AND supprime_le IS NULL
+        LIMIT 1
+        "#,
+    )
+    .bind(dossier_id)
+    .bind(cible_modele)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::internal("sous-chemise pièces jointes"))?;
+    Ok(repertoire)
+}
+
+/// Octets déjà prêts à sceller (jamais vides).
+pub(crate) struct PieceADeposer {
+    pub nom: String,
+    pub octets: Vec<u8>,
+}
+
+/// Crée un document scellé (version 1) avec les octets fournis, déjà écrits dans le stockage.
+/// Refuse tout contenu vide. Nom déjà pris → suffixe « (2) », etc.
+pub(crate) async fn deposer_pieces_scellees(
+    state: &AppState,
+    cabinet_id: Uuid,
+    auteur_id: Uuid,
+    dossier_id: Uuid,
+    repertoire_id: Option<Uuid>,
+    pieces: &[PieceADeposer],
+) -> Result<Vec<(Uuid, String, String, i64)>, ApiError> {
+    if pieces.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stockage = state
+        .stockage
+        .as_ref()
+        .ok_or_else(|| ApiError::internal("stockage absent"))?;
+    let limite = state.document_taille_max_octets;
+    let mut prepares = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        if piece.octets.is_empty() {
+            // Jamais de document à 0 octet.
+            continue;
+        }
+        let taille_u = piece.octets.len() as u64;
+        if taille_u > limite {
+            return Err(ApiError::bad_request(format!(
+                "document trop volumineux : la limite de l'instance est de {limite} octets"
+            )));
+        }
+        let nom = assainir_nom_piece(&piece.nom);
+        let document_id = Uuid::now_v7();
+        let cle = cle_objet(document_id, 1);
+        stockage
+            .ecrire(&cle, piece.octets.clone())
+            .await
+            .map_err(|_| ApiError::internal("écriture stockage"))?;
+        let empreinte = hex::encode(Sha256::digest(&piece.octets));
+        let taille = i64::try_from(piece.octets.len()).unwrap_or(0);
+        let texte = extraire_texte(&nom, &piece.octets);
+        prepares.push((document_id, nom, empreinte, taille, texte, cle));
+    }
+    if prepares.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    let mut deposes = Vec::with_capacity(prepares.len());
+    for (document_id, nom_brut, empreinte, taille, texte, cle) in prepares {
+        let nom = nom_libre_avec_suffixe_document(
+            &mut tx,
+            cabinet_id,
+            dossier_id,
+            repertoire_id,
+            &nom_brut,
+            Some(document_id),
+        )
+        .await?;
+        let insere = sqlx::query(
+            r#"
+            INSERT INTO documents (
+                id, cabinet_id, dossier_id, nom, repertoire_id, revision, visibilite, dossier_texte
+            )
+            SELECT $1, $2, dossiers.id, $4, $5, 1, dossiers.visibilite, dossiers.id::text
+            FROM dossiers
+            WHERE dossiers.id = $3 AND dossiers.cabinet_id = $2
+            "#,
+        )
+        .bind(document_id)
+        .bind(cabinet_id)
+        .bind(dossier_id)
+        .bind(&nom)
+        .bind(repertoire_id)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("création document pièce jointe"))?;
+        if insere.rows_affected() == 0 {
+            return Err(ApiError::not_found("Dossier introuvable"));
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO document_versions (
+                id, document_id, numero, empreinte, taille, auteur_id, cle_objet,
+                cabinet_id, dossier_id, visibilite, dossier_texte, texte, parent_numero
+            )
+            SELECT $1, $2, 1, $3, $4, $5, $6, cabinet_id, dossier_id, visibilite, dossier_texte, $7, NULL
+            FROM documents WHERE id = $2
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(document_id)
+        .bind(&empreinte)
+        .bind(taille)
+        .bind(auteur_id)
+        .bind(&cle)
+        .bind(&texte)
+        .execute(
+            tx.acquire()
+                .await
+                .map_err(|_| ApiError::internal("Transaction"))?,
+        )
+        .await
+        .map_err(|_| ApiError::internal("scellement pièce jointe"))?;
+        deposes.push((document_id, nom, empreinte, taille));
+    }
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("Transaction"))?;
+    Ok(deposes)
+}
+
+fn assainir_nom_piece(nom: &str) -> String {
+    let trim = nom.trim();
+    let base = if trim.is_empty() {
+        "piece-jointe"
+    } else {
+        trim
+    };
+    let assaini: String = base
+        .chars()
+        .map(|c| {
+            if CARACTERES_INTERDITS_NOM.contains(&c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let assaini = assaini.trim().trim_matches('.');
+    if assaini.is_empty() {
+        "piece-jointe".to_owned()
+    } else {
+        assaini.to_owned()
+    }
 }

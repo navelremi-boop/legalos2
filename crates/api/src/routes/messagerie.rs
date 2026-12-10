@@ -6,18 +6,23 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
+use axum::http::StatusCode;
 use legalos_messagerie::{
-    borner_date_entete, decider, integrer_releve, CurseurReleve, DecisionClassement,
-    DossierPourClassement, EntreeClassement, FournisseurMail, MessageReleve, ParametresCompte,
-    ReleveConnue, SessionActions,
+    analyser_composition, borner_date_entete, decider, integrer_releve, CurseurReleve,
+    DecisionClassement, DossierPourClassement, EntreeClassement, FournisseurMail, MessageReleve,
+    ParametresCompte, ReleveConnue, SessionActions,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::auth::jwt::AccessClaims;
 use crate::error::ApiError;
 use crate::identite_envoi::ReglagesEnvoi;
+use crate::routes::documents::{
+    deposer_pieces_scellees, destination_pieces_jointes, PieceADeposer,
+};
 use crate::routes::dossiers::dossier_visible;
 use crate::state::AppState;
 
@@ -374,46 +379,7 @@ pub async fn accepter_suggestion(
     .map_err(|_| ApiError::internal("Lecture suggestion"))?
     .ok_or_else(|| ApiError::not_found("Suggestion introuvable"))?;
 
-    let dossier_id = suggestion;
-    let (visibilite, restreint) = sqlx::query_as::<_, (String, bool)>(
-        r#"SELECT visibilite, restreint FROM dossiers WHERE id = $1"#,
-    )
-    .bind(dossier_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("Visibilité dossier"))?;
-
-    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, Option<Uuid>, String, String, String)>(
-        r#"
-        UPDATE messages
-        SET dossier_id = $3,
-            etat_classement = 'classe',
-            suggestion_dossier_id = NULL,
-            revision = revision + 1,
-            visibilite = $4,
-            restreint = $5
-        WHERE id = $1 AND cabinet_id = $2
-        RETURNING id, dossier_id, etat_classement, suggestion_dossier_id, objet, expediteur, message_id
-        "#,
-    )
-    .bind(message_id)
-    .bind(claims.cabinet_id)
-    .bind(dossier_id)
-    .bind(visibilite)
-    .bind(restreint)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("Acceptation suggestion"))?;
-
-    Ok(Json(MessageResponse {
-        id: row.0,
-        dossier_id: row.1,
-        etat_classement: row.2,
-        suggestion_dossier_id: row.3,
-        objet: row.4,
-        expediteur: row.5,
-        message_id: row.6,
-    }))
+    classer_dans_dossier(&state, &claims, message_id, suggestion).await
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -457,10 +423,40 @@ pub async fn classer_message(
     if !dossier_visible(&state, claims.cabinet_id, claims.sub, corps.dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
+    classer_dans_dossier(&state, &claims, message_id, corps.dossier_id).await
+}
+
+/// Classe le message puis dépose les pièces jointes (vrais octets IMAP) dans la sous-chemise
+/// du modèle, ou à la racine. Aucun document à 0 octet. Échec du dépôt → classement annulé.
+async fn classer_dans_dossier(
+    state: &AppState,
+    claims: &AccessClaims,
+    message_id: Uuid,
+    dossier_id: Uuid,
+) -> Result<Json<MessageResponse>, ApiError> {
+    let pieces = pieces_jointes_depuis_imap(state, claims, message_id).await?;
+    let repertoire_id =
+        destination_pieces_jointes(&state.pool, claims.cabinet_id, dossier_id).await?;
+
+    let avant = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        r#"
+        SELECT etat_classement, suggestion_dossier_id
+        FROM messages
+        WHERE id = $1 AND cabinet_id = $2
+          AND etat_classement IN ('a_classer', 'suggestion')
+        "#,
+    )
+    .bind(message_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("Lecture classement"))?
+    .ok_or_else(|| ApiError::not_found("Message introuvable"))?;
+
     let (visibilite, restreint) = sqlx::query_as::<_, (String, bool)>(
         "SELECT visibilite, restreint FROM dossiers WHERE id = $1",
     )
-    .bind(corps.dossier_id)
+    .bind(dossier_id)
     .fetch_one(&state.pool)
     .await
     .map_err(|_| ApiError::internal("Visibilité dossier"))?;
@@ -480,13 +476,45 @@ pub async fn classer_message(
     )
     .bind(message_id)
     .bind(claims.cabinet_id)
-    .bind(corps.dossier_id)
+    .bind(dossier_id)
     .bind(visibilite)
     .bind(restreint)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal("Classement du message"))?
     .ok_or_else(|| ApiError::not_found("Message introuvable"))?;
+
+    if !pieces.is_empty() {
+        if let Err(erreur) = deposer_pieces_scellees(
+            state,
+            claims.cabinet_id,
+            claims.sub,
+            dossier_id,
+            repertoire_id,
+            &pieces,
+        )
+        .await
+        {
+            let _ = sqlx::query(
+                r#"
+                UPDATE messages
+                SET dossier_id = NULL,
+                    etat_classement = $3,
+                    suggestion_dossier_id = $4,
+                    revision = revision + 1
+                WHERE id = $1 AND cabinet_id = $2 AND etat_classement = 'classe'
+                "#,
+            )
+            .bind(message_id)
+            .bind(claims.cabinet_id)
+            .bind(&avant.0)
+            .bind(avant.1)
+            .execute(&state.pool)
+            .await;
+            return Err(erreur);
+        }
+    }
+
     Ok(Json(MessageResponse {
         id: row.0,
         dossier_id: row.1,
@@ -496,6 +524,83 @@ pub async fn classer_message(
         expediteur: row.5,
         message_id: row.6,
     }))
+}
+
+/// Lit le RFC822 sur IMAP et extrait les pièces non vides. Sans pièce annoncée
+/// (`pieces_texte` vide) : aucune lecture IMAP. Échec IMAP si des pièces sont attendues → 502.
+async fn pieces_jointes_depuis_imap(
+    state: &AppState,
+    claims: &AccessClaims,
+    message_id: Uuid,
+) -> Result<Vec<PieceADeposer>, ApiError> {
+    let row = sqlx::query_as::<_, (i64, String, Uuid, String, String)>(
+        r#"
+        SELECT m.uid, m.dossier_imap, m.compte_id, a.type_compte, COALESCE(m.pieces_texte, '')
+        FROM messages m
+        INNER JOIN comptes_mail a ON a.id = m.compte_id
+        WHERE m.id = $1 AND m.cabinet_id = $2
+        "#,
+    )
+    .bind(message_id)
+    .bind(claims.cabinet_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("Lecture message"))?
+    .ok_or_else(|| ApiError::not_found("Message introuvable"))?;
+    let pieces_texte = row.4;
+    if pieces_texte.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let uid = u32::try_from(row.0).map_err(|_| ApiError::bad_request("UID invalide"))?;
+    if uid == 0 {
+        return Err(ApiError::with_code(
+            StatusCode::BAD_GATEWAY,
+            "messagerie_indisponible",
+            "Pièces jointes illisibles sur le serveur mail",
+        ));
+    }
+    let dossier = if row.1.is_empty() {
+        "INBOX".to_owned()
+    } else {
+        row.1
+    };
+    let parametres = crate::routes::redaction::parametres_imap_depuis(
+        &state.pool,
+        &state.totp_cipher_key,
+        state.messagerie.as_ref(),
+        row.2,
+        &row.3,
+    )
+    .await?;
+    let octets = tokio::task::spawn_blocking(move || {
+        let mut session = SessionActions::connecter(&parametres)?;
+        session.lire_rfc822(&dossier, uid)
+    })
+    .await
+    .map_err(|_| ApiError::internal("Lecture interrompue"))?
+    .map_err(|_| {
+        ApiError::with_code(
+            StatusCode::BAD_GATEWAY,
+            "messagerie_indisponible",
+            "Pièces jointes illisibles sur le serveur mail",
+        )
+    })?;
+    let composition = analyser_composition(&octets).map_err(|_| {
+        ApiError::with_code(
+            StatusCode::BAD_GATEWAY,
+            "messagerie_indisponible",
+            "Pièces jointes illisibles sur le serveur mail",
+        )
+    })?;
+    Ok(composition
+        .pieces
+        .into_iter()
+        .filter(|p| !p.contenu.is_empty())
+        .map(|p| PieceADeposer {
+            nom: p.nom,
+            octets: p.contenu,
+        })
+        .collect())
 }
 
 #[utoipa::path(
