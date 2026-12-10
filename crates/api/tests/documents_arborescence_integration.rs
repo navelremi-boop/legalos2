@@ -1099,7 +1099,7 @@ async fn deplacement_concurrent_croise_refuse_un_des_deux() {
 
     let parents: Vec<(Uuid, Option<Uuid>)> =
         sqlx::query_as("SELECT id, parent_id FROM repertoires WHERE id = ANY($1) ORDER BY nom")
-            .bind(&[a_id, b_id])
+            .bind([a_id, b_id])
             .fetch_all(&pool)
             .await
             .expect("parents");
