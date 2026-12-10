@@ -30,7 +30,7 @@ export type CibleCorbeille = { kind: "repertoire" | "document"; id: string };
 export type ResultatCorbeille = { ok: true } | { ok: false; message: string };
 
 function estHorsLigne(): boolean {
-  return typeof navigator !== "undefined" && navigator.onLine === false;
+  return typeof navigator !== "undefined" && !navigator.onLine;
 }
 
 function lireRepertoire(json: unknown): ResultatEcritureRepertoire {

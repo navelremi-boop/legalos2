@@ -236,7 +236,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   useEffect(() => {
     function surSimulation(event: Event) {
-      const texte = (event as CustomEvent<{ message?: string }>).detail?.message;
+      const texte = (event as CustomEvent<{ message?: string }>).detail.message;
       if (typeof texte === "string" && texte !== "") {
         setMessage(fr(texte));
       }
