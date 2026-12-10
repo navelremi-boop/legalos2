@@ -95,7 +95,8 @@ export async function chargerChrono(dossierId: string): Promise<ChronoItem[]> {
     [dossierId],
   );
   const pieces = await database.getAll<LignePiece>(
-    `SELECT id, nom, cree_le FROM documents WHERE dossier_id = ?`,
+    `SELECT id, nom, cree_le FROM documents
+     WHERE dossier_id = ? AND (supprime_le IS NULL OR supprime_le = '')`,
     [dossierId],
   );
   const factures = await database.getAll<LigneFacture>(

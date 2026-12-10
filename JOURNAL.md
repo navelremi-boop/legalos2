@@ -928,3 +928,12 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — Reprise après STOP (relances vides) : commandement « Mission en cours ». Jalon : Stabilisation du poste, série A en cours.
 
 **État de session.** Fait : Classeur VALIDÉ ; gflags actif ; série A lancée. En cours : Stabilisation série A. Prochaine action : attendre fin 15 passes, consigner crashes/piles ; puis critères synchro (sans modif powersync avant mesure A). Points ouverts : xtask défauts ; B22 ; octets PJ IMAP ; stash ci-retry-curl.
+
+2026-12-09 — Consigne architecte 09/12 : contrôle Classeur Documents REFUSÉ. Ordre : (0) terminer série A Stabilisation (mesure seule) ; (1) plan: décocher Classeur + retirer dette octets PJ IMAP ; (2) import sans chemin (état dépôt Tauri) ; (3) PJ classées octets réels ; (4) déplacement concurrent advisory lock ; (5) Chrono hors corbeille ; (6) documents-classeur.mjs complète ; (7) contrôleur tableau preuves. Série A : parent interrompu après 5/15 — reprise passes 6–15 en cours (.mission/serie-a-stabilisation.log).
+
+2026-12-09 — Série A Stabilisation terminée (mesure seule). 15 passes j11-connexion-boites --build, gflags pleine page actif (GlobalFlag 0x02000000, PageHeapFlags 0x3). Dumps : 3 avant, 3 après (aucun nouveau ; anciens 28/10 et 27/11). Passes 1–5 : exit 1/0/1/1/0 ; marqueur heap script=1 sans dump (faux positif probable sur journal session). Parent interrompu après 5 ; reprise 6–15 : 10× exit=1 en 24–75 s (échec environnement, heap=0, dumps_nouveaux=0). Crashs heap 0xC0000374 : 0 dump nouveau. Log : .mission/serie-a-stabilisation.log.
+2026-12-09 — Consigne architecte 09/12 appliquée point 1 : Classeur Documents décoché ; dette « octets PJ IMAP » retirée (critère du jalon, § 4.4 — n'était pas une ligne PLAN, seulement JOURNAL).
+
+2026-12-09 — plan: 42ab9bc poussé (Classeur décoché). Chrono : filtre documents corbeille. Sous-agents : instance-backend (advisory+profondeur+limite taille), poste-interface (import dépôt), messagerie (PJ octets).
+
+**État de session.** Fait : série A mesurée ; plan: décoché 42ab9bc. En cours : Classeur Documents (points 2–6). Prochaine action : intégrer sous-agents ; documents-classeur.mjs ; contrôleur. Points ouverts : xtask défauts ; B22 ; stash ci-retry-curl.
