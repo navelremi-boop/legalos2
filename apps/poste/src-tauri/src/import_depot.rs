@@ -243,11 +243,13 @@ pub async fn importer_depot(
         let chemin = entree.chemin.clone();
         let nom = entree.nom.clone();
 
-        // Lecture hors webview (pas d'IPC). Reste : streaming PUT (`Body::wrap_stream`).
-        let octets = tokio::task::spawn_blocking(move || std::fs::read(&chemin))
+        // Hors webview : empreinte + cache (lecture bornée), PUT en flux depuis le fichier.
+        let chemin_hash = chemin.clone();
+        let nom_hash = nom.clone();
+        let octets = tokio::task::spawn_blocking(move || std::fs::read(&chemin_hash))
             .await
             .map_err(|err| format!("lecture interrompue : {err}"))?
-            .map_err(|err| format!("lecture de « {nom} » : {err}"))?;
+            .map_err(|err| format!("lecture de « {nom_hash} » : {err}"))?;
 
         let taille = octets.len() as u64;
         if taille > limite {
@@ -256,7 +258,7 @@ pub async fn importer_depot(
         let empreinte = empreinte_sha256(&octets);
 
         if !plan.url.is_empty() {
-            deposer_octets_url_interne(&plan.url, octets.clone(), plan.entetes.clone()).await?;
+            deposer_fichier_url_en_flux(&plan.url, &chemin, taille, plan.entetes.clone()).await?;
         }
 
         let chemin_cache = ecrire_cache_document_interne(
@@ -311,13 +313,24 @@ fn empreinte_sha256(octets: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-async fn deposer_octets_url_interne(
+/// Envoie le fichier vers l'URL présignée en flux (sans charger le corps dans le body Vec).
+async fn deposer_fichier_url_en_flux(
     url: &str,
-    octets: Vec<u8>,
+    chemin: &std::path::Path,
+    taille: u64,
     entetes: HashMap<String, String>,
 ) -> Result<(), String> {
+    use tokio_util::io::ReaderStream;
+
+    let fichier = tokio::fs::File::open(chemin)
+        .await
+        .map_err(|err| format!("ouverture pour dépôt : {err}"))?;
+    let body = reqwest::Body::wrap_stream(ReaderStream::new(fichier));
     let client = reqwest::Client::new();
-    let mut req = client.put(url).body(octets);
+    let mut req = client
+        .put(url)
+        .header(reqwest::header::CONTENT_LENGTH, taille)
+        .body(body);
     for (cle, valeur) in entetes {
         req = req.header(cle, valeur);
     }

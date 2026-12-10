@@ -173,6 +173,7 @@ Tant que ce n'est pas le cas : ne jamais conclure, ne jamais demander « voulez-
 - Attendre un sous-agent = rester jusqu'au compte rendu, jamais un arrêt ni un `.mission/STOP` pendant qu'il tourne : chaque arrêt relance l'agent par le hook, mais l'attente d'un sous-agent n'est pas une relance vide. Un sous-agent interrompu sans compte rendu est relancé une fois avant d'appliquer la règle `.mission/BLOQUEE`.
 - Deux relances consécutives sans commande exécutée ni commit : consigner l'incident dans `JOURNAL.md` et créer `.mission/STOP`.
 - Quand le travail attend un événement que l'agent ne maîtrise pas (décision du commandement ou de l'architecte, panne d'un service externe, contrôleur interrompu deux fois), et qu'aucun autre travail utile ne reste dans le jalon en cours : créer `.mission/BLOQUEE` avec le motif, l'événement attendu et la commande qui permettra de reprendre, puis s'arrêter. Ne jamais laisser des relances vides aboutir à `STOP`. Un contrôleur interrompu sans verdict est relancé une fois avant d'appliquer cette règle.
+- Des sous-agents peuvent écrire du code en parallèle, mais les recettes, mesures et CI locales s'exécutent une à la fois (consigne de l'architecte du 10/12/2026).
 
 ## 5. Invariants (règles d'engagement, non négociables)
 
