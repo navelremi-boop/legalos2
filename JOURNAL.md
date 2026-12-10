@@ -943,3 +943,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 **État de session.** Fait : points 1–5 (plan décoché, Chrono, verrou, PJ, import dépôt). En cours : Classeur Documents (recette Tauri complète). Prochaine action : étendre documents-classeur.mjs (toutes puces) ; contrôleur ; plan: coche si VALIDÉ ; reprise Stabilisation après série A. Points ouverts : xtask défauts ; B22 ; stash ci-retry-curl ; streaming PUT.
 
 2026-12-10 — Consigne architecte 10/12 : série A non concluante, à refaire. Ordre : terminer Classeur (points 2–7 + recontrôleur) d'abord ; puis A1 (15 exploitables, tas pleine page) et A2 (15 exploitables, tas désactivé) seules, sans sous-agent ni autre recette/CI locale ; script commité dans tests/recette/ ; classement réussie/crash/délai/environnement ; cdb sur chaque dump. Règle § 4.7 : sous-agents peuvent coder en parallèle, recettes/mesures/CI locales une à la fois.
+
+2026-12-10 — Classeur suite : tip `a47a09c` (recette Tauri 12 puces `9c20deb` + PUT flux + JOURNAL/§4.7). Prochaine : CI 7/7, non-régression une à une, contrôleur tableau preuves, plan: coche si VALIDÉ ; puis séries A1/A2 seules.
+
+**État de session.** Fait : JOURNAL série A corrigée ; § 4.7 recettes une à une ; import en flux. En cours : Classeur Documents (CI + contrôleur). Prochaine action : gh run watch tip ; documents-classeur / nreg / controleur ; plan: coche si VALIDÉ. Points ouverts : xtask défauts ; B22 ; séries A1/A2 après coche.
