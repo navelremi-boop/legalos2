@@ -937,3 +937,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-09 — plan: 42ab9bc poussé (Classeur décoché). Chrono : filtre documents corbeille. Sous-agents : instance-backend (advisory+profondeur+limite taille), poste-interface (import dépôt), messagerie (PJ octets).
 
 **État de session.** Fait : série A mesurée ; plan: décoché 42ab9bc. En cours : Classeur Documents (points 2–6). Prochaine action : intégrer sous-agents ; documents-classeur.mjs ; contrôleur. Points ouverts : xtask défauts ; B22 ; stash ci-retry-curl.
+
+2026-12-10 — Classeur (consigne 09/12) : Chrono hors corbeille `00a9fc0` ; API advisory+profondeur+limite+PJ IMAP `ac6bc63` (tests concurrent+cabinets exit 0 ; documents-pj-classement exit 0) ; import dépôt Tauri `e13ea80` (7 tests import_depot exit 0). Suite : documents-classeur.mjs puces Tauri manquantes ; PUT encore bufferisé côté Rust ; contrôleur tableau preuves.
+
+**État de session.** Fait : points 1–5 (plan décoché, Chrono, verrou, PJ, import dépôt). En cours : Classeur Documents (recette Tauri complète). Prochaine action : étendre documents-classeur.mjs (toutes puces) ; contrôleur ; plan: coche si VALIDÉ ; reprise Stabilisation après série A. Points ouverts : xtask défauts ; B22 ; stash ci-retry-curl ; streaming PUT.
