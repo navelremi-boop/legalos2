@@ -45,7 +45,7 @@ import {
   type TriClasseur,
   type VersionDocumentClasseur,
 } from "@/documents/classeurDonnees";
-import { deplacerDocument } from "@/documents/ecrireDocument";
+import { deplacerDocument, renommerDocument } from "@/documents/ecrireDocument";
 import { rechercherDocuments } from "@/documents/rechercheDocuments";
 import {
   creerSousChemise,
@@ -55,7 +55,7 @@ import {
   restaurerDeCorbeille,
 } from "@/documents/ecrireRepertoire";
 import { destinationParRegle } from "@/documents/destinationModele";
-import { lireAttente } from "@/modeles/attenteDepot";
+import { lireAttente, type DepotEnAttente } from "@/modeles/attenteDepot";
 import {
   fichiersDepuisInput,
   importerDepuisDepot,
@@ -80,7 +80,32 @@ type Selection =
 
 type Edition =
   | { kind: "creation"; parentId: string | null }
-  | { kind: "renommage"; repertoireId: string; lieu: "arbre" | "contenu" };
+  | { kind: "renommage"; repertoireId: string; lieu: "arbre" | "contenu" }
+  | { kind: "renommage-document"; documentId: string };
+
+function fusionnerAttente(jeu: JeuClasseur, dossierId: string, attentes: DepotEnAttente[]): JeuClasseur {
+  const connus = new Set(jeu.documents.map((d) => d.id));
+  const extras: DocumentClasseur[] = [];
+  for (const entree of attentes) {
+    if (entree.dossierId !== dossierId || connus.has(entree.documentId)) continue;
+    extras.push({
+      id: entree.documentId,
+      nom: entree.nom,
+      repertoire_id: entree.repertoireId ?? null,
+      cree_le: new Date().toISOString(),
+      revision: 1,
+      supprime_le: null,
+      supprime_par: null,
+      parent_avant: null,
+      taille: null,
+      modifie_le: null,
+      auteur_id: null,
+      versions_count: 0,
+    });
+  }
+  if (extras.length === 0) return jeu;
+  return { ...jeu, documents: [...jeu.documents, ...extras] };
+}
 
 const JEU_VIDE: JeuClasseur = { repertoires: [], documents: [], auteurs: new Map() };
 
@@ -140,12 +165,20 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
 
   const recharger = useCallback(() => {
     void chargerClasseur(dossierId)
-      .then(setJeu)
+      .then((charge) => {
+        let attentes: DepotEnAttente[] = [];
+        try {
+          attentes = lireAttente(localStorage);
+        } catch {
+          attentes = [];
+        }
+        setIdsAttenteEnvoi(new Set(attentes.map((e) => e.documentId)));
+        setJeu(fusionnerAttente(charge, dossierId, attentes));
+      })
       .catch(() => {
         setJeu(JEU_VIDE);
       });
-    rafraichirAttentes();
-  }, [dossierId, rafraichirAttentes]);
+  }, [dossierId]);
 
   useEffect(() => {
     jeuRef.current = jeu;
@@ -341,11 +374,41 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     setErreurSaisie("");
   }
 
+  function commencerRenommageDocument(documentId: string) {
+    const doc = jeu.documents.find((d) => d.id === documentId);
+    if (doc === undefined || doc.supprime_le !== null) return;
+    setEdition({ kind: "renommage-document", documentId });
+    const point = doc.nom.lastIndexOf(".");
+    setSaisie(point > 0 ? doc.nom.slice(0, point) : doc.nom);
+    setErreurSaisie("");
+  }
+
   async function validerEdition(ok: boolean) {
     if (edition === null) return;
     if (!ok) {
       setEdition(null);
       setErreurSaisie("");
+      return;
+    }
+    if (edition.kind === "renommage-document") {
+      const doc = jeu.documents.find((d) => d.id === edition.documentId);
+      if (doc === undefined) {
+        setEdition(null);
+        return;
+      }
+      const resultat = await renommerDocument({
+        documentId: edition.documentId,
+        baseRevision: doc.revision,
+        nom: saisie,
+      });
+      if (!resultat.ok) {
+        setErreurSaisie(resultat.message);
+        return;
+      }
+      setEdition(null);
+      setErreurSaisie("");
+      setMessage(fr(`Document renommé en « ${resultat.nom} ».`));
+      recharger();
       return;
     }
     const valide = validerNomClasseur(saisie);
@@ -665,12 +728,12 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           const sel = selectionRef.current;
           const rech = rechercheRef.current.trim() !== "";
           if (rech || sel.kind === "corbeille") return;
-          if (event.payload.erreur !== null && event.payload.erreur !== undefined) {
+          if (event.payload.erreur !== null) {
             setMessage(fr(event.payload.erreur));
             return;
           }
           const identifiant = event.payload.identifiant;
-          if (identifiant === null || identifiant === undefined || identifiant === "") {
+          if (identifiant === null || identifiant === "") {
             setMessage(fr("Dépôt de fichiers invalide."));
             return;
           }
@@ -695,6 +758,11 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     if (event.key === "F2" && selection.kind === "repertoire") {
       event.preventDefault();
       commencerRenommage(selection.id, "arbre");
+      return;
+    }
+    if (event.key === "F2" && selection.kind === "document") {
+      event.preventDefault();
+      commencerRenommageDocument(selection.id);
       return;
     }
     if ((event.ctrlKey || event.metaKey) && (event.key === "x" || event.key === "X")) {
@@ -1271,6 +1339,8 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                   const doc = ligne.document;
                   const actif = selection.kind === "document" && selection.id === doc.id;
                   const cat = categorieFormat(doc.nom);
+                  const enEditionDoc =
+                    edition?.kind === "renommage-document" && edition.documentId === doc.id;
                   return (
                     <tr
                       key={`d-${doc.id}`}
@@ -1286,7 +1356,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                       tabIndex={0}
                       data-testid="document"
                       data-document-id={doc.id}
-                      draggable={dropsAutorises}
+                      draggable={dropsAutorises && !enEditionDoc}
                       aria-selected={actif}
                       onDragStart={(e) => {
                         commencerGlisseInterne(e, { kind: "document", id: doc.id });
@@ -1311,7 +1381,32 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                             {fr(formatExtension(doc.nom) || "—")}
                           </span>
                           <span className="classeur-nomc__t">
-                            {fr(doc.nom)}
+                            {enEditionDoc ? (
+                              <input
+                                ref={inputRenRef}
+                                data-testid="documents-renommage-document"
+                                value={saisie}
+                                aria-label={fr("Nouveau nom du document")}
+                                onChange={(e) => {
+                                  setSaisie(e.target.value);
+                                }}
+                                onBlur={() => {
+                                  void validerEdition(true);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void validerEdition(true);
+                                  }
+                                  if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    void validerEdition(false);
+                                  }
+                                }}
+                              />
+                            ) : (
+                              fr(doc.nom)
+                            )}
                             {idsAttenteEnvoi.has(doc.id) ? (
                               <span className="classeur-etat-env" data-testid="document-attente-envoi">
                                 {fr("En attente d'envoi")}

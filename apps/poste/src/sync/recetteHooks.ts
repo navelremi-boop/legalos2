@@ -8,8 +8,15 @@ import {
   renvoyerVersionDepuisCache,
 } from "@/documents/ouvrirDocument";
 import { estFichierIgnorePourVersion } from "@/documents/filtreTemporaire";
+import { chargerClasseur } from "@/documents/classeurDonnees";
+import {
+  importerDepuisDepot,
+  type MetaNoeudDepot,
+  type BilanImportArbre,
+} from "@/documents/importerDocuments";
 import { creerCrochetOAuthRecette, type CrochetOAuthRecette } from "@/messagerie/oauthRecette";
 import { fts5Disponible } from "@/documents/rechercheDocuments";
+import { reprendreDepots as reprendreDepotsModeles } from "@/modeles/produireDocument";
 import { exigerCabinetCourant, lireCabinetCourant } from "@/sync/cabinetCourant";
 import { getPowerSyncDatabase } from "@/sync/database";
 import {
@@ -104,6 +111,23 @@ export type RecetteHooks = {
   fts5Disponible: () => Promise<boolean>;
   /** Connexion OAuth des boîtes : le « navigateur » et le fournisseur simulé sont ceux de la recette. */
   oauth: CrochetOAuthRecette;
+  /** Enregistre un dépôt OS à partir de chemins (recette) — jamais transmis à l'UI. */
+  enregistrerDepot: (
+    chemins: string[],
+  ) => Promise<{ identifiant: string; noeuds: MetaNoeudDepot[] }>;
+  /** Fixe la limite de taille côté Rust (refus d'import). */
+  fixerLimiteTailleDocument: (tailleMaxOctets: number) => Promise<void>;
+  /**
+   * Importe un dépôt déjà enregistré vers une sous-chemise (ou la racine).
+   * Même chemin que le drop OS (`importerDepuisDepot`).
+   */
+  importerDepotRecette: (
+    identifiant: string,
+    dossierId: string,
+    repertoireId: string | null,
+  ) => Promise<BilanImportArbre>;
+  /** Reprend les fichiers en file d'attente d'envoi (après reconnect). */
+  reprendreDepots: () => Promise<number>;
 };
 
 export function createRecetteHooks(): RecetteHooks {
@@ -232,6 +256,50 @@ export function createRecetteHooks(): RecetteHooks {
     },
     async fts5Disponible() {
       return fts5Disponible();
+    },
+    async enregistrerDepot(chemins) {
+      const brut = await invoke<{ identifiant: string; noeuds: MetaNoeudDepot[] }>(
+        "enregistrer_depot_chemins",
+        { chemins },
+      );
+      const cache = (window as unknown as { __legalosDepotNoeuds?: Record<string, MetaNoeudDepot[]> })
+        .__legalosDepotNoeuds;
+      const map = cache ?? {};
+      map[brut.identifiant] = brut.noeuds;
+      (window as unknown as { __legalosDepotNoeuds?: Record<string, MetaNoeudDepot[]> }).__legalosDepotNoeuds =
+        map;
+      return { identifiant: brut.identifiant, noeuds: brut.noeuds };
+    },
+    async fixerLimiteTailleDocument(tailleMaxOctets) {
+      await invoke("fixer_limite_taille_document", { tailleMaxOctets });
+    },
+    async importerDepotRecette(identifiant, dossierId, repertoireId) {
+      const jeu = await chargerClasseur(dossierId);
+      const noeuds = (
+        window as unknown as { __legalosDepotNoeuds?: Record<string, MetaNoeudDepot[]> }
+      ).__legalosDepotNoeuds?.[identifiant];
+      if (noeuds === undefined) {
+        throw new Error(`nœuds du dépôt ${identifiant} absents — appeler enregistrerDepot d'abord`);
+      }
+      const bilan = await importerDepuisDepot({
+        identifiant,
+        noeuds,
+        dossierId,
+        parentId: repertoireId,
+        repertoires: jeu.repertoires,
+        documents: jeu.documents,
+      });
+      const win = window as unknown as { __legalosDepotNoeuds?: Record<string, MetaNoeudDepot[]> };
+      const cache = win.__legalosDepotNoeuds;
+      if (cache !== undefined) {
+        win.__legalosDepotNoeuds = Object.fromEntries(
+          Object.entries(cache).filter(([cle]) => cle !== identifiant),
+        );
+      }
+      return bilan;
+    },
+    async reprendreDepots() {
+      return reprendreDepotsModeles();
     },
   };
 }
