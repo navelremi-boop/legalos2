@@ -955,3 +955,7 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-10 — Classeur nreg (une à une) tip `05c6dd6` + rebuild API : tenue-visuelle-captures exit 0 ; s6 exit 0 ; documents-arborescence exit 0 ; documents-suite exit 0 (note hors jalon 0xc0000354) ; s7-classement exit 0 ; modeles-fusion exit 0 ; clippy workspace exit 0 ; clippy poste (question_mark `powersync_connect` mécanique) ; lint:ci exit 0 ; sans-bouchon exit 0. Prochaine : CI tip rust 7/7 ; contrôleur tableau preuves.
 
 2026-12-10 — Classeur : tip `3d393f7` CI [48805715948](https://github.com/navelremi-boop/legalos2/actions/runs/48805715948) 7/7 ; nreg locale exit 0 ; contrôleur lancé (tableau preuves par puce, consigne 09/12 point 7).
+
+2026-12-11 — Reprise « Mission en cours » (§ 4.6). Premier jalon non coché : **Classeur Documents**. Tip code `3d393f7` CI 7/7 ; nreg locale exit 0. Contrôleur [f3172521](f3172521-8476-4a6b-9346-a7fb7680ec66) relancé (précédent planté sur limite API / appel Docker). Attente verdict + tableau preuves ; puis plan: coche si VALIDÉ ; sinon corriger ; ensuite séries A1/A2 seules.
+
+**État de session.** Fait : Classeur points 2–6 + nreg + CI 7/7 tip `3d393f7`. En cours : Classeur Documents (contrôleur point 7). Prochaine action : attendre VALIDÉ/REFUSÉ ; plan: coche si VALIDÉ ; séries A1/A2. Points ouverts : xtask défauts ; B22 ; B26 ; séries A1/A2 après coche.
