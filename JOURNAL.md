@@ -953,3 +953,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-10 — Classeur : `documents-classeur.mjs` exit 0 (tip `bcaf366`) ; ouverture intercalaire 2000 docs / 200 sous-chemises en 88 ms (<500). Suite : nreg une à une (tenue, s6, arbo, suite, s7, modeles-fusion, clippy, lint, sans-bouchon) ; CI tip ; contrôleur tableau preuves.
 
 2026-12-10 — Classeur nreg (une à une) tip `05c6dd6` + rebuild API : tenue-visuelle-captures exit 0 ; s6 exit 0 ; documents-arborescence exit 0 ; documents-suite exit 0 (note hors jalon 0xc0000354) ; s7-classement exit 0 ; modeles-fusion exit 0 ; clippy workspace exit 0 ; clippy poste (question_mark `powersync_connect` mécanique) ; lint:ci exit 0 ; sans-bouchon exit 0. Prochaine : CI tip rust 7/7 ; contrôleur tableau preuves.
+
+2026-12-10 — Classeur : tip `3d393f7` CI [48805715948](https://github.com/navelremi-boop/legalos2/actions/runs/48805715948) 7/7 ; nreg locale exit 0 ; contrôleur lancé (tableau preuves par puce, consigne 09/12 point 7).
