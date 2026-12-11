@@ -949,3 +949,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 **État de session.** Fait : JOURNAL série A corrigée ; § 4.7 recettes une à une ; import en flux. En cours : Classeur Documents (CI + contrôleur). Prochaine action : gh run watch tip ; documents-classeur / nreg / controleur ; plan: coche si VALIDÉ. Points ouverts : xtask défauts ; B22 ; séries A1/A2 après coche.
 
 2026-12-10 — Classeur : CI `74666e2` rust rouge (rustfmt `import_depot.rs`) ; fmt appliqué. Clippy arborescence déjà corrigé. Suite : CI tip, documents-classeur, nreg une à une, contrôleur.
+
+2026-12-10 — Classeur : `documents-classeur.mjs` exit 0 (tip `bcaf366`) ; ouverture intercalaire 2000 docs / 200 sous-chemises en 88 ms (<500). Suite : nreg une à une (tenue, s6, arbo, suite, s7, modeles-fusion, clippy, lint, sans-bouchon) ; CI tip ; contrôleur tableau preuves.
