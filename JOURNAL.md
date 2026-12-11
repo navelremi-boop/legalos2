@@ -947,3 +947,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-10 — Classeur suite : tip `a47a09c` (recette Tauri 12 puces `9c20deb` + PUT flux + JOURNAL/§4.7). Prochaine : CI 7/7, non-régression une à une, contrôleur tableau preuves, plan: coche si VALIDÉ ; puis séries A1/A2 seules.
 
 **État de session.** Fait : JOURNAL série A corrigée ; § 4.7 recettes une à une ; import en flux. En cours : Classeur Documents (CI + contrôleur). Prochaine action : gh run watch tip ; documents-classeur / nreg / controleur ; plan: coche si VALIDÉ. Points ouverts : xtask défauts ; B22 ; séries A1/A2 après coche.
+
+2026-12-10 — Classeur : CI `74666e2` rust rouge (rustfmt `import_depot.rs`) ; fmt appliqué. Clippy arborescence déjà corrigé. Suite : CI tip, documents-classeur, nreg une à une, contrôleur.

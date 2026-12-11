@@ -73,7 +73,10 @@ impl EtatDepots {
     }
 
     /// Enregistre un dépôt à partir de chemins OS ; renvoie l'identifiant et les métadonnées.
-    pub fn enregistrer_chemins(&self, chemins: &[PathBuf]) -> Result<(String, Vec<MetaNoeudDepot>), String> {
+    pub fn enregistrer_chemins(
+        &self,
+        chemins: &[PathBuf],
+    ) -> Result<(String, Vec<MetaNoeudDepot>), String> {
         let entrees = parcourir_chemins(chemins)?;
         let noeuds: Vec<MetaNoeudDepot> = entrees
             .iter()
@@ -94,9 +97,7 @@ impl EtatDepots {
         let mut depots = self.depots();
         match depots.remove(identifiant) {
             Some(depot) => Ok(depot.entrees),
-            None => Err(format!(
-                "dépôt inconnu ou déjà consommé : {identifiant}"
-            )),
+            None => Err(format!("dépôt inconnu ou déjà consommé : {identifiant}")),
         }
     }
 
@@ -154,10 +155,7 @@ pub fn enregistrer_depot_chemins(
 
 /// Abandonne un dépôt non importé (chemins oubliés).
 #[tauri::command]
-pub fn abandonner_depot(
-    etat: State<'_, EtatDepots>,
-    identifiant: String,
-) -> Result<(), String> {
+pub fn abandonner_depot(etat: State<'_, EtatDepots>, identifiant: String) -> Result<(), String> {
     let _ = etat.consommer(&identifiant)?;
     Ok(())
 }
@@ -364,12 +362,8 @@ pub fn parcourir_chemins(chemins: &[PathBuf]) -> Result<Vec<EntreeInterne>, Stri
     let mut fichiers = 0usize;
     for chemin in chemins {
         verifier_pas_symlink(chemin)?;
-        let meta = std::fs::metadata(chemin).map_err(|err| {
-            format!(
-                "chemin inaccessible : {} ({err})",
-                chemin.display()
-            )
-        })?;
+        let meta = std::fs::metadata(chemin)
+            .map_err(|err| format!("chemin inaccessible : {} ({err})", chemin.display()))?;
         if meta.is_file() {
             if fichiers >= IMPORT_FICHIERS_MAX {
                 return Err(format!(
@@ -557,11 +551,8 @@ mod tests {
     use std::io::Write;
 
     fn dossier_temp(nom: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!(
-            "legalos-depot-{}-{}",
-            nom,
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("legalos-depot-{}-{}", nom, std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).expect("temp");
         base
@@ -629,10 +620,7 @@ mod tests {
         {
             std::os::unix::fs::symlink(&cible, &lien).expect("symlink");
             let err = parcourir_chemins(&[lien]).expect_err("symlink refusé");
-            assert!(
-                err.contains("lien symbolique"),
-                "message: {err}"
-            );
+            assert!(err.contains("lien symbolique"), "message: {err}");
         }
         #[cfg(windows)]
         {
@@ -642,10 +630,7 @@ mod tests {
             match std::os::windows::fs::symlink_file(&cible, &lien) {
                 Ok(()) => {
                     let err = parcourir_chemins(&[lien]).expect_err("symlink refusé");
-                    assert!(
-                        err.contains("lien symbolique"),
-                        "message: {err}"
-                    );
+                    assert!(err.contains("lien symbolique"), "message: {err}");
                 }
                 Err(_) => {
                     // Pas de droit symlink : le refus est tout de même couvert par
@@ -707,10 +692,7 @@ mod tests {
         fs::write(dossier.join("a.txt"), b"hello").expect("write");
         let entrees = parcourir_chemins(&[dossier]).expect("ok");
         assert!(entrees.iter().any(|e| e.est_dossier && e.nom == "Piece"));
-        let fichier = entrees
-            .iter()
-            .find(|e| !e.est_dossier)
-            .expect("fichier");
+        let fichier = entrees.iter().find(|e| !e.est_dossier).expect("fichier");
         assert_eq!(fichier.nom, "a.txt");
         assert_eq!(fichier.taille, Some(5));
         assert_eq!(fichier.relatif, "Piece/a.txt");
