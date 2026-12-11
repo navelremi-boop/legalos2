@@ -826,9 +826,7 @@ enum ActionCorbeille {
 /// Détecte un soft-delete / une restauration d'après les colonnes locales changées.
 fn action_corbeille_depuis_data(data: Option<&Map<String, Value>>) -> Option<ActionCorbeille> {
     let data = data?;
-    let Some(valeur) = data.get("supprime_le") else {
-        return None;
-    };
+    let valeur = data.get("supprime_le")?;
     match valeur {
         Value::Null => Some(ActionCorbeille::Restaurer),
         Value::String(s) if s.trim().is_empty() => Some(ActionCorbeille::Restaurer),
