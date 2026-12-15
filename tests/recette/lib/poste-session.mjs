@@ -414,7 +414,12 @@ export function creerSession(etiquette) {
       env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`;
       child = spawn(dest, args, { cwd: poste, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
       child.exeCopie = dest;
-      child.filet = attacherFiletCdb(child.pid);
+      // Sous IFEO/LocalDumps (série A), le filet cdb provoque des 0xC0000354 hors corruption :
+      // les clichés WER suffisent ; pas d'attache.
+      child.filet =
+        process.env.LEGALOS_POSTE_IMAGE_IFEO === "1" || process.env.LEGALOS_SANS_FILET === "1"
+          ? null
+          : attacherFiletCdb(child.pid);
     } else {
       const configPath = ecrireConfig(id, port);
       child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {

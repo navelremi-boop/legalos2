@@ -212,10 +212,14 @@ function analyserDump(cheminDump, fichierAnalyse) {
   return { ok: r.status === 0 || pile.length > 0, resume };
 }
 
+/** 0xC0000354 : sortie typique du filet cdb (hors corruption) — ignorée sans cliché nouveau. */
+const CODE_FILET_CDB = 0xc0000354;
+
 function classerPasse({ status, signal, timedOut, exits, nouveaux, envAvant }) {
   if (!envAvant.ok) return "environnement";
   if (timedOut || signal === "SIGTERM") return "delai";
-  if (exits.some((e) => e.anormal) || nouveaux.length > 0) return "crash";
+  const exitsCrash = exits.filter((e) => e.anormal && e.unsigned !== CODE_FILET_CDB);
+  if (nouveaux.length > 0 || exitsCrash.length > 0) return "crash";
   if (status === 0) return "reussie";
   // Échec d'assertion / autre : exploitable pour la mesure de crashs (pas un crash).
   return "echec_recette";
