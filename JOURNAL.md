@@ -963,3 +963,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-11 — Classeur Documents **VALIDÉ** contrôleur [f3172521](f3172521-8476-4a6b-9346-a7fb7680ec66) ; tip `3d393f7` ; CI [48805715948](https://github.com/navelremi-boop/legalos2/actions/runs/48805715948) 7/7 ; perf 88 ms (état-major) / 2 ms (contrôleur, mineur). plan: coche. Suite : Stabilisation séries A1/A2 (script `tests/recette/`, seules, sans parallèle).
 
 **État de session.** Fait : Classeur Documents VALIDÉ et coché. En cours : **Stabilisation du poste** (série A1 puis A2). Prochaine action : script série A dans tests/recette/ ; A1 (15 exploitables, tas pleine page) puis A2 (tas désactivé) seules. Points ouverts : xtask défauts ; B22 ; B26.
+
+2026-12-15 — Reprise Stabilisation : script `tests/recette/serie-a-stabilisation.mjs` (A1/A2) ; `LEGALOS_POSTE_IMAGE_IFEO=1` pour que IFEO/LocalDumps s'appliquent à la copie ; marqueur `POSTE_EXIT` ; classement réussie/crash/délai/environnement/echec_recette ; cdb sur chaque dump. IFEO lus : GlobalFlag 0x02000000, PageHeapFlags 0x3 ; LocalDumps DumpType 2. Lancement série A1 seule (15 exploitables).

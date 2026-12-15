@@ -400,7 +400,16 @@ export function creerSession(etiquette) {
     if (mode === "copie") {
       const src = cheminBinairePoste();
       if (!existsSync(src)) throw new Error(`binaire absent (${src})`);
-      const dest = join(tmpdir(), `legal-os-poste-${etiquette}-${id}-${marque}.exe`);
+      // Série A Stabilisation : IFEO / LocalDumps / gflags ciblent legal-os-poste.exe.
+      // Copier sous ce nom exact dans un dossier unique, sinon le tas pleine page et les clichés WER ne s'appliquent pas.
+      const dest =
+        process.env.LEGALOS_POSTE_IMAGE_IFEO === "1"
+          ? (() => {
+              const dir = join(tmpdir(), `legalos-poste-ifeo-${etiquette}-${id}-${marque}`);
+              mkdirSync(dir, { recursive: true });
+              return join(dir, "legal-os-poste.exe");
+            })()
+          : join(tmpdir(), `legal-os-poste-${etiquette}-${id}-${marque}.exe`);
       copyFileSync(src, dest);
       env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`;
       child = spawn(dest, args, { cwd: poste, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -434,6 +443,12 @@ export function creerSession(etiquette) {
         .join(" ⏎ ")
         .slice(-n);
     child.on("exit", (code) => {
+      // Marqueur machine-lisible pour les séries Stabilisation (jamais de jugement par recherche de texte).
+      if (mode === "copie" && code !== null) {
+        const u = code < 0 ? code + 2 ** 32 : code;
+        const image = child.exeCopie ? child.exeCopie.split(/[/\\]/u).pop() : "legal-os-poste.exe";
+        console.error(`POSTE_EXIT code=${code} unsigned=0x${u.toString(16)} pid=${child.pid} image=${image}`);
+      }
       if (code === null || code === 0 || code === 1) return;
       const u = code < 0 ? code + 2 ** 32 : code;
       if (u < 0x80000000) return;
