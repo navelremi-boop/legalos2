@@ -967,3 +967,5 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-15 — Reprise Stabilisation : script `tests/recette/serie-a-stabilisation.mjs` (A1/A2) ; `LEGALOS_POSTE_IMAGE_IFEO=1` pour que IFEO/LocalDumps s'appliquent à la copie ; marqueur `POSTE_EXIT` ; classement réussie/crash/délai/environnement/echec_recette ; cdb sur chaque dump. IFEO lus : GlobalFlag 0x02000000, PageHeapFlags 0x3 ; LocalDumps DumpType 2. Lancement série A1 seule (15 exploitables).
 
 2026-12-15 — Série A1 : passe 1 classée crash à tort (`POSTE_EXIT` 0xC0000354, 0 dump) — filet cdb sous IFEO. Correctif : pas de filet si `LEGALOS_POSTE_IMAGE_IFEO=1` ; 0xC0000354 sans cliché ≠ crash. Relance A1 depuis zéro (dossier `.mission/serie-a1/` réinitialisé).
+
+2026-12-15 — Série **A1** (tas pleine page) : 15/15 exploitables **réussies**, crash=0, délai=0, échec_recette=0, environnement_rejoués=0. IFEO GlobalFlag 0x02000000 vérifié avant chaque passe ; 0 cliché nouveau ; aucun `POSTE_EXIT` anormal (hors code 1 d'arrêt normal). Logs `.mission/serie-a1/`. Suite : A2 seule (gflags disable + 15 exploitables).
