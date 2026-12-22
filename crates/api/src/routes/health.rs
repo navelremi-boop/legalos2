@@ -1,6 +1,11 @@
+use std::sync::Arc;
+
+use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::state::AppState;
 
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -9,6 +14,8 @@ pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct HealthResponse {
     pub status: &'static str,
     pub version: &'static str,
+    /// Origine publique du stockage de l'instance (téléchargement et dépôt des documents).
+    pub stockage_origine: Option<String>,
 }
 
 #[utoipa::path(
@@ -19,9 +26,10 @@ pub struct HealthResponse {
         (status = 200, description = "Service opérationnel", body = HealthResponse)
     )
 )]
-pub async fn health() -> Json<HealthResponse> {
+pub async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
         version: API_VERSION,
+        stockage_origine: state.stockage_origine.clone(),
     })
 }

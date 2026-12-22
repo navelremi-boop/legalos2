@@ -127,6 +127,10 @@ pub async fn build_app_state(
         pool,
         jwt,
         stockage,
+        stockage_origine: config.s3.as_ref().map(|p| {
+            let brut = p.endpoint_public.trim().trim_end_matches('/');
+            brut.to_owned()
+        }),
         totp_cipher_key: config.totp_cipher_key,
         jwt_issuer: config.jwt_issuer.clone(),
         jwt_audience: config.jwt_audience.clone(),

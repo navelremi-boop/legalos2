@@ -84,7 +84,7 @@ export async function renvoyerVersionDepuisCache(
   const nom = chemin.replace(/^.*[/\\]/, "");
   if (estFichierIgnorePourVersion(nom)) return null;
 
-  const octets = await invoke<number[]>("lire_octets_cache", { chemin });
+  const octets = await invoke<number[]>("lire_octets_cache", { documentId });
   const bytes = Uint8Array.from(octets);
   if (bytes.length === 0) return null;
   const hash = await empreinteSha256(bytes);
@@ -170,7 +170,7 @@ export async function ouvrirDocument(documentId: string): Promise<string> {
     nomFichier: nom,
     url,
   });
-  const octetsCaches = await invoke<number[]>("lire_octets_cache", { chemin });
+  const octetsCaches = await invoke<number[]>("lire_octets_cache", { documentId });
   const buffer = Uint8Array.from(octetsCaches);
   const hash = empreinte ?? (await empreinteSha256(buffer));
   empreintesLocales.set(documentId, hash);
@@ -180,7 +180,7 @@ export async function ouvrirDocument(documentId: string): Promise<string> {
     precedent();
     ecoutes.delete(documentId);
   }
-  await invoke("surveiller_cache_document", { documentId, chemin });
+  await invoke("surveiller_cache_document", { documentId });
   const stop = await listen<{ document_id: string; chemin: string }>(
     "document-cache-modifie",
     (event) => {

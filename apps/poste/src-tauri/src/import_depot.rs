@@ -9,7 +9,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewEvent};
 
-use crate::document_cache::{ecrire_cache_document_interne, SurveillanceDocuments};
+use crate::document_cache::{
+    ecrire_cache_document_interne, verifier_depot_stockage, SurveillanceDocuments,
+};
 
 /// Profondeur maximale d'une arborescence importée (racine glissée = niveau 1).
 pub const IMPORT_PROFONDEUR_MAX: usize = 32;
@@ -256,6 +258,7 @@ pub async fn importer_depot(
         let empreinte = empreinte_sha256(&octets);
 
         if !plan.url.is_empty() {
+            verifier_depot_stockage(&app, &plan.url, &plan.entetes).await?;
             deposer_fichier_url_en_flux(&plan.url, &chemin, taille, plan.entetes.clone()).await?;
         }
 

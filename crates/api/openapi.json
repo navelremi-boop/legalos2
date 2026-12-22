@@ -13373,6 +13373,13 @@
           "status": {
             "type": "string"
           },
+          "stockage_origine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Origine publique du stockage de l'instance (téléchargement et dépôt des documents)."
+          },
           "version": {
             "type": "string"
           }

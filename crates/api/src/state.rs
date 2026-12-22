@@ -17,6 +17,8 @@ pub struct AppState {
     pub session_token_ttl_secs: u64,
     pub refresh_token_ttl_secs: u64,
     pub stockage: Option<StockageFichiers>,
+    /// Origine publique du stockage (URL présignée), exposée par `/health`.
+    pub stockage_origine: Option<String>,
     /// Compte IMAP de la boîte de classement (jamais exposé au poste).
     pub messagerie: Option<ParametresCompte>,
     /// SMTP de la file d'envoi (même hôte GreenMail en test).

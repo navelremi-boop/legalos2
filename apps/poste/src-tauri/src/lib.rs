@@ -52,6 +52,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_powersync::init())
         .manage(document_cache::SurveillanceDocuments::default())
+        .manage(document_cache::OrigineStockage::default())
         .manage(import_depot::EtatDepots::default())
         .manage(oauth_boucle::EtatBouclage::default())
         .manage(powersync_connect::EtatSynchro::default())

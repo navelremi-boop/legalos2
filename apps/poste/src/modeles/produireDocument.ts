@@ -161,7 +161,7 @@ export async function reprendreDepots(stock: Storage = localStorage): Promise<nu
   for (const entree of lireAttente(stock)) {
     let octets: Uint8Array;
     try {
-      const lus = await invoke<number[]>("lire_octets_cache", { chemin: entree.chemin });
+      const lus = await invoke<number[]>("lire_octets_cache", { documentId: entree.documentId });
       octets = Uint8Array.from(lus);
     } catch {
       continue;

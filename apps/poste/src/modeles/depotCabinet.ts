@@ -4,6 +4,13 @@ import { assurerJetonAcces } from "@/lib/session/rafraichir";
 import { loadInstanceUrl } from "@/lib/session/storage";
 import type { GenreModele } from "@/modeles/fusionDocx";
 
+/** Identifiants UUID du cache local des modèles (le cache n'accepte qu'un UUID). */
+const ID_CACHE_MODELE: Record<GenreModele, string> = {
+  courrier: "00000000-0000-4000-8000-000000000001",
+  convention: "00000000-0000-4000-8000-000000000002",
+  acte: "00000000-0000-4000-8000-000000000003",
+};
+
 type DepotLien = { url: string; methode?: string; entetes?: Record<string, string> };
 type Lecture = { url: string; empreinte: string };
 
@@ -116,12 +123,13 @@ export async function lireModeleDistant(genre: GenreModele): Promise<Uint8Array 
   const corps = (await lireReponse(lecture)) as Lecture;
   const url = exigerLien(corps);
   try {
-    const chemin = await invoke<string>("telecharger_vers_cache", {
-      documentId: `modele-${genre}`,
+    const documentId = ID_CACHE_MODELE[genre];
+    await invoke<string>("telecharger_vers_cache", {
+      documentId,
       nomFichier: `${genre}.docx`,
       url,
     });
-    const octets = await invoke<number[]>("lire_octets_cache", { chemin });
+    const octets = await invoke<number[]>("lire_octets_cache", { documentId });
     return Uint8Array.from(octets);
   } catch {
     throw new DepotDiffere();

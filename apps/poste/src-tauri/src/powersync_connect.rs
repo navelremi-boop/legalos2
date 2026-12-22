@@ -11,7 +11,7 @@ use powersync::{
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_powersync::PowerSyncExt;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -106,6 +106,9 @@ pub async fn connect_powersync<R: Runtime>(
     instance_url: String,
     access_token: String,
 ) -> tauri_plugin_powersync::Result<()> {
+    if let Some(origine) = app.try_state::<crate::document_cache::OrigineStockage>() {
+        origine.fixer_instance(&instance_url);
+    }
     let mut inner = etat.inner.lock().await;
     if let Some(actif) = inner.actif.as_ref() {
         if actif.handle == handle {

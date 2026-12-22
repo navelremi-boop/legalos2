@@ -3370,6 +3370,8 @@ export interface components {
         };
         HealthResponse: {
             status: string;
+            /** @description Origine publique du stockage de l'instance (téléchargement et dépôt des documents). */
+            stockage_origine?: string | null;
             version: string;
         };
         HistoriqueLigne: {
