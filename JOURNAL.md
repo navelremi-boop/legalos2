@@ -990,3 +990,5 @@ A1 (tas pleine page) : 0 crash, aucune pile. Signalement PowerSync non complét�
 2026-12-22 — conflits-poste-tauri.mjs exit 0 : DELETE dossiers et PATCH types_diligence (table hors connecteur) consignés sans INSERT ps_crud. Suite : agenda-tauri (UPDATE agenda_elements).
 2026-12-22 — agenda-tauri.mjs exit 1 : essai négatif « rappel futur » utilisait 2026-12-03, échu au 22/12. Dates du rappel futur calculées à J+1 / J+2. Relance.
 2026-12-22 — agenda-tauri.mjs exit 0 : rappel futur J+1, écriture locale via patchChamp (vue agenda_elements), notification au lancement. UPDATE agenda_elements hors extension PowerSync impossible (powersync_strip_subtype). Suite : commit sans-tables-internes.
+2026-12-22 — CI dcd786e rouge : brouillons_pieces_envoi_et_completion (23 Mio → 400). Cause : middleware recette_compteurs lit tout POST avec une limite de 2 Mio. Correctif : ne lire que application/json sous 2 Mio.
+2026-12-22 — cargo test -p legalos-api --test brouillons_integration exit 0 après correctif recette_compteurs (pièce 23 Mio). Clippy legalos-api exit 0.

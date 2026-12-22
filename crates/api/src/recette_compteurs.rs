@@ -28,7 +28,25 @@ fn incrementer(cle: &str) {
     }
 }
 
-/// Couche : en développement, incrémente le compteur de chaque écriture portant `idempotence_cle`.
+const LIMITE_CORPS_JSON: usize = 2 * 1024 * 1024;
+
+fn corps_json(req: &Request) -> bool {
+    req.headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("application/json"))
+}
+
+fn corps_trop_grand(req: &Request) -> bool {
+    req.headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > LIMITE_CORPS_JSON)
+}
+
+/// Couche : en développement, incrémente le compteur de chaque écriture JSON portant `idempotence_cle`.
+/// Les corps bruts (pièces jointes) et les JSON trop grands passent sans être lus.
 pub async fn compter(req: Request, next: Next) -> Response {
     if !config::mode_developpement() {
         return next.run(req).await;
@@ -43,8 +61,11 @@ pub async fn compter(req: Request, next: Next) -> Response {
     ) {
         return next.run(req).await;
     }
+    if !corps_json(&req) || corps_trop_grand(&req) {
+        return next.run(req).await;
+    }
     let (parts, body) = req.into_parts();
-    let octets = match axum::body::to_bytes(body, 2 * 1024 * 1024).await {
+    let octets = match axum::body::to_bytes(body, LIMITE_CORPS_JSON).await {
         Ok(b) => b,
         Err(_) => {
             return (StatusCode::BAD_REQUEST, "corps illisible").into_response();
