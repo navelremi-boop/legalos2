@@ -969,3 +969,13 @@ Synthèse au 30/10/2026 (archives : `docs/journal/phase-0.md`, `phase-1.md`, `ph
 2026-12-15 — Série A1 : passe 1 classée crash à tort (`POSTE_EXIT` 0xC0000354, 0 dump) — filet cdb sous IFEO. Correctif : pas de filet si `LEGALOS_POSTE_IMAGE_IFEO=1` ; 0xC0000354 sans cliché ≠ crash. Relance A1 depuis zéro (dossier `.mission/serie-a1/` réinitialisé).
 
 2026-12-15 — Série **A1** (tas pleine page) : 15/15 exploitables **réussies**, crash=0, délai=0, échec_recette=0, environnement_rejoués=0. IFEO GlobalFlag 0x02000000 vérifié avant chaque passe ; 0 cliché nouveau ; aucun `POSTE_EXIT` anormal (hors code 1 d'arrêt normal). Logs `.mission/serie-a1/`. Suite : A2 seule (gflags disable + 15 exploitables).
+
+2026-12-22 — Reprise (§ 4.6). Premier jalon non coché : **Stabilisation du poste**. Série A2 terminée le 16/12 (logs `.mission/serie-a2/`, `resume.json`) sans entrée JOURNAL.
+
+Série **A2** (tas désactivé) : 15/15 exploitables, **13 réussies**, **crash=2**, délai=0, échec_recette=0, environnement_rejoués=0. IFEO relu avant chaque passe : `actif=false`, GlobalFlag=null, PageHeapFlags=null. LocalDumps DumpType=0x2, dossier `C:\Users\PC\CrashDumps\legal-os-poste`.
+- passe 4 : `POSTE_EXIT` `0xC0000374` pid 32728, `dumps_nouveaux=0`, durée 558 s
+- passe 13 : `POSTE_EXIT` `0xC0000374` pid 31904, `dumps_nouveaux=0`, durée 209 s
+Aucun cliché nouveau (dumps restants : 27/11 et 28/10). `pilesCrash=[]` : pas d'analyse cdb, faute de cliché. Les 13 autres passes : `POSTE_EXIT` code 1 (arrêt normal), `dumps_nouveaux=0`.
+A1 (tas pleine page) : 0 crash, aucune pile. Signalement PowerSync non complété d'une pile A1. Comparaison : A1 0/15 ; A2 2/15 ; série 0.5.4 5/15. Suite : P1 `poste-synchro-unique` (mesures A1/A2 consignées).
+
+**État de session.** Fait : Classeur VALIDÉ ; séries A1 15/15 0 crash et A2 13/15 2 crashs `0xC0000374` sans cliché. En cours : **Stabilisation du poste** (P1 synchro unique). Prochaine action : `poste-synchro-unique` (garde Rust + promesse JS, plus d'envoi manuel ni disconnect/connect ni écriture `ps_*`). Points ouverts : xtask défauts ; B22 ; B26.
