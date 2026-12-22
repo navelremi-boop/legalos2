@@ -4,7 +4,6 @@
  * Deux postes. Un élément d'un dossier restreint est absent du SQLite du poste non autorisé
  * (fichier legalos-powersync-b.db). Les invitations mail restent au jalon J11.
  */
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -341,7 +340,15 @@ try {
   if (!trace.startsWith("qui|")) fail(`trace de suppression absente (${trace})`);
   ok("trace de suppression consultable");
 
-  await ajouter("tache", `Rappel fermé ${session.marque}`, "2026-12-04T09:00", "2026-12-03T08:00");
+  const debutFutur = new Date(Date.now() + 2 * 86_400_000);
+  const rappelFutur = new Date(Date.now() + 86_400_000);
+  const champLocal = (d) => d.toISOString().slice(0, 16);
+  await ajouter(
+    "tache",
+    `Rappel fermé ${session.marque}`,
+    champLocal(debutFutur),
+    champLocal(rappelFutur),
+  );
   const debutRappel = Date.now();
   let idRappel = "";
   let revisionRappel = "";
@@ -374,6 +381,12 @@ try {
     fail("essai négatif muet : un rappel encore futur est notifié");
   }
   ok("rappel futur non notifié");
+  await session.evaluate(a.send, `window.__legalosRecette.suspendreRappels()`);
+  await session.evaluate(a.send, `window.__legalosRecette.disconnectSync()`);
+  await session.evaluate(
+    a.send,
+    `window.__legalosRecette.patchChamp("agenda_elements", ${JSON.stringify(idRappel)}, "rappel_le", "2020-01-01T00:00:00.000Z")`,
+  );
   await session.stopApp(posteA);
   const patchRappel = await session.apiJson(jeton, "PATCH", `/agenda/${idRappel}`, {
     base_revision: Number(revisionRappel),
@@ -383,27 +396,6 @@ try {
   if (patchRappel.status !== 200) {
     fail(`rappel échu non enregistré (${patchRappel.status} ${patchRappel.texte.slice(0, 160)})`);
   }
-  await new Promise((resolve, reject) => {
-    const enfant = spawn(
-      "python",
-      [
-        "-c",
-        `import json, os, sqlite3, sys
-p = os.path.join(os.environ["APPDATA"], "fr.legalos.poste", "legalos-powersync-aga.db")
-c = sqlite3.connect(p)
-row = c.execute("SELECT data FROM ps_data__agenda_elements WHERE id = ?", (sys.argv[1],)).fetchone()
-if row is None:
-    raise SystemExit(2)
-data = json.loads(row[0])
-data["rappel_le"] = "2020-01-01T00:00:00.000Z"
-c.execute("UPDATE ps_data__agenda_elements SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), sys.argv[1]))
-c.commit()`,
-        idRappel,
-      ],
-      { stdio: "inherit" },
-    );
-    enfant.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`sqlite rappel ${code}`))));
-  });
   posteA = session.startApp("aga", "9281", "dev");
   await session.waitCdp(posteA);
   const relance = await session.connectCdp(posteA.port);

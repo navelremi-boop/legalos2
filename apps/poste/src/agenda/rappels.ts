@@ -1,8 +1,16 @@
 import { emettreNotificationBureau } from "@/lib/notificationBureau";
 import { getPowerSyncDatabase } from "@/sync/database";
 
+let rappelsSuspendus = false;
+
+/** Recette seulement : geler les notifications le temps d'une écriture locale avant fermeture. */
+export function suspendreRappelsRecette(): void {
+  rappelsSuspendus = true;
+}
+
 /** Émet une notification Tauri pour chaque rappel échu encore non signalé sur ce poste. */
 export async function emettreRappelsEchus(): Promise<void> {
+  if (rappelsSuspendus) return;
   const database = await getPowerSyncDatabase();
   await database.execute(
     "CREATE TABLE IF NOT EXISTS rappels_emis (id TEXT PRIMARY KEY, emis_le TEXT NOT NULL)",

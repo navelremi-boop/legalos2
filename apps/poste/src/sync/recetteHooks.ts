@@ -8,6 +8,7 @@ import {
   renvoyerVersionDepuisCache,
 } from "@/documents/ouvrirDocument";
 import { estFichierIgnorePourVersion } from "@/documents/filtreTemporaire";
+import { suspendreRappelsRecette } from "@/agenda/rappels";
 import { chargerClasseur } from "@/documents/classeurDonnees";
 import {
   importerDepuisDepot,
@@ -97,6 +98,7 @@ export type RecetteHooks = {
   }) => Promise<void>;
   lireSqlite: (sql: string, params?: unknown[]) => Promise<unknown[]>;
   lireNotifications: () => NotificationEmise[];
+  suspendreRappels: () => void;
   decalerOrigineSansRecalcul: (id: string, origine: string) => Promise<void>;
   /** Coupe le flux PowerSync sans fermer la base (écritures locales → ps_crud). */
   disconnectSync: () => Promise<void>;
@@ -218,12 +220,37 @@ export function createRecetteHooks(): RecetteHooks {
       return rows[0]?.n ?? 0;
     },
     async injecterCrud({ op, table, id, data }) {
+      if (!/^[a-z][a-z0-9_]*$/u.test(table) || table.startsWith("ps_")) {
+        throw new Error(`table refusée: ${table}`);
+      }
       const database = await getPowerSyncDatabase();
-      const payload =
-        op === "DELETE"
-          ? { op, type: table, id }
-          : { op, type: table, id, data: data ?? {} };
-      await database.execute("INSERT INTO ps_crud (data) VALUES (?)", [JSON.stringify(payload)]);
+      // Écriture métier : le SDK journalise dans sa file, sans INSERT dans ps_crud.
+      if (op === "DELETE") {
+        await database.execute(`DELETE FROM ${table} WHERE id = ?`, [id]);
+        return;
+      }
+      const colonnes = data ?? {};
+      if (op === "PUT") {
+        for (const champ of Object.keys(colonnes)) {
+          if (!/^[a-z][a-z0-9_]*$/u.test(champ)) {
+            throw new Error(`champ refusé: ${champ}`);
+          }
+        }
+        const noms = ["id", ...Object.keys(colonnes)];
+        const valeurs = [id, ...Object.values(colonnes)];
+        const places = noms.map(() => "?").join(", ");
+        await database.execute(
+          `INSERT INTO ${table} (${noms.join(", ")}) VALUES (${places})`,
+          valeurs,
+        );
+        return;
+      }
+      for (const [champ, valeur] of Object.entries(colonnes)) {
+        if (!/^[a-z][a-z0-9_]*$/u.test(champ)) {
+          throw new Error(`champ refusé: ${champ}`);
+        }
+        await database.execute(`UPDATE ${table} SET ${champ} = ? WHERE id = ?`, [valeur, id]);
+      }
     },
     async lireSqlite(sql, params = []) {
       const database = await getPowerSyncDatabase();
@@ -231,6 +258,9 @@ export function createRecetteHooks(): RecetteHooks {
     },
     lireNotifications() {
       return lireNotificationsEmises();
+    },
+    suspendreRappels() {
+      suspendreRappelsRecette();
     },
     async decalerOrigineSansRecalcul(id: string, origine: string) {
       const database = await getPowerSyncDatabase();

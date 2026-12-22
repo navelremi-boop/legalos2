@@ -1199,9 +1199,15 @@ await avecPoste("a", demoEmail, demoPassword, totpSecretB32, "Poste refus", asyn
     send,
     `window.__legalosRecette.injecterCrud({ op: "DELETE", table: "dossiers", id: ${JSON.stringify(ids.dossierId)} })`,
   );
+  const typeDiligence = await hook(
+    send,
+    `window.__legalosRecette.lireSqlite("SELECT id FROM types_diligence LIMIT 1")`,
+  );
+  const typeId = Array.isArray(typeDiligence) ? typeDiligence[0]?.id : null;
+  if (!typeId) fail("types_diligence absent pour l'essai table non traitée par le connecteur");
   await hook(
     send,
-    `window.__legalosRecette.injecterCrud({ op: "PATCH", table: "table_inconnue_recette", id: "x-${marque}", data: { foo: "bar" } })`,
+    `window.__legalosRecette.injecterCrud({ op: "PATCH", table: "types_diligence", id: ${JSON.stringify(typeId)}, data: { actif: 0 } })`,
   );
   // Laisse le connecteur traiter la file.
   await sleep(4_000);

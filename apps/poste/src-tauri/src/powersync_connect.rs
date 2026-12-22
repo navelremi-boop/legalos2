@@ -198,7 +198,6 @@ impl BackendConnector for CabinetConnector {
                 // Un refus (400/403/404/409, table inconnue, DELETE) est consigné et la file avance.
                 // Seules les erreurs transitoires (réseau, 5xx) bloquent pour réessai.
                 traiter_entree(&self.session, &self.db, entry).await?;
-                oublier_maj_locale(&self.db, &entry.id).await?;
             }
             tx.complete().await?;
         }
@@ -1240,17 +1239,6 @@ fn message_refus(corps: &str, status: StatusCode) -> String {
         return brut.chars().take(400).collect();
     }
     format!("Modification refusée ({status}).")
-}
-
-/// Lève le marquage local après un envoi réussi, pour que le point de contrôle s'applique.
-async fn oublier_maj_locale(db: &PowerSyncDatabase, id: &str) -> Result<(), PowerSyncError> {
-    let conn = db.writer().await?;
-    conn.execute(
-        "DELETE FROM ps_updated_rows WHERE row_id = ?1",
-        rusqlite::params![id],
-    )
-    .map_err(|err| upload_err(format!("oubli maj locale : {err}")))?;
-    Ok(())
 }
 
 async fn consign_refus(

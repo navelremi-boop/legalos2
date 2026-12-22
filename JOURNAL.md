@@ -983,3 +983,10 @@ A1 (tas pleine page) : 0 crash, aucune pile. Signalement PowerSync non complét�
 2026-12-22 — Stabilisation P1 : clippy workspace et poste exit 0 ; lint:ci poste exit 0. Reconstruction image API puis `poste-synchro-unique.mjs --build`.
 
 2026-12-22 — `node tests/recette/poste-synchro-unique.mjs` exit 0 : cinq `connect_powersync` → un client, 0 disconnect ; hors ligne puis relance, chaque entrée de file arrive une fois ; réinitialisation, 1 base, reconnexion OK. Tests `powersync_connect` 13/13. Suite : `sans-tables-internes.mjs`.
+
+2026-12-22 — Stabilisation : retrait des écritures `ps_*` (`ps_updated_rows`, `INSERT ps_crud`, `UPDATE ps_data__agenda_elements`) et script `sans-tables-internes.mjs`.
+2026-12-22 — Stabilisation sans-tables-internes : clippy poste, tests powersync_connect, puis poste-synchro-unique --build (retrait oublier_maj_locale).
+2026-12-22 — sans-tables-internes.mjs exit 0 ; clippy poste exit 0 ; powersync_connect 13/13 ; poste-synchro-unique --build exit 0 après retrait de DELETE ps_updated_rows (0xc0000354 = filet cdb à l arret). Suite : conflits-poste-tauri (injecterCrud sans INSERT ps_crud) puis agenda-tauri.
+2026-12-22 — conflits-poste-tauri.mjs exit 0 : DELETE dossiers et PATCH types_diligence (table hors connecteur) consignés sans INSERT ps_crud. Suite : agenda-tauri (UPDATE agenda_elements).
+2026-12-22 — agenda-tauri.mjs exit 1 : essai négatif « rappel futur » utilisait 2026-12-03, échu au 22/12. Dates du rappel futur calculées à J+1 / J+2. Relance.
+2026-12-22 — agenda-tauri.mjs exit 0 : rappel futur J+1, écriture locale via patchChamp (vue agenda_elements), notification au lancement. UPDATE agenda_elements hors extension PowerSync impossible (powersync_strip_subtype). Suite : commit sans-tables-internes.
