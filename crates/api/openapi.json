@@ -8733,6 +8733,93 @@
         ]
       }
     },
+    "/recette/ecritures": {
+      "delete": {
+        "tags": [
+          "systeme"
+        ],
+        "operationId": "remettre",
+        "responses": {
+          "204": {
+            "description": "Compteurs remis à zéro"
+          },
+          "404": {
+            "description": "Hors mode développement"
+          }
+        }
+      }
+    },
+    "/recette/ecritures-prefixe/{prefixe}": {
+      "get": {
+        "tags": [
+          "systeme"
+        ],
+        "operationId": "lister_prefixe",
+        "parameters": [
+          {
+            "name": "prefixe",
+            "in": "path",
+            "description": "Préfixe des clés d'idempotence",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compteurs dont la clé commence par le préfixe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompteurEcriture"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hors mode développement"
+          }
+        }
+      }
+    },
+    "/recette/ecritures/{cle}": {
+      "get": {
+        "tags": [
+          "systeme"
+        ],
+        "operationId": "lire",
+        "parameters": [
+          {
+            "name": "cle",
+            "in": "path",
+            "description": "Clé d'idempotence comptée",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compteur de la clé (mode développement)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompteurEcriture"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hors mode développement"
+          }
+        }
+      }
+    },
     "/referentiel/organismes": {
       "get": {
         "tags": [
@@ -10389,6 +10476,23 @@
           },
           "type_compte": {
             "type": "string"
+          }
+        }
+      },
+      "CompteurEcriture": {
+        "type": "object",
+        "required": [
+          "cle",
+          "n"
+        ],
+        "properties": {
+          "cle": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
