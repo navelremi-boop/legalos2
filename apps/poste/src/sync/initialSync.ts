@@ -1,8 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
-
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
 import { MESSAGE_CABINET_INCONNU } from "@/lib/session/cabinetCourant";
 import { cabinetLocalPresent } from "@/sync/cabinetCourant";
+import { connecterPowersync } from "@/sync/connecterSync";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 export type InitialSyncProgress = {
@@ -28,7 +27,7 @@ export async function runInitialSync(
   }
 
   const database = await getPowerSyncDatabase();
-  await invoke("connect_powersync", {
+  await connecterPowersync({
     handle: database.rustHandle,
     instanceUrl,
     accessToken,

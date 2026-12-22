@@ -23,6 +23,7 @@ pub mod oauth_mail;
 pub mod openapi;
 pub mod pdf_facturx;
 pub mod plateforme;
+pub mod recette_compteurs;
 pub mod recherche_entreprises;
 pub mod referentiel_mensuel;
 pub mod routes;
@@ -47,6 +48,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .merge(routes::router(state.clone()))
         .merge(SwaggerUi::new("/docs").url("/openapi.json", openapi))
+        .layer(axum::middleware::from_fn(recette_compteurs::compter))
         .layer(couche_cors())
         .layer(TraceLayer::new_for_http())
 }

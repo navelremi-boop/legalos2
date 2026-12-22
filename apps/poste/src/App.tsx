@@ -13,6 +13,7 @@ import { EcranConnexion } from "@/onboarding/EcranConnexion";
 import { lireSituation, type EtatConnexion } from "@/onboarding/etatsConnexion";
 import { InitialSyncScreen } from "@/onboarding/InitialSyncScreen";
 import { cabinetLocalPresent } from "@/sync/cabinetCourant";
+import { connecterPowersync } from "@/sync/connecterSync";
 import { closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
 import { ecranDuPoste } from "@/sync/ecranDuPoste";
 import { exposeRecetteHooksIfEnabled } from "@/sync/recetteHooks";
@@ -73,7 +74,7 @@ function App() {
       try {
         const database = await getPowerSyncDatabase();
         if (arret.courant) return;
-        await invoke("connect_powersync", {
+        await connecterPowersync({
           handle: database.rustHandle,
           instanceUrl,
           accessToken,

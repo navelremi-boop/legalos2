@@ -4,6 +4,7 @@ import { appDataDir } from "@tauri-apps/api/path";
 
 import { AppSchema } from "@/sync/AppSchema";
 import { nomBaseLocale } from "@/sync/cheminBaseLocale";
+import { arreterPowersync } from "@/sync/connecterSync";
 
 let opening: Promise<PowerSyncTauriDatabase> | null = null;
 
@@ -31,6 +32,8 @@ async function openDatabase(): Promise<PowerSyncTauriDatabase> {
 export async function closePowerSyncDatabase(): Promise<void> {
   if (opening !== null) {
     const database = await opening;
+    // Arrêter la synchro Rust et libérer le clone du connecteur avant de fermer la base JS.
+    await arreterPowersync();
     await database.disconnect();
     await database.close();
     opening = null;

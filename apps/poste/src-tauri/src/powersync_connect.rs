@@ -11,8 +11,9 @@ use powersync::{
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_powersync::PowerSyncExt;
+use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Clone)]
 struct SessionSync {
@@ -40,54 +41,133 @@ struct CabinetConnector {
     session: Arc<Mutex<SessionSync>>,
 }
 
+struct SynchroActive {
+    handle: usize,
+    db: PowerSyncDatabase,
+    session: Arc<Mutex<SessionSync>>,
+}
+
+struct InterieurSynchro {
+    actif: Option<SynchroActive>,
+    clients_actifs: u32,
+    connexions: u32,
+    deconnexions: u32,
+}
+
+/// Garde d'une seule synchro PowerSync par processus (état géré par Tauri).
+pub struct EtatSynchro {
+    inner: AsyncMutex<InterieurSynchro>,
+}
+
+impl Default for EtatSynchro {
+    fn default() -> Self {
+        Self {
+            inner: AsyncMutex::new(InterieurSynchro {
+                actif: None,
+                clients_actifs: 0,
+                connexions: 0,
+                deconnexions: 0,
+            }),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct CompteursSynchro {
+    pub clients_actifs: u32,
+    pub connexions: u32,
+    pub deconnexions: u32,
+}
+
+fn mode_recette() -> bool {
+    matches!(
+        std::env::var("VITE_LEGALOS_RECETTE_HOOKS").ok().as_deref(),
+        Some("1")
+    ) || matches!(std::env::var("LEGALOS_RECETTE").ok().as_deref(), Some("1"))
+}
+
+async fn arreter_interne(inner: &mut InterieurSynchro) {
+    if let Some(actif) = inner.actif.take() {
+        actif.db.disconnect().await;
+        inner.deconnexions = inner.deconnexions.saturating_add(1);
+        inner.clients_actifs = 0;
+        drop(actif);
+    }
+}
+
 #[tauri::command]
 pub async fn connect_powersync<R: Runtime>(
     app: AppHandle<R>,
+    etat: State<'_, EtatSynchro>,
     handle: usize,
     instance_url: String,
     access_token: String,
 ) -> tauri_plugin_powersync::Result<()> {
+    let mut inner = etat.inner.lock().await;
+    if let Some(actif) = inner.actif.as_ref() {
+        if actif.handle == handle {
+            if let Ok(mut session) = actif.session.lock() {
+                session.instance_url = instance_url;
+                session.access_token = access_token;
+            }
+            return Ok(());
+        }
+        arreter_interne(&mut inner).await;
+    }
     let ps = app.powersync();
     let database = ps.database_from_javascript_handle(handle)?;
     let session = Arc::new(Mutex::new(SessionSync {
-        instance_url: instance_url.clone(),
-        access_token: access_token.clone(),
+        instance_url,
+        access_token,
     }));
-    let connector = CabinetConnector {
-        db: database.clone(),
-        session: Arc::clone(&session),
-    };
     database
         .connect(SyncOptions::new(CabinetConnector {
             db: database.clone(),
-            session,
+            session: Arc::clone(&session),
         }))
         .await;
-    if let Ok(reader) = database.reader().await {
-        if let Ok(n) = reader.query_row("SELECT COUNT(*) FROM ps_crud", [], |row| {
-            row.get::<_, i64>(0)
-        }) {
-            eprintln!("file crud: {n}");
-        }
+    inner.connexions = inner.connexions.saturating_add(1);
+    inner.clients_actifs = 1;
+    inner.actif = Some(SynchroActive {
+        handle,
+        db: database,
+        session,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn arreter_synchro(etat: State<'_, EtatSynchro>) -> Result<(), String> {
+    let mut inner = etat.inner.lock().await;
+    arreter_interne(&mut inner).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn recette_compteurs_synchro(
+    etat: State<'_, EtatSynchro>,
+) -> Result<CompteursSynchro, String> {
+    if !mode_recette() {
+        return Err("compteurs de synchro réservés au mode recette".into());
     }
-    // Le SDK ne vide pas la file au redémarrage. L'envoi manuel doit aussi
-    // retirer `ps_updated_rows`, sinon le journal téléchargé ne s'applique pas.
-    if let Err(err) = connector.upload_data().await {
-        eprintln!("upload file: {err}");
+    let inner = etat.inner.lock().await;
+    Ok(CompteursSynchro {
+        clients_actifs: inner.clients_actifs,
+        connexions: inner.connexions,
+        deconnexions: inner.deconnexions,
+    })
+}
+
+#[tauri::command]
+pub async fn recette_remettre_compteurs_synchro(
+    etat: State<'_, EtatSynchro>,
+) -> Result<(), String> {
+    if !mode_recette() {
+        return Err("compteurs de synchro réservés au mode recette".into());
     }
-    // Le téléchargement ne réapplique pas un checkpoint tant que l'acteur d'envoi
-    // n'a pas signalé la fin. L'envoi manuel ne le fait pas : on reconnecte pour
-    // que l'acteur voie une file vide et débloque le journal.
-    database.disconnect().await;
-    database
-        .connect(SyncOptions::new(CabinetConnector {
-            db: database.clone(),
-            session: Arc::new(Mutex::new(SessionSync {
-                instance_url,
-                access_token,
-            })),
-        }))
-        .await;
+    let mut inner = etat.inner.lock().await;
+    inner.connexions = 0;
+    inner.deconnexions = 0;
     Ok(())
 }
 

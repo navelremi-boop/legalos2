@@ -979,3 +979,7 @@ Aucun cliché nouveau (dumps restants : 27/11 et 28/10). `pilesCrash=[]` : pas d
 A1 (tas pleine page) : 0 crash, aucune pile. Signalement PowerSync non complété d'une pile A1. Comparaison : A1 0/15 ; A2 2/15 ; série 0.5.4 5/15. Suite : P1 `poste-synchro-unique` (mesures A1/A2 consignées).
 
 **État de session.** Fait : Classeur VALIDÉ ; séries A1 15/15 0 crash et A2 13/15 2 crashs `0xC0000374` sans cliché. En cours : **Stabilisation du poste** (P1 synchro unique). Prochaine action : `poste-synchro-unique` (garde Rust + promesse JS, plus d'envoi manuel ni disconnect/connect ni écriture `ps_*`). Points ouverts : xtask défauts ; B22 ; B26.
+
+2026-12-22 — Stabilisation P1 : clippy workspace et poste exit 0 ; lint:ci poste exit 0. Reconstruction image API puis `poste-synchro-unique.mjs --build`.
+
+2026-12-22 — `node tests/recette/poste-synchro-unique.mjs` exit 0 : cinq `connect_powersync` → un client, 0 disconnect ; hors ligne puis relance, chaque entrée de file arrive une fois ; réinitialisation, 1 base, reconnexion OK. Tests `powersync_connect` 13/13. Suite : `sans-tables-internes.mjs`.

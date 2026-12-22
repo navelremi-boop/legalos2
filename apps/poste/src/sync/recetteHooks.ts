@@ -18,7 +18,8 @@ import { creerCrochetOAuthRecette, type CrochetOAuthRecette } from "@/messagerie
 import { fts5Disponible } from "@/documents/rechercheDocuments";
 import { reprendreDepots as reprendreDepotsModeles } from "@/modeles/produireDocument";
 import { exigerCabinetCourant, lireCabinetCourant } from "@/sync/cabinetCourant";
-import { getPowerSyncDatabase } from "@/sync/database";
+import { arreterPowersync, connecterPowersync } from "@/sync/connecterSync";
+import { closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
 import {
   CHAMP_SEUL_PAR_TABLE,
   CHAMPS_PAR_TABLE,
@@ -101,6 +102,16 @@ export type RecetteHooks = {
   disconnectSync: () => Promise<void>;
   /** Rétablit la synchronisation coupée par `disconnectSync` (même appel que le démarrage de l'app) : la file d'envoi part. */
   reconnectSync: () => Promise<void>;
+  /** Cinq `connect_powersync` simultanés (garde Rust, hors promesse JS). */
+  connecterCinqFois: () => Promise<void>;
+  compteursSynchro: () => Promise<{
+    clients_actifs: number;
+    connexions: number;
+    deconnexions: number;
+  }>;
+  remettreCompteursSynchro: () => Promise<void>;
+  /** Arrêt Rust puis fermeture JS de la base (réinitialisation de session). */
+  fermerBase: () => Promise<void>;
   cheminCacheDocument: (documentId: string) => Promise<string | null>;
   ouvrirDocument: (documentId: string) => Promise<string>;
   renvoyerVersionDocument: (
@@ -229,6 +240,7 @@ export function createRecetteHooks(): RecetteHooks {
       ]);
     },
     async disconnectSync() {
+      await arreterPowersync();
       const database = await getPowerSyncDatabase();
       await database.disconnect();
     },
@@ -239,7 +251,40 @@ export function createRecetteHooks(): RecetteHooks {
       if (accessToken === null || instanceUrl === null) {
         throw new Error("session absente");
       }
-      await invoke("connect_powersync", { handle: database.rustHandle, instanceUrl, accessToken });
+      await connecterPowersync({
+        handle: database.rustHandle,
+        instanceUrl,
+        accessToken,
+      });
+    },
+    async connecterCinqFois() {
+      const database = await getPowerSyncDatabase();
+      const accessToken = await assurerJetonAcces();
+      const instanceUrl = loadInstanceUrl();
+      if (accessToken === null || instanceUrl === null) {
+        throw new Error("session absente");
+      }
+      const args = {
+        handle: database.rustHandle,
+        instanceUrl,
+        accessToken,
+      };
+      await Promise.all([
+        invoke("connect_powersync", args),
+        invoke("connect_powersync", args),
+        invoke("connect_powersync", args),
+        invoke("connect_powersync", args),
+        invoke("connect_powersync", args),
+      ]);
+    },
+    async compteursSynchro() {
+      return invoke("recette_compteurs_synchro");
+    },
+    async remettreCompteursSynchro() {
+      await invoke("recette_remettre_compteurs_synchro");
+    },
+    async fermerBase() {
+      await closePowerSyncDatabase();
     },
     async cheminCacheDocument(documentId: string) {
       return cheminCacheDocument(documentId);

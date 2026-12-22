@@ -53,11 +53,15 @@ pub fn run() {
         .manage(document_cache::SurveillanceDocuments::default())
         .manage(import_depot::EtatDepots::default())
         .manage(oauth_boucle::EtatBouclage::default())
+        .manage(powersync_connect::EtatSynchro::default())
         .on_webview_event(|webview, event| {
             import_depot::accrocher_ecoute_webview(webview, event);
         })
         .invoke_handler(tauri::generate_handler![
             powersync_connect::connect_powersync,
+            powersync_connect::arreter_synchro,
+            powersync_connect::recette_compteurs_synchro,
+            powersync_connect::recette_remettre_compteurs_synchro,
             trousseau::assurer_repertoire_poste,
             trousseau::poste_isolation_id,
             trousseau::keyring_store_refresh,

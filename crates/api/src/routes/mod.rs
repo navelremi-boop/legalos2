@@ -459,5 +459,17 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/messagerie/file-envoi/{id}/traiter",
             post(file_envoi::traiter_envoi),
         )
+        .route(
+            "/recette/ecritures/{cle}",
+            get(crate::recette_compteurs::lire),
+        )
+        .route(
+            "/recette/ecritures-prefixe/{prefixe}",
+            get(crate::recette_compteurs::lister_prefixe),
+        )
+        .route(
+            "/recette/ecritures",
+            axum::routing::delete(crate::recette_compteurs::remettre),
+        )
         .with_state(state)
 }
