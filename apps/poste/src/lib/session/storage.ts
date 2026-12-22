@@ -48,11 +48,15 @@ export function loadCabinetId(): string | null {
   return estIdentifiantCabinet(id) ? id : null;
 }
 
-export async function saveSessionTokens(access: string, refresh: string): Promise<void> {
+export function saveAccessToken(access: string): void {
   accessToken = access;
   const cabinetId = cabinetIdDepuisJeton(access);
   if (cabinetId !== null) localStorage.setItem(STORAGE_CABINET_ID, cabinetId);
   purgeBrowserTokens();
+}
+
+export async function saveSessionTokens(access: string, refresh: string): Promise<void> {
+  saveAccessToken(access);
   await invoke("keyring_store_refresh", { token: refresh });
 }
 

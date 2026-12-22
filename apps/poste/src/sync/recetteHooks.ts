@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { lireNotificationsEmises, type NotificationEmise } from "@/lib/notificationBureau";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
-import { loadInstanceUrl } from "@/lib/session/storage";
+import { loadInstanceUrl, loadSessionTokens } from "@/lib/session/storage";
 import {
   cheminCacheDocument,
   ouvrirDocument,
@@ -104,6 +104,11 @@ export type RecetteHooks = {
   disconnectSync: () => Promise<void>;
   /** Rétablit la synchronisation coupée par `disconnectSync` (même appel que le démarrage de l'app) : la file d'envoi part. */
   reconnectSync: () => Promise<void>;
+  /**
+   * Reconnecte avec le jeton d'accès déjà en mémoire, sans le renouveler.
+   * Sert à éprouver un 401 après expiration, alors que le rafraîchissement est révoqué.
+   */
+  reconnectSyncJetonCourant: () => Promise<void>;
   /** Cinq `connect_powersync` simultanés (garde Rust, hors promesse JS). */
   connecterCinqFois: () => Promise<void>;
   compteursSynchro: () => Promise<{
@@ -279,6 +284,19 @@ export function createRecetteHooks(): RecetteHooks {
       const accessToken = await assurerJetonAcces();
       const instanceUrl = loadInstanceUrl();
       if (accessToken === null || instanceUrl === null) {
+        throw new Error("session absente");
+      }
+      await connecterPowersync({
+        handle: database.rustHandle,
+        instanceUrl,
+        accessToken,
+      });
+    },
+    async reconnectSyncJetonCourant() {
+      const database = await getPowerSyncDatabase();
+      const accessToken = loadSessionTokens().accessToken;
+      const instanceUrl = loadInstanceUrl();
+      if (accessToken === null || accessToken === "" || instanceUrl === null) {
         throw new Error("session absente");
       }
       await connecterPowersync({

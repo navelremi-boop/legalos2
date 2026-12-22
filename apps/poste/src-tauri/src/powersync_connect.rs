@@ -11,14 +11,17 @@ use powersync::{
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_powersync::PowerSyncExt;
 use tokio::sync::Mutex as AsyncMutex;
+
+use crate::jeton::{self, EchecJeton};
 
 #[derive(Clone)]
 struct SessionSync {
     instance_url: String,
     access_token: String,
+    revoquee: Arc<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Debug)]
@@ -116,9 +119,14 @@ pub async fn connect_powersync<R: Runtime>(
     }
     let ps = app.powersync();
     let database = ps.database_from_javascript_handle(handle)?;
+    let app_evt = app.clone();
+    let revoquee: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = app_evt.emit("session-revoquee", ());
+    });
     let session = Arc::new(Mutex::new(SessionSync {
         instance_url,
         access_token,
+        revoquee: Arc::clone(&revoquee),
     }));
     database
         .connect(SyncOptions::new(CabinetConnector {
@@ -174,20 +182,11 @@ pub async fn recette_remettre_compteurs_synchro(
 #[async_trait]
 impl BackendConnector for CabinetConnector {
     async fn fetch_credentials(&self) -> Result<PowerSyncCredentials, PowerSyncError> {
-        let session = self
-            .session
-            .lock()
-            .map_err(|_| upload_err("session sync verrouillée"))?;
-        if session.access_token.is_empty() {
-            return Err(upload_err("jeton d'accès absent"));
-        }
+        let (url, token) = jeton_pour_envoi(&self.session, false).await?;
         // `Url::join("sync/stream")` remplace le dernier segment s'il n'y a pas de barre finale.
         // Avec `/sync/`, la requête est `/sync/sync/stream` ; Caddy retire un préfixe et le service reçoit `/sync/stream`.
-        let endpoint = format!("{}/sync/", session.instance_url.trim_end_matches('/'));
-        Ok(PowerSyncCredentials {
-            endpoint,
-            token: session.access_token.clone(),
-        })
+        let endpoint = format!("{}/sync/", url.trim_end_matches('/'));
+        Ok(PowerSyncCredentials { endpoint, token })
     }
 
     async fn upload_data(&self) -> Result<(), PowerSyncError> {
@@ -202,6 +201,42 @@ impl BackendConnector for CabinetConnector {
             tx.complete().await?;
         }
         Ok(())
+    }
+}
+
+async fn jeton_pour_envoi(
+    session: &Arc<Mutex<SessionSync>>,
+    forcer: bool,
+) -> Result<(String, String), PowerSyncError> {
+    let (url, token, revoquee) = {
+        let session = session
+            .lock()
+            .map_err(|_| upload_err("session sync verrouillée"))?;
+        (
+            session.instance_url.clone(),
+            session.access_token.clone(),
+            Arc::clone(&session.revoquee),
+        )
+    };
+    let maintenant = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if !forcer && !token.is_empty() && !jeton::jeton_expire_bientot(&token, maintenant) {
+        return Ok((url, token));
+    }
+    match jeton::rafraichir_depuis_trousseau(&url).await {
+        Ok(neuf) => {
+            if let Ok(mut session) = session.lock() {
+                session.access_token = neuf.clone();
+            }
+            Ok((url, neuf))
+        }
+        Err(EchecJeton::Revoque) | Err(EchecJeton::Absent) => {
+            revoquee();
+            Err(upload_err(EchecJeton::Revoque.message()))
+        }
+        Err(EchecJeton::Transitoire) => Err(upload_err(EchecJeton::Transitoire.message())),
     }
 }
 
@@ -951,35 +986,43 @@ async fn envoyer_http_post(
     chemin: &str,
     body: &impl Serialize,
 ) -> Result<(), PowerSyncError> {
-    let (instance_url, token) = {
-        let session = session
-            .lock()
-            .map_err(|_| upload_err("session sync verrouillée"))?;
-        (session.instance_url.clone(), session.access_token.clone())
-    };
-    let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
-    let client = reqwest::Client::new();
-    let response = client
-        .post(&url)
-        .bearer_auth(token)
-        .json(body)
-        .send()
-        .await?;
-    let status = response.status();
-    let corps = response.text().await.unwrap_or_default();
-    if status == StatusCode::OK || status == StatusCode::CREATED {
-        return Ok(());
+    let mut dernier = None;
+    for tentative in 0..2 {
+        let (instance_url, token) = jeton_pour_envoi(session, tentative == 1).await?;
+        let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
+        let client = reqwest::Client::new();
+        let response = client
+            .post(&url)
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await?;
+        let status = response.status();
+        let corps = response.text().await.unwrap_or_default();
+        if status == StatusCode::OK || status == StatusCode::CREATED {
+            return Ok(());
+        }
+        if status == StatusCode::UNAUTHORIZED && tentative == 0 {
+            continue;
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(upload_err(format!("{operation} {table}/{id} → HTTP 401")));
+        }
+        if est_refus_definitif(status) {
+            let message = message_refus(&corps, status);
+            consign_refus(db, table, id, operation, Some(status.as_u16()), &message).await?;
+            return Ok(());
+        }
+        dernier = Some(format!(
+            "{operation} {table}/{id} → HTTP {} {}",
+            status.as_u16(),
+            corps.chars().take(160).collect::<String>()
+        ));
+        break;
     }
-    if est_refus_definitif(status) {
-        let message = message_refus(&corps, status);
-        consign_refus(db, table, id, operation, Some(status.as_u16()), &message).await?;
-        return Ok(());
-    }
-    Err(upload_err(format!(
-        "{operation} {table}/{id} → HTTP {} {}",
-        status.as_u16(),
-        corps.chars().take(160).collect::<String>()
-    )))
+    Err(upload_err(dernier.unwrap_or_else(|| {
+        format!("{operation} {table}/{id} : envoi impossible")
+    })))
 }
 
 /// Création d'un état du capital hors ligne : lit les catégories locales et les envoie imbriquées.
@@ -1149,73 +1192,79 @@ async fn envoyer_http(
     chemin: &str,
     body: &impl Serialize,
 ) -> Result<(), PowerSyncError> {
-    let (instance_url, token) = {
-        let session = session
-            .lock()
-            .map_err(|_| upload_err("session sync verrouillée"))?;
-        (session.instance_url.clone(), session.access_token.clone())
-    };
-    let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
-    let client = reqwest::Client::new();
-    let request = match operation {
-        "PATCH" => client.patch(&url),
-        // PUT local → POST création côté API (idempotence_cle).
-        "PUT" => client.post(&url),
-        // DELETE local → DELETE API (corps idempotence_cle) pour intercalaires / rattachements.
-        "DELETE" => client.delete(&url),
-        // Brouillon de message : écriture partielle rejouable, dernière écriture gagnante.
-        OPERATION_PUT_API => client.put(&url),
-        other => {
-            consign_refus(
-                db,
-                table,
-                id,
-                other,
-                None,
-                &format!("Opération non prise en charge : {other}."),
-            )
-            .await?;
+    for tentative in 0..2 {
+        let (instance_url, token) = jeton_pour_envoi(session, tentative == 1).await?;
+        let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
+        let client = reqwest::Client::new();
+        let request = match operation {
+            "PATCH" => client.patch(&url),
+            // PUT local → POST création côté API (idempotence_cle).
+            "PUT" => client.post(&url),
+            // DELETE local → DELETE API (corps idempotence_cle) pour intercalaires / rattachements.
+            "DELETE" => client.delete(&url),
+            // Brouillon de message : écriture partielle rejouable, dernière écriture gagnante.
+            OPERATION_PUT_API => client.put(&url),
+            other => {
+                consign_refus(
+                    db,
+                    table,
+                    id,
+                    other,
+                    None,
+                    &format!("Opération non prise en charge : {other}."),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+        let response = request.bearer_auth(token).json(body).send().await?;
+        let status = response.status();
+        let corps = response.text().await.unwrap_or_default();
+        if status == StatusCode::OK || status == StatusCode::CREATED {
+            // Aligner la révision locale sur la réponse : le PATCH local ne touche pas
+            // `revision`, et sans téléchargement immédiat la base_revision suivante serait périmée.
+            if let Ok(valeur) = serde_json::from_str::<Value>(&corps) {
+                if let Some(rev) = valeur.get("revision").and_then(Value::as_i64) {
+                    let _ = appliquer_revision_locale(db, table, id, rev).await;
+                }
+            }
             return Ok(());
         }
-    };
-    let response = request.bearer_auth(token).json(body).send().await?;
-    let status = response.status();
-    let corps = response.text().await.unwrap_or_default();
-    if status == StatusCode::OK || status == StatusCode::CREATED {
-        // Aligner la révision locale sur la réponse : le PATCH local ne touche pas
-        // `revision`, et sans téléchargement immédiat la base_revision suivante serait périmée.
-        if let Ok(valeur) = serde_json::from_str::<Value>(&corps) {
-            if let Some(rev) = valeur.get("revision").and_then(Value::as_i64) {
-                let _ = appliquer_revision_locale(db, table, id, rev).await;
-            }
+        // Un brouillon supprimé ici avant d'avoir atteint le serveur n'y existe pas : rien à retirer, rien à signaler.
+        if operation == "DELETE"
+            && table == TABLE_BROUILLONS_MESSAGE
+            && status == StatusCode::NOT_FOUND
+        {
+            return Ok(());
         }
-        return Ok(());
+        if status == StatusCode::UNAUTHORIZED && tentative == 0 {
+            continue;
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            // 401 transitoire : la file reste intacte (pas de refus consigné).
+            return Err(upload_err(format!("upload {table} rejeté (401)")));
+        }
+        if est_refus_definitif(status) {
+            let message = message_refus(&corps, status);
+            let etiquette = if operation == OPERATION_PUT_API {
+                "PUT"
+            } else {
+                operation
+            };
+            consign_refus(db, table, id, etiquette, Some(status.as_u16()), &message).await?;
+            return Ok(());
+        }
+        return Err(upload_err(format!(
+            "upload {table} rejeté ({status}) {corps}"
+        )));
     }
-    // Un brouillon supprimé ici avant d'avoir atteint le serveur n'y existe pas : rien à retirer, rien à signaler.
-    if operation == "DELETE" && table == TABLE_BROUILLONS_MESSAGE && status == StatusCode::NOT_FOUND
-    {
-        return Ok(());
-    }
-    if est_refus_definitif(status) {
-        let message = message_refus(&corps, status);
-        let etiquette = if operation == OPERATION_PUT_API {
-            "PUT"
-        } else {
-            operation
-        };
-        consign_refus(db, table, id, etiquette, Some(status.as_u16()), &message).await?;
-        return Ok(());
-    }
-    Err(upload_err(format!(
-        "upload {table} rejeté ({status}) {corps}"
-    )))
+    Err(upload_err(format!("upload {table} : jeton non renouvelé")))
 }
 
 fn est_refus_definitif(status: StatusCode) -> bool {
     matches!(
         status,
         StatusCode::BAD_REQUEST
-            | StatusCode::UNAUTHORIZED
             | StatusCode::FORBIDDEN
             | StatusCode::NOT_FOUND
             | StatusCode::CONFLICT
@@ -1393,7 +1442,7 @@ mod tests {
     #[test]
     fn refus_http_definitifs() {
         assert!(est_refus_definitif(StatusCode::BAD_REQUEST));
-        assert!(est_refus_definitif(StatusCode::UNAUTHORIZED));
+        assert!(!est_refus_definitif(StatusCode::UNAUTHORIZED));
         assert!(est_refus_definitif(StatusCode::FORBIDDEN));
         assert!(est_refus_definitif(StatusCode::NOT_FOUND));
         assert!(est_refus_definitif(StatusCode::CONFLICT));

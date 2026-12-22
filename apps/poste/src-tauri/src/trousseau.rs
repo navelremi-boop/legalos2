@@ -36,8 +36,8 @@ pub fn keyring_store_refresh(token: String) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-pub fn keyring_read_refresh() -> Result<String, String> {
+/// Lecture interne : plus une commande exposée à l'interface.
+pub fn lire_refresh() -> Result<String, String> {
     entree()?.get_password().map_err(|err| err.to_string())
 }
 

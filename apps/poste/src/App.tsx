@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { CoqueApp } from "@/coque/CoqueApp";
 import { DEFAULT_INSTANCE_URL } from "@/lib/auth/client";
@@ -13,7 +14,7 @@ import { EcranConnexion } from "@/onboarding/EcranConnexion";
 import { lireSituation, type EtatConnexion } from "@/onboarding/etatsConnexion";
 import { InitialSyncScreen } from "@/onboarding/InitialSyncScreen";
 import { cabinetLocalPresent } from "@/sync/cabinetCourant";
-import { connecterPowersync } from "@/sync/connecterSync";
+import { arreterPowersync, connecterPowersync } from "@/sync/connecterSync";
 import { closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
 import { ecranDuPoste } from "@/sync/ecranDuPoste";
 import { exposeRecetteHooksIfEnabled } from "@/sync/recetteHooks";
@@ -36,6 +37,11 @@ function App() {
   const [ecranPret, setEcranPret] = useState(false);
   /** Demande explicite de reconnexion (sinon travail hors ligne sur données locales). */
   const [forceLogin, setForceLogin] = useState(false);
+
+  const handleReconnect = useCallback(() => {
+    setForceLogin(true);
+    setAuthenticated(false);
+  }, []);
   const [situation, setSituation] = useState<EtatConnexion | null>(() =>
     lireSituation(localStorage.getItem("legalos.situation")),
   );
@@ -70,7 +76,10 @@ function App() {
     const arret = { courant: false };
     void (async () => {
       const accessToken = await assurerJetonAcces();
-      if (accessToken === null) return;
+      if (accessToken === null) {
+        handleReconnect();
+        return;
+      }
       try {
         const database = await getPowerSyncDatabase();
         if (arret.courant) return;
@@ -86,7 +95,7 @@ function App() {
     return () => {
       arret.courant = true;
     };
-  }, [authenticated, syncDone, localReady, instanceUrl]);
+  }, [authenticated, syncDone, localReady, instanceUrl, handleReconnect]);
 
   const handleFirstLaunchComplete = useCallback((result: { instanceUrl: string }) => {
     setInstanceUrl(result.instanceUrl);
@@ -114,10 +123,18 @@ function App() {
     setForceLogin(true);
   }, []);
 
-  const handleReconnect = useCallback(() => {
-    setForceLogin(true);
-    setAuthenticated(false);
-  }, []);
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    void listen("session-revoquee", () => {
+      void arreterPowersync();
+      handleReconnect();
+    }).then((unlisten) => {
+      stop = unlisten;
+    });
+    return () => {
+      stop?.();
+    };
+  }, [handleReconnect]);
 
   const handleSituation = useCallback((etat: EtatConnexion) => {
     localStorage.setItem("legalos.situation", etat);
