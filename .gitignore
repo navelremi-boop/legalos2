@@ -17,6 +17,14 @@ secrets/
 .mission/relances.json
 .mission/derniere-commande
 
+# Brouillons de session de l'agent (journaux de commandes, scripts jetables) : tout .mission/ sauf .gitkeep
+.mission/*
+!.mission/.gitkeep
+tmp-ci-logs/
+
+# PDF régénéré à chaque passe par documents-suite.mjs (contenu aléatoire)
+tests/recette/fixtures/avec-texte.pdf
+
 # Réglages locaux de Claude Code
 .claude/settings.local.json
 
