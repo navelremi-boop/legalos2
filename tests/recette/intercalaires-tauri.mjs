@@ -170,7 +170,7 @@ function portPoste(id) {
 }
 
 function cheminBinairePoste() {
-  const target = process.env.CARGO_TARGET_DIR ?? join(poste, "src-tauri", "target");
+  const target = process.env.CARGO_TARGET_DIR ?? join(root, "target");
   return join(target, "debug", "legal-os-poste.exe");
 }
 
