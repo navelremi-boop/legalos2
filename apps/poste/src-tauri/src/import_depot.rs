@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewEvent};
 
 use crate::document_cache::{
-    ecrire_cache_document_interne, verifier_depot_stockage, SurveillanceDocuments,
+    client_stockage, ecrire_cache_document_interne, origine_stockage_instance,
+    url_origine_autorisee, verifier_entetes, SurveillanceDocuments,
 };
 
 /// Profondeur maximale d'une arborescence importée (racine glissée = niveau 1).
@@ -133,12 +134,15 @@ pub fn fixer_limite_taille_document(
 
 /// Enregistre un dépôt à partir de chemins OS (recette / hooks) — jamais exposés à l'interface.
 /// Renvoie l'identifiant et les métadonnées (noms relatifs, tailles), comme un drop OS.
+/// Builds de test seulement : un build distribué ne lit que des fichiers déposés par l'utilisateur.
+#[cfg(debug_assertions)]
 #[derive(Clone, Debug, Serialize)]
 pub struct DepotEnregistre {
     pub identifiant: String,
     pub noeuds: Vec<MetaNoeudDepot>,
 }
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn enregistrer_depot_chemins(
     etat: State<'_, EtatDepots>,
@@ -183,6 +187,15 @@ pub struct ResultatFichierDepot {
     pub empreinte: String,
     pub taille: u64,
     pub chemin_cache: String,
+}
+
+/// Chaque envoi ne vise que l'origine du stockage de l'instance, avec la liste fermée d'en-têtes.
+fn verifier_plans(plans: &[PlanFichierDepot], origine: &str) -> Result<(), String> {
+    for plan in plans.iter().filter(|p| !p.url.is_empty()) {
+        verifier_entetes(&plan.entetes)?;
+        url_origine_autorisee(&plan.url, origine)?;
+    }
+    Ok(())
 }
 
 /// Consomme le dépôt, refuse les fichiers trop gros **avant toute lecture**, puis envoie
@@ -232,6 +245,11 @@ pub async fn importer_depot(
         }
     }
 
+    // Origine et en-têtes de tous les plans, avant la première lecture de fichier.
+    if plans.iter().any(|p| !p.url.is_empty()) {
+        verifier_plans(&plans, &origine_stockage_instance(&app).await?)?;
+    }
+
     let mut resultats = Vec::with_capacity(plans.len());
     for plan in plans {
         let entree = fichiers.get(&plan.relatif).ok_or_else(|| {
@@ -258,7 +276,6 @@ pub async fn importer_depot(
         let empreinte = empreinte_sha256(&octets);
 
         if !plan.url.is_empty() {
-            verifier_depot_stockage(&app, &plan.url, &plan.entetes).await?;
             deposer_fichier_url_en_flux(&plan.url, &chemin, taille, plan.entetes.clone()).await?;
         }
 
@@ -327,8 +344,7 @@ async fn deposer_fichier_url_en_flux(
         .await
         .map_err(|err| format!("ouverture pour dépôt : {err}"))?;
     let body = reqwest::Body::wrap_stream(ReaderStream::new(fichier));
-    let client = reqwest::Client::new();
-    let mut req = client
+    let mut req = client_stockage()?
         .put(url)
         .header(reqwest::header::CONTENT_LENGTH, taille)
         .body(body);
@@ -699,6 +715,102 @@ mod tests {
         assert_eq!(fichier.nom, "a.txt");
         assert_eq!(fichier.taille, Some(5));
         assert_eq!(fichier.relatif, "Piece/a.txt");
+        let _ = fs::remove_dir_all(&racine);
+    }
+
+    /// Faux serveur HTTP : répond `reponse` à la première requête, puis signale qu'il l'a reçue.
+    fn serveur_unique(reponse: String) -> (String, std::sync::mpsc::Receiver<()>) {
+        use std::io::Read;
+        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").expect("écoute");
+        let origine = format!("http://{}", ecoute.local_addr().expect("adresse"));
+        let (emetteur, recepteur) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut flux, _)) = ecoute.accept() else {
+                return;
+            };
+            let mut tampon = [0u8; 4096];
+            let _ = flux.read(&mut tampon);
+            let _ = flux.write_all(reponse.as_bytes());
+            let _ = emetteur.send(());
+        });
+        (origine, recepteur)
+    }
+
+    fn plan(url: &str, entete: Option<&str>) -> PlanFichierDepot {
+        PlanFichierDepot {
+            relatif: "a.txt".to_owned(),
+            url: url.to_owned(),
+            entetes: entete
+                .map(|nom| HashMap::from([(nom.to_owned(), "x".to_owned())]))
+                .unwrap_or_default(),
+            document_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            nom_fichier: "a.txt".to_owned(),
+        }
+    }
+
+    #[test]
+    fn plans_de_l_origine_du_stockage_acceptes() {
+        let origine = "https://stockage.exemple.test";
+        let plans = [
+            plan(
+                "https://stockage.exemple.test/seau/objet?X-Amz-Signature=a",
+                Some("x-amz-meta-a"),
+            ),
+            plan("", None),
+        ];
+        assert!(verifier_plans(&plans, origine).is_ok());
+    }
+
+    #[test]
+    fn plan_vers_une_autre_origine_refuse() {
+        let origine = "https://stockage.exemple.test";
+        for url in [
+            "https://ailleurs.exemple.test/objet",
+            "http://stockage.exemple.test/objet",
+            "https://stockage.exemple.test@ailleurs.exemple.test/objet",
+            "file:///C:/Windows/win.ini",
+        ] {
+            // Le premier plan est bon : un seul mauvais plan refuse tout l'import.
+            let plans = [
+                plan("https://stockage.exemple.test/ok", None),
+                plan(url, None),
+            ];
+            assert!(verifier_plans(&plans, origine).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn en_tete_hors_liste_refuse() {
+        let origine = "https://stockage.exemple.test";
+        for entete in ["authorization", "cookie", "host"] {
+            let plans = [plan("https://stockage.exemple.test/objet", Some(entete))];
+            assert!(verifier_plans(&plans, origine).is_err(), "{entete}");
+        }
+    }
+
+    #[tokio::test]
+    async fn depot_ne_suit_pas_une_redirection() {
+        let racine = dossier_temp("redir");
+        let fichier = racine.join("a.txt");
+        fs::write(&fichier, b"contenu fictif").expect("write");
+        let ok = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+        let (ailleurs, recu_ailleurs) = serveur_unique(ok.to_owned());
+        let (stockage, _) = serveur_unique(format!(
+            "HTTP/1.1 302 Found\r\nlocation: {ailleurs}/vol\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        ));
+        let resultat =
+            deposer_fichier_url_en_flux(&format!("{stockage}/objet"), &fichier, 14, HashMap::new())
+                .await;
+        assert!(
+            resultat.is_err(),
+            "la redirection doit faire échouer le dépôt"
+        );
+        assert!(
+            recu_ailleurs
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .is_err(),
+            "une autre origine a reçu la requête"
+        );
         let _ = fs::remove_dir_all(&racine);
     }
 }

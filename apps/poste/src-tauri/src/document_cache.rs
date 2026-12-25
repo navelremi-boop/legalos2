@@ -214,6 +214,15 @@ pub fn url_origine_autorisee(url: &str, origine_stockage: &str) -> Result<(), St
     Ok(())
 }
 
+/// Client des échanges avec le stockage. L'origine est vérifiée avant l'appel ; aucune redirection n'est
+/// suivie, sinon le stockage pourrait envoyer le fichier, ou le faire venir, d'une autre origine.
+pub(crate) fn client_stockage() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|err| format!("client du stockage : {err}"))
+}
+
 pub fn entete_autorise(nom: &str) -> bool {
     let n = nom.trim().to_ascii_lowercase();
     n == "content-type" || n == "content-md5" || n.starts_with("x-amz-")
@@ -303,7 +312,9 @@ pub async fn telecharger_vers_cache(
     nom_fichier_cache(&nom_fichier)?;
     let origine = origine_stockage_connectee(&app).await?;
     url_origine_autorisee(&url, &origine)?;
-    let reponse = reqwest::get(&url)
+    let reponse = client_stockage()?
+        .get(&url)
+        .send()
         .await
         .map_err(|err| format!("téléchargement : {err}"))?;
     if !reponse.status().is_success() {
@@ -365,8 +376,7 @@ pub async fn deposer_octets_url(
     verifier_entetes(&entetes)?;
     let origine = origine_stockage_connectee(&app).await?;
     url_origine_autorisee(&url, &origine)?;
-    let client = reqwest::Client::new();
-    let mut req = client.put(&url).body(octets);
+    let mut req = client_stockage()?.put(&url).body(octets);
     for (cle, valeur) in entetes {
         req = req.header(cle, valeur);
     }
@@ -377,14 +387,9 @@ pub async fn deposer_octets_url(
     Ok(())
 }
 
-pub async fn verifier_depot_stockage(
-    app: &AppHandle,
-    url: &str,
-    entetes: &HashMap<String, String>,
-) -> Result<(), String> {
-    verifier_entetes(entetes)?;
-    let origine = origine_stockage_connectee(app).await?;
-    url_origine_autorisee(url, &origine)
+/// Origine du stockage annoncée par l'instance connectée.
+pub(crate) async fn origine_stockage_instance(app: &AppHandle) -> Result<String, String> {
+    origine_stockage_connectee(app).await
 }
 
 #[tauri::command]
@@ -553,5 +558,48 @@ mod tests {
         let mut entetes = HashMap::new();
         entetes.insert("Authorization".into(), "Bearer x".into());
         assert!(verifier_entetes(&entetes).is_err());
+    }
+
+    /// Faux serveur HTTP : répond `reponse` à la première requête, puis signale qu'il l'a reçue.
+    fn serveur_unique(reponse: String) -> (String, std::sync::mpsc::Receiver<()>) {
+        use std::io::{Read, Write};
+        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").expect("écoute");
+        let origine = format!("http://{}", ecoute.local_addr().expect("adresse"));
+        let (emetteur, recepteur) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut flux, _)) = ecoute.accept() else {
+                return;
+            };
+            let mut tampon = [0u8; 4096];
+            let _ = flux.read(&mut tampon);
+            let _ = flux.write_all(reponse.as_bytes());
+            let _ = emetteur.send(());
+        });
+        (origine, recepteur)
+    }
+
+    #[tokio::test]
+    async fn le_client_du_stockage_ne_suit_aucune_redirection() {
+        let ok = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+        for methode in [reqwest::Method::GET, reqwest::Method::PUT] {
+            let (ailleurs, recu_ailleurs) = serveur_unique(ok.to_owned());
+            let (stockage, _) = serveur_unique(format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: {ailleurs}/vol\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            ));
+            let reponse = client_stockage()
+                .expect("client")
+                .request(methode.clone(), format!("{stockage}/objet"))
+                .body(b"contenu fictif".to_vec())
+                .send()
+                .await
+                .expect("réponse");
+            assert_eq!(reponse.status().as_u16(), 307, "{methode}");
+            assert!(
+                recu_ailleurs
+                    .recv_timeout(std::time::Duration::from_millis(500))
+                    .is_err(),
+                "{methode} : une autre origine a reçu la requête"
+            );
+        }
     }
 }

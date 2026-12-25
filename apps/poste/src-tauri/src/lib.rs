@@ -79,6 +79,7 @@ pub fn run() {
             document_cache::surveiller_cache_document,
             document_cache::arreter_surveillance_document,
             import_depot::fixer_limite_taille_document,
+            #[cfg(debug_assertions)]
             import_depot::enregistrer_depot_chemins,
             import_depot::abandonner_depot,
             import_depot::importer_depot,

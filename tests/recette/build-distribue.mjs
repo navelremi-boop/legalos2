@@ -79,12 +79,33 @@ for (const chemin of walk(join(root, "apps/poste/src-tauri/src"))) {
   if (certificatInvalide.test(readFileSync(chemin, "utf8"))) fail(`certificat invalide accepté dans ${chemin}`);
 }
 
+// La commande qui enregistre des chemins donnés par l'interface n'existe que dans les builds de test.
+const COMMANDE_DE_TEST = "enregistrer_depot_chemins";
+function commandeGardee(source, repere) {
+  const lignes = source.split(/\r?\n/u);
+  const occurrences = lignes.flatMap((ligne, i) => (ligne.includes(repere) ? [i] : []));
+  return (
+    occurrences.length > 0 &&
+    occurrences.every((i) => lignes.slice(Math.max(0, i - 2), i).some((l) => l.trim() === "#[cfg(debug_assertions)]"))
+  );
+}
+for (const [fichier, repere] of [
+  ["import_depot.rs", `pub fn ${COMMANDE_DE_TEST}(`],
+  ["lib.rs", `import_depot::${COMMANDE_DE_TEST},`],
+]) {
+  const source = readFileSync(join(root, "apps/poste/src-tauri/src", fichier), "utf8");
+  if (!commandeGardee(source, repere)) fail(`${fichier} : ${COMMANDE_DE_TEST} hors du cfg(debug_assertions)`);
+}
+if (commandeGardee(`#[tauri::command]\npub fn ${COMMANDE_DE_TEST}(`, `pub fn ${COMMANDE_DE_TEST}(`)) {
+  fail("essai négatif de la commande de test muet");
+}
+
 const exeFlag = process.argv.indexOf("--exe");
 if (exeFlag !== -1) {
   const exe = process.argv[exeFlag + 1];
   if (!exe) fail("--exe sans chemin");
   const latin = readFileSync(exe).toString("latin1");
-  for (const aiguille of ["remote-debugging-port", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]) {
+  for (const aiguille of ["remote-debugging-port", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", COMMANDE_DE_TEST]) {
     if (latin.includes(aiguille)) fail(`binaire release contient ${aiguille}`);
   }
 }
