@@ -2,6 +2,7 @@
 
 | ID | Obstacle | Action exacte attendue | Impact |
 |----|----------|------------------------|--------|
+| B28 | Série B de la Stabilisation du poste : le tas pleine page est désactivé depuis la série A2 et l'activer demande les droits d'administrateur | Dans un PowerShell **administrateur** : `& "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\gflags.exe" /p /enable legal-os-poste.exe /full` ; après la série : la même commande avec `/p /disable legal-os-poste.exe`. Puis laisser le poste sans autre compilation pendant la série (environ 1 h 30 à 2 h ; A1 avait pris 46 min pour 15 passes). | Bloque la mesure d'arrivée, donc la coche du jalon et la levée de la dette « aucune distribution tant que le crash se reproduit » |
 | B2 | ~~MSVC `link.exe` / outils C++~~ | **Levé 2026-09-26** : Visual Studio Community 18 installé (`C:\Program Files\Microsoft Visual Studio\18\Community`) ; toolchain `stable-x86_64-pc-windows-msvc` ; `cargo clippy` et binaires natifs OK. Si `link.exe` manque du PATH de l’agent : `.\scripts\clippy.ps1` ou Developer Command Prompt. | — |
 | B2b | ~~Visual Studio (IDE) ne s’ouvre pas~~ | **Levé 2026-09-26** : installateur et charge C++ présents ; les builds natifs passent sans ouvrir l’IDE. | — |
 | B3 | ~~Docker Desktop — moteur KO~~ | **Levé 2026-09-24 (soir)** : moteur actif ; `docker compose up --wait` S1 → 7 services **healthy**. | — |
