@@ -57,6 +57,14 @@ mod tests {
     }
 
     #[test]
+    fn retire_les_liens_javascript_en_mathml() {
+        // RUSTSEC-2026-0716 : `set` en MathML.
+        let sale = r#"<math><set href="javascript:alert(1)"><mi>x</mi></set></math>"#;
+        let propre = nettoyer_html(sale);
+        assert!(!propre.to_ascii_lowercase().contains("javascript:"));
+    }
+
+    #[test]
     fn retire_les_images_distantes() {
         let sale = r#"<p>visible</p><img src="https://exemple.test/pixel.png">"#;
         let propre = nettoyer_html(sale);
