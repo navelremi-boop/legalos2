@@ -177,6 +177,8 @@ jobs:
         run: node tests/recette/j4-no-webdriver.mjs
       - name: Build distribué sans débogage distant
         run: node tests/recette/build-distribue.mjs
+      - name: Tauri 2.13 au moins (crash 0xC0000374)
+        run: node tests/recette/tauri-version-minimale.mjs
       - name: cargo-deny 0.20.2
         run: |
           set -eu

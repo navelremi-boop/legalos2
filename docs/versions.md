@@ -6,9 +6,11 @@ Vérifiées le **2026-09-26** (mise à jour Node / Rust image) et le **2026-09-2
 
 | Composant | Version figée | Source |
 |-----------|---------------|--------|
-| Tauri (crate) | **2.12.0** (stable ; ne pas prendre 3.0 alpha) | https://crates.io/crates/tauri — vérifié le 2026-09-29 ; exigé par `tauri-plugin-notification` 2.5.0 |
-| @tauri-apps/api | **2.11.1** (lockfile) | https://www.npmjs.com/package/@tauri-apps/api |
-| @tauri-apps/cli | **2.11.5** (lockfile) | https://www.npmjs.com/package/@tauri-apps/cli |
+| Tauri (crate) | **2.13.1** | https://crates.io/crates/tauri/2.13.1 — vérifié le 2026-12-25 (API crates.io), publiée le 2026-12-12, non retirée ; Apache-2.0 OR MIT ; consigne de l'architecte du 22/12/2026 (crash `0xC0000374`, tauri-apps/tauri#15408 corrigé par #15411). Verrouillés avec elle : `tauri-runtime-wry` 2.14.0, `tao` 0.38.0, `wry` 0.58.2 ; plancher `tauri-runtime-wry` 2.13.0 contrôlé par `tests/recette/tauri-version-minimale.mjs` |
+| tauri-build | **2.8.1** | https://crates.io/crates/tauri-build/2.8.1 — vérifié le 2026-12-25 (API crates.io), publiée le 2026-12-12 ; Apache-2.0 OR MIT |
+| tauri-plugin-opener | **2.7.3** | https://crates.io/crates/tauri-plugin-opener/2.7.3 — vérifié le 2026-12-25 (API crates.io), publiée le 2026-11-10 ; Apache-2.0 OR MIT ; paquet npm `@tauri-apps/plugin-opener` 2.7.3 |
+| @tauri-apps/api | **2.13.0** (exacte) | https://www.npmjs.com/package/@tauri-apps/api — vérifié npm le 2026-12-25, publiée le 2026-11-28 |
+| @tauri-apps/cli | **2.13.1** (exacte) | https://www.npmjs.com/package/@tauri-apps/cli — vérifié npm le 2026-12-25, publiée le 2026-12-12 |
 | React | **19.3.0** (lockfile) | https://www.npmjs.com/package/react |
 | TypeScript | **5.8.3** | https://www.npmjs.com/package/typescript |
 | Vite | **8.3.0** | https://www.npmjs.com/package/vite |
@@ -18,12 +20,12 @@ Vérifiées le **2026-09-26** (mise à jour Node / Rust image) et le **2026-09-2
 | @tabler/icons-react | **3.48.0** | https://www.npmjs.com/package/@tabler/icons-react — vérifié npm le 2026-09-26 (icônes contour § 7.3) |
 | @sqlite.org/sqlite-wasm | **3.53.4-build1** | https://www.npmjs.com/package/@sqlite.org/sqlite-wasm — vérifié npm le 2026-09-30 ; licence Apache-2.0 ; SQLite 3.53.4 avec FTS5 (le SQLite PowerSync ne compile pas FTS5). sql.js 1.14.2 ne contient pas FTS5. |
 | tauri-plugin-powersync | **0.1.1** | https://crates.io/crates/tauri-plugin-powersync — vérifié le 2026-10-27 (API crates.io : `max_version` 0.1.1, publié le 2026-10-19) ; licence Apache-2.0. Consigne de l'architecte du 27/10/2026. |
-| tauri-plugin-notification | **2.5.0** | https://crates.io/crates/tauri-plugin-notification — vérifié le 2026-09-29 ; stable 2.x, pas la 3.0 alpha |
-| tauri-plugin-wdio-webdriver | **1.5.1** | https://crates.io/crates/tauri-plugin-wdio-webdriver — vérifié le 2026-10-28 (API crates.io : `max_version` 1.5.1, `updated_at` 2026-10-24) ; licence MIT ; WebDriver embarqué, feature `test-webdriver` seulement. `webview2-com` 0.39, comme Tauri 2.12 : plus de copie dans `patches/`. |
+| tauri-plugin-notification | **2.8.1** | https://crates.io/crates/tauri-plugin-notification/2.8.1 — vérifié le 2026-12-25 (API crates.io), publiée le 2026-11-10 ; Apache-2.0 OR MIT |
+| tauri-plugin-wdio-webdriver | **2.0.0** (exacte) | https://crates.io/crates/tauri-plugin-wdio-webdriver/2.0.0 — vérifié le 2026-12-25 (API crates.io), publiée le 2026-12-19, non retirée ; MIT ; WebDriver embarqué, feature `test-webdriver` seulement. La 1.5.1 bloquait la résolution de Tauri 2.13. |
 | openapi-typescript | **7.13.0** (exacte, dépendance de développement) | https://openapi-ts.dev/introduction et https://www.npmjs.com/package/openapi-typescript — vérifié le 2026-10-26 (`npm view`, dist-tag `latest` 7.13.0) ; licence MIT ; pair TypeScript ^5 (5.8.3 figé ici). Génère `apps/poste/src/api/schema.d.ts` depuis `crates/api/openapi.json` (`pnpm --filter @legal-os/poste gen:api`) ; consigne D9 de l'architecte du 24/10/2026 |
 | @wdio/tauri-service | **1.4.0** | https://www.npmjs.com/package/@wdio/tauri-service — vérifié npm le 2026-10-04 ; licence MIT ; `driverProvider: embedded` |
 | webdriverio | **9.30.1** | https://www.npmjs.com/package/webdriverio — version exigée par `@wdio/tauri-service` 1.4.0 |
-| @tauri-apps/plugin-notification | **2.5.0** | https://www.npmjs.com/package/@tauri-apps/plugin-notification — vérifié npm le 2026-09-29 |
+| @tauri-apps/plugin-notification | **2.8.1** (exacte) | https://www.npmjs.com/package/@tauri-apps/plugin-notification — vérifié npm le 2026-12-25 |
 | notify (crate Rust, surveillance cache documents) | **8.2.0** | https://crates.io/crates/notify/8.2.0 — vérifié le 2026-09-29 ; licence **CC0-1.0** (acceptée `deny.toml`) ; stable, pas la 9.0.0-rc |
 | powersync (crate Rust) | **0.1.1** | https://crates.io/crates/powersync — vérifié le 2026-10-27 (API crates.io : `max_version` 0.1.1, publié le 2026-10-12) ; licence Apache-2.0. Annonce https://releases.powersync.com/announcements/powersync-rust-sdk. Publication crates.io, sans copie dans le dépôt (consigne de l'architecte du 27/10/2026, CI de `e95c644`). Elle épingle `powersync_core` et `powersync_sqlite_nostd` en `=0.5.3`. |
 | powersync_core | **0.5.3** | https://crates.io/crates/powersync_core — version exigée par `powersync` 0.1.1 (`=0.5.3`). La 0.5.4 (2026-10-16) n'est pas sélectionnée par une publication du SDK. La copie locale qui forçait 0.5.4 est retirée. Le crash `0xC0000374` reste signalé (`docs/signalements/powersync-native-c0000374.md`). |
