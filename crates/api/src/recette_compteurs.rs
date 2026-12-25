@@ -12,7 +12,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use crate::config;
 
@@ -83,22 +82,12 @@ pub async fn compter(req: Request, next: Next) -> Response {
         .await
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct CompteurEcriture {
     pub cle: String,
     pub n: u32,
 }
 
-#[utoipa::path(
-    get,
-    path = "/recette/ecritures/{cle}",
-    tag = "systeme",
-    params(("cle" = String, Path, description = "Clé d'idempotence comptée")),
-    responses(
-        (status = 200, description = "Compteur de la clé (mode développement)", body = CompteurEcriture),
-        (status = 404, description = "Hors mode développement")
-    )
-)]
 pub async fn lire(Path(cle): Path<String>) -> Result<Json<CompteurEcriture>, StatusCode> {
     if !config::mode_developpement() {
         return Err(StatusCode::NOT_FOUND);
@@ -111,16 +100,6 @@ pub async fn lire(Path(cle): Path<String>) -> Result<Json<CompteurEcriture>, Sta
     Ok(Json(CompteurEcriture { cle, n }))
 }
 
-#[utoipa::path(
-    get,
-    path = "/recette/ecritures-prefixe/{prefixe}",
-    tag = "systeme",
-    params(("prefixe" = String, Path, description = "Préfixe des clés d'idempotence")),
-    responses(
-        (status = 200, description = "Compteurs dont la clé commence par le préfixe", body = Vec<CompteurEcriture>),
-        (status = 404, description = "Hors mode développement")
-    )
-)]
 pub async fn lister_prefixe(
     Path(prefixe): Path<String>,
 ) -> Result<Json<Vec<CompteurEcriture>>, StatusCode> {
@@ -142,15 +121,6 @@ pub async fn lister_prefixe(
     Ok(Json(liste))
 }
 
-#[utoipa::path(
-    delete,
-    path = "/recette/ecritures",
-    tag = "systeme",
-    responses(
-        (status = 204, description = "Compteurs remis à zéro"),
-        (status = 404, description = "Hors mode développement")
-    )
-)]
 pub async fn remettre() -> Result<StatusCode, StatusCode> {
     if !config::mode_developpement() {
         return Err(StatusCode::NOT_FOUND);

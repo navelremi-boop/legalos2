@@ -14,6 +14,14 @@ use utoipa::OpenApi;
 
 const METHODES: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
+/// Routes de recette, montées en développement seulement : hors du contrat (consigne de l'architecte du 22/12/2026).
+/// Liste fermée ; `recette_hors_developpement.rs` prouve qu'elles rendent 404 ailleurs.
+const HORS_CONTRAT: [(&str, &str); 3] = [
+    ("GET", "/recette/ecritures/{cle}"),
+    ("GET", "/recette/ecritures-prefixe/{prefixe}"),
+    ("DELETE", "/recette/ecritures"),
+];
+
 /// (MÉTHODE, chemin) de chaque `.route("chemin", get(h).post(h2)…)` du routeur.
 fn routes_du_routeur(source: &str) -> BTreeSet<(String, String)> {
     let mut routes = BTreeSet::new();
@@ -91,8 +99,17 @@ fn toute_route_de_l_api_figure_au_contrat_et_reciproquement() {
         routeur.len()
     );
     let contrat = routes_du_contrat();
+    let hors_contrat: BTreeSet<(String, String)> = HORS_CONTRAT
+        .into_iter()
+        .map(|(m, c)| (m.to_owned(), c.to_owned()))
+        .collect();
+    assert!(
+        hors_contrat.is_subset(&routeur) && hors_contrat.is_disjoint(&contrat),
+        "la liste HORS_CONTRAT ne correspond plus au routeur ou au contrat"
+    );
     let absentes_du_contrat: Vec<String> = routeur
         .difference(&contrat)
+        .filter(|route| !hors_contrat.contains(*route))
         .map(|(m, c)| format!("{m} {c}"))
         .collect();
     let absentes_du_routeur: Vec<String> = contrat

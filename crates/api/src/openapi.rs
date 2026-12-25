@@ -1,7 +1,6 @@
 use utoipa::OpenApi;
 
 use crate::error::ApiErrorBody;
-use crate::recette_compteurs::CompteurEcriture;
 use crate::routes::actions_messages::{ActionMessageResponse, CreerActionRequest};
 use crate::routes::auth::{
     CodeSecoursRequest, CodesSecoursResponse, ConnexionRequest, ConnexionResponse,
@@ -212,13 +211,9 @@ use crate::routes::redaction::{
         crate::routes::temps::patch_brouillon,
         crate::routes::temps::creer_taux,
         crate::routes::temps::patch_taux,
-        crate::recette_compteurs::lire,
-        crate::recette_compteurs::lister_prefixe,
-        crate::recette_compteurs::remettre,
     ),
     components(schemas(
         HealthResponse,
-        CompteurEcriture,
         ConnexionRequest,
         ConnexionResponse,
         TotpVerifyRequest,

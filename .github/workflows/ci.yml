@@ -158,7 +158,7 @@ jobs:
           tar -xJf target/typst.tar.xz -C target
           echo "TYPST=$GITHUB_WORKSPACE/target/typst-x86_64-unknown-linux-musl/typst" >> "$GITHUB_ENV"
       - name: Tests workspace
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
         env:
           DATABASE_URL: postgres://legalos:legalos@127.0.0.1:5432/legalos
           LEGALOS_MODE: development

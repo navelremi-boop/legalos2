@@ -43,6 +43,27 @@ use axum::{
 
 use crate::state::AppState;
 
+/// Routes de recette : montées en développement seulement, et hors du contrat OpenAPI (liste fermée de
+/// `tests/contrat_routes.rs`). Hors développement, elles n'existent pas : 404.
+pub fn routes_recette<S: Clone + Send + Sync + 'static>(developpement: bool) -> Router<S> {
+    if !developpement {
+        return Router::new();
+    }
+    Router::new()
+        .route(
+            "/recette/ecritures/{cle}",
+            get(crate::recette_compteurs::lire),
+        )
+        .route(
+            "/recette/ecritures-prefixe/{prefixe}",
+            get(crate::recette_compteurs::lister_prefixe),
+        )
+        .route(
+            "/recette/ecritures",
+            delete(crate::recette_compteurs::remettre),
+        )
+}
+
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health::health))
@@ -459,17 +480,6 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/messagerie/file-envoi/{id}/traiter",
             post(file_envoi::traiter_envoi),
         )
-        .route(
-            "/recette/ecritures/{cle}",
-            get(crate::recette_compteurs::lire),
-        )
-        .route(
-            "/recette/ecritures-prefixe/{prefixe}",
-            get(crate::recette_compteurs::lister_prefixe),
-        )
-        .route(
-            "/recette/ecritures",
-            axum::routing::delete(crate::recette_compteurs::remettre),
-        )
+        .merge(routes_recette(crate::config::mode_developpement()))
         .with_state(state)
 }

@@ -2020,54 +2020,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/recette/ecritures": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete: operations["remettre"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/recette/ecritures-prefixe/{prefixe}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["lister_prefixe"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/recette/ecritures/{cle}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["lire"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/referentiel/organismes": {
         parameters: {
             query?: never;
@@ -2542,11 +2494,6 @@ export interface components {
             /** Format: uuid */
             id: string;
             type_compte: string;
-        };
-        CompteurEcriture: {
-            cle: string;
-            /** Format: int32 */
-            n: number;
         };
         ConnexionModifiee: {
             adresse: string;
@@ -10682,91 +10629,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
-            };
-        };
-    };
-    remettre: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Compteurs remis à zéro */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Hors mode développement */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    lister_prefixe: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Préfixe des clés d'idempotence */
-                prefixe: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Compteurs dont la clé commence par le préfixe */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CompteurEcriture"][];
-                };
-            };
-            /** @description Hors mode développement */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    lire: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Clé d'idempotence comptée */
-                cle: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Compteur de la clé (mode développement) */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CompteurEcriture"];
-                };
-            };
-            /** @description Hors mode développement */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
