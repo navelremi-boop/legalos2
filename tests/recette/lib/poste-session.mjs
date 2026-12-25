@@ -488,6 +488,22 @@ export function creerSession(etiquette) {
     return child;
   }
 
+  /**
+   * Marqueur lu par la série B : le filet était-il réellement attaché, et a-t-il vu une exception fatale ?
+   * Sous débogueur, un crash autre que `c0000374` sort en 0xC0000354 sans cliché : seul le journal de cdb le dit.
+   */
+  function marquerFilet(child) {
+    let journal = "";
+    try {
+      journal = readFileSync(child.filet.journal, "utf8");
+    } catch {
+      /* journal absent : le filet ne s'est pas attaché */
+    }
+    const attache = /^CDB_ATTACHE\s*$/mu.test(journal) ? 1 : 0;
+    const exception = /second chance|^CRASH_C0000/mu.test(journal) ? 1 : 0;
+    console.error(`FILET_CDB pid=${child.pid} attache=${attache} exception=${exception}`);
+  }
+
   async function stopApp(child) {
     if (child?.filetTimer) clearInterval(child.filetTimer);
     if (child?.filet && child.filet.exitCode === null) {
@@ -501,6 +517,7 @@ export function creerSession(etiquette) {
         });
       }
     }
+    if (child?.filet) marquerFilet(child);
     if (!child || child.exitCode !== null) return;
     await new Promise((resolve) => {
       spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {

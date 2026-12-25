@@ -9,9 +9,9 @@
  *
  * A1 : 15 passes exploitables, tas pleine page actif (IFEO GlobalFlag 0x02000000).
  * A2 : 15 passes exploitables, tas pleine page désactivé (vérifié).
- * B  : mesure d'arrivée, tas pleine page actif : 15 passes de j11-connexion-boites puis 15 de poste-synchro-unique ;
- *      sortie 1 au moindre crash. Le tas s'active à la main, en administrateur :
- *      gflags /p /enable legal-os-poste.exe /full
+ * B  : consigne de l'architecte du 22/12/2026 : 45 passes de j11-connexion-boites, sans tas pleine page, filet cdb
+ *      attaché (sans LEGALOS_POSTE_IMAGE_IFEO). Au premier crash : analyse du cliché, .mission/BLOQUEE, arrêt.
+ *      Le tas se désactive à la main, en administrateur : gflags /p /disable legal-os-poste.exe
  *
  * Règles :
  * - avant chaque passe : IFEO + LocalDumps vérifiés ; sinon la passe n'est pas lancée ;
@@ -45,8 +45,8 @@ if ([modeA1, modeA2, modeB].filter(Boolean).length !== 1) {
 }
 
 const serie = modeA1 ? "A1" : modeA2 ? "A2" : "B";
-const cibleExploitable = 15;
-const scenarios = modeB ? ["j11-connexion-boites", "poste-synchro-unique"] : ["j11-connexion-boites"];
+const cibleExploitable = modeB ? 45 : 15;
+const scenario = "j11-connexion-boites";
 const timeoutPasseMs = 900_000;
 const dumpsDir = process.env.LEGALOS_CLICHES_POSTE ?? "C:\\Users\\PC\\CrashDumps\\legal-os-poste";
 const cdb =
@@ -221,6 +221,15 @@ function analyserDump(cheminDump, fichierAnalyse) {
 /** 0xC0000354 : sortie typique du filet cdb (hors corruption) — ignorée sans cliché nouveau. */
 const CODE_FILET_CDB = 0xc0000354;
 
+/** Marqueurs du filet (série B) : une passe sans filet attaché ne mesure rien. */
+function lireFilet(sortie) {
+  const marques = [...sortie.matchAll(/^FILET_CDB pid=\d+ attache=([01]) exception=([01])/gmu)];
+  return {
+    attache: marques.length > 0 && marques.every((m) => m[1] === "1"),
+    exception: marques.some((m) => m[2] === "1"),
+  };
+}
+
 function classerPasse({ status, signal, timedOut, exits, nouveaux, envAvant }) {
   if (!envAvant.ok) return "environnement";
   if (timedOut || signal === "SIGTERM") return "delai";
@@ -231,8 +240,23 @@ function classerPasse({ status, signal, timedOut, exits, nouveaux, envAvant }) {
   return "echec_recette";
 }
 
+/** Environnement d'une passe : la série B se joue au filet cdb, les séries A sur l'image visée par IFEO. */
+function envPasse(base) {
+  const env = { ...process.env, LEGALOS_INSTANCE_URL: base, CARGO_TARGET_DIR: join(racine, "target-recette") };
+  delete env.LEGALOS_SANS_FILET;
+  if (modeB) delete env.LEGALOS_POSTE_IMAGE_IFEO;
+  else env.LEGALOS_POSTE_IMAGE_IFEO = "1";
+  return env;
+}
+
+function bloquer(motif) {
+  mkdirSync(join(racine, ".mission"), { recursive: true });
+  writeFileSync(join(racine, ".mission", "BLOQUEE"), `${new Date().toISOString()} ${motif}\n`, "utf8");
+  log(`BLOQUEE : ${motif}`);
+}
+
 async function main() {
-  log(`série ${serie} démarre — cible ${cibleExploitable} passes exploitables par scénario (${scenarios.join(", ")})`);
+  log(`série ${serie} démarre — cible ${cibleExploitable} passes exploitables (${scenario})`);
   log(`dumps=${dumpsDir} symboles=${symboles} cdb=${cdb}`);
 
   if (modeA2) {
@@ -247,145 +271,146 @@ async function main() {
     });
     log(`gflags disable exit=${dis.status} out=${String(dis.stdout ?? "").slice(0, 200)} err=${String(dis.stderr ?? "").slice(0, 200)}`);
   }
+  if (modeB && !existsSync(cdb)) {
+    log(`passe non lancée : cdb introuvable (${cdb}), le filet de la série B est impossible`);
+    process.exit(3);
+  }
 
-  const ifeoAttendu = modeA1 || modeB;
+  const ifeoAttendu = modeA1;
   const compteurs = { reussie: 0, crash: 0, delai: 0, environnement: 0, echec_recette: 0 };
   const pilesCrash = [];
-  let total = 0;
+  let exploitable = 0;
+  let tentative = 0;
 
-  for (const scenario of scenarios) {
-    let exploitable = 0;
-    let tentative = 0;
-    while (exploitable < cibleExploitable) {
-      tentative += 1;
-      if (tentative > cibleExploitable * 4) {
-        log(`arrêt : trop de tentatives (${tentative}) pour ${cibleExploitable} exploitables`);
-        break;
-      }
+  while (exploitable < cibleExploitable) {
+    tentative += 1;
+    if (tentative > cibleExploitable * 4) {
+      log(`arrêt : trop de tentatives (${tentative}) pour ${cibleExploitable} exploitables`);
+      break;
+    }
 
-      const ifeo = verifierIfeo(ifeoAttendu);
-      const dumpsCfg = verifierLocalDumps();
+    const ifeo = verifierIfeo(ifeoAttendu);
+    const dumpsCfg = verifierLocalDumps();
+    log(
+      `avant passe t${tentative} : IFEO actif=${ifeo.actif} GlobalFlag=${ifeo.globalFlag} PageHeapFlags=${ifeo.pageHeapFlags} ok=${ifeo.ok} ; LocalDumps DumpType=${dumpsCfg.dumpType} dossier=${dumpsCfg.dumpFolder} ok=${dumpsCfg.ok}`,
+    );
+    if (!ifeo.ok || !dumpsCfg.ok) {
       log(
-        `avant passe t${tentative} : IFEO actif=${ifeo.actif} GlobalFlag=${ifeo.globalFlag} PageHeapFlags=${ifeo.pageHeapFlags} ok=${ifeo.ok} ; LocalDumps DumpType=${dumpsCfg.dumpType} dossier=${dumpsCfg.dumpFolder} ok=${dumpsCfg.ok}`,
+        `passe non lancée : prérequis manquants (IFEO attendu actif=${ifeoAttendu} obtenu=${ifeo.actif} ; LocalDumps ok=${dumpsCfg.ok})`,
       );
-      if (!ifeo.ok || !dumpsCfg.ok) {
-        log(
-          `passe non lancée : prérequis manquants (IFEO attendu actif=${ifeoAttendu} obtenu=${ifeo.actif} ; LocalDumps ok=${dumpsCfg.ok})`,
-        );
-        if (modeB && !ifeo.actif) {
-          log("BLOQUEE : série B exige, en administrateur : gflags /p /enable legal-os-poste.exe /full");
-        }
-        if (modeA2 && ifeo.actif) {
-          log("BLOQUEE : tas pleine page encore actif — désactivation gflags nécessite une élévation du commandement");
-          process.exit(3);
-        }
-        process.exit(3);
+      if (!ifeoAttendu && ifeo.actif) {
+        log("tas pleine page actif : en administrateur, gflags /p /disable legal-os-poste.exe");
       }
+      process.exit(3);
+    }
 
-      const sante = instanceOk();
-      if (!sante.ok) {
-        log(`environnement : instance injoignable — attente / remonte`);
-        compteurs.environnement += 1;
-        spawnSync(
-          "docker",
-          ["compose", "-f", "instance/docker-compose.yml", "--env-file", ".env", "up", "-d", "--wait", "api"],
-          { cwd: racine, encoding: "utf8", windowsHide: true, timeout: 180_000 },
-        );
-        continue;
-      }
-      if (!portsImapOk()) {
-        log(`environnement : IMAP 1143 indisponible — remonte imap-test`);
-        compteurs.environnement += 1;
-        assurerImapTest();
-        continue;
-      }
+    const sante = instanceOk();
+    if (!sante.ok) {
+      log(`environnement : instance injoignable — attente / remonte`);
+      compteurs.environnement += 1;
+      spawnSync(
+        "docker",
+        ["compose", "-f", "instance/docker-compose.yml", "--env-file", ".env", "up", "-d", "--wait", "api"],
+        { cwd: racine, encoding: "utf8", windowsHide: true, timeout: 180_000 },
+      );
+      continue;
+    }
+    if (!portsImapOk()) {
+      log(`environnement : IMAP 1143 indisponible — remonte imap-test`);
+      compteurs.environnement += 1;
+      assurerImapTest();
+      continue;
+    }
 
-      const nExploitable = exploitable + 1;
-      const fichierPasse = join(dossierSerie, `passe-${scenario}-${String(nExploitable).padStart(2, "0")}-t${tentative}.log`);
-      const dumpsAvant = listerDumps(dumpsCfg.dumpFolder ?? dumpsDir);
-      const t0 = Date.now();
-      log(`lance passe exploitable ${nExploitable}/${cibleExploitable} (tentative ${tentative}) → ${fichierPasse}`);
+    const nExploitable = exploitable + 1;
+    const fichierPasse = join(dossierSerie, `passe-${String(nExploitable).padStart(2, "0")}-t${tentative}.log`);
+    const dumpsAvant = listerDumps(dumpsCfg.dumpFolder ?? dumpsDir);
+    const t0 = Date.now();
+    log(`lance passe exploitable ${nExploitable}/${cibleExploitable} (tentative ${tentative}) → ${fichierPasse}`);
 
-      const r = spawnSync("node", [`tests/recette/${scenario}.mjs`, "--build"], {
-        cwd: racine,
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: timeoutPasseMs,
-        maxBuffer: 32 * 1024 * 1024,
-        env: {
-          ...process.env,
-          LEGALOS_POSTE_IMAGE_IFEO: "1",
-          LEGALOS_INSTANCE_URL: sante.base ?? "http://127.0.0.1:8088",
-          CARGO_TARGET_DIR: join(racine, "target-recette"),
-        },
-      });
-      const duree = Math.round((Date.now() - t0) / 1000);
-      const timedOut = r.error && r.error.code === "ETIMEDOUT";
-      const sortie = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
-      writeFileSync(fichierPasse, sortie, "utf8");
+    const r = spawnSync("node", [`tests/recette/${scenario}.mjs`, "--build"], {
+      cwd: racine,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: timeoutPasseMs,
+      maxBuffer: 32 * 1024 * 1024,
+      env: envPasse(sante.base ?? "http://127.0.0.1:8088"),
+    });
+    const duree = Math.round((Date.now() - t0) / 1000);
+    const timedOut = r.error && r.error.code === "ETIMEDOUT";
+    const sortie = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+    writeFileSync(fichierPasse, sortie, "utf8");
 
-      const exits = parserPosteExits(sortie);
-      const dumpsApres = listerDumps(dumpsCfg.dumpFolder ?? dumpsDir);
-      const nouveaux = dumpsNouveaux(dumpsAvant, dumpsApres);
+    const exits = parserPosteExits(sortie);
+    const dumpsApres = listerDumps(dumpsCfg.dumpFolder ?? dumpsDir);
+    const nouveaux = dumpsNouveaux(dumpsAvant, dumpsApres);
+    const filet = lireFilet(sortie);
 
-      // Si la recette a planté faute d'environnement en cours de passe
-      const envEnCours =
-        /instance injoignable|ECONNREFUSED|EADDRINUSE|docker|port .* (occup|indispon)/i.test(sortie) &&
-        r.status !== 0 &&
-        exits.every((e) => !e.anormal) &&
-        nouveaux.length === 0;
+    // Si la recette a planté faute d'environnement en cours de passe
+    const envEnCours =
+      /instance injoignable|ECONNREFUSED|EADDRINUSE|docker|port .* (occup|indispon)/i.test(sortie) &&
+      r.status !== 0 &&
+      exits.every((e) => !e.anormal) &&
+      nouveaux.length === 0;
 
-      let classe = classerPasse({
-        status: r.status,
-        signal: r.signal,
-        timedOut,
-        exits,
-        nouveaux,
-        envAvant: { ok: true },
-      });
-      if (envEnCours) classe = "environnement";
+    let classe = classerPasse({
+      status: r.status,
+      signal: r.signal,
+      timedOut,
+      exits,
+      nouveaux,
+      envAvant: { ok: true },
+    });
+    if (envEnCours) classe = "environnement";
+    if (modeB && !filet.attache) classe = "environnement";
+    // Un crash constaté reste un crash, quel que soit le reste de la passe.
+    if (nouveaux.length > 0 || (modeB && filet.exception)) classe = "crash";
 
-      if (classe === "environnement") {
-        compteurs.environnement += 1;
-        log(
-          `passe t${tentative} ENVIRONNEMENT (ne compte pas) exit=${r.status} duree=${duree}s exits=${JSON.stringify(exits)} dumps_nouveaux=${nouveaux.length}`,
-        );
-        continue;
-      }
-
-      exploitable += 1;
-      total += 1;
-      compteurs[classe] = (compteurs[classe] ?? 0) + 1;
+    if (classe === "environnement") {
+      compteurs.environnement += 1;
       log(
-        `passe ${scenario} ${exploitable}/${cibleExploitable} classe=${classe} exit=${r.status} duree=${duree}s exits=${JSON.stringify(exits)} dumps_nouveaux=${nouveaux.map((d) => d.nom).join(",") || 0}`,
+        `passe t${tentative} ENVIRONNEMENT (ne compte pas) exit=${r.status} duree=${duree}s filet=${filet.attache ? 1 : 0} exits=${JSON.stringify(exits)} dumps_nouveaux=${nouveaux.length}`,
       );
+      continue;
+    }
 
-      for (const dump of nouveaux) {
-        const analysePath = join(dossierSerie, `analyse-${dump.nom}.txt`);
-        const { resume } = analyserDump(dump.chemin, analysePath);
-        pilesCrash.push({ scenario, passe: exploitable, dump: dump.nom, resume });
-        log(`cdb ${dump.nom} : ${resume.slice(0, 800)}`);
-        writeFileSync(join(dossierSerie, `pile-${scenario}-${exploitable}.txt`), resume, "utf8");
-      }
+    exploitable += 1;
+    compteurs[classe] = (compteurs[classe] ?? 0) + 1;
+    log(
+      `passe ${exploitable}/${cibleExploitable} classe=${classe} exit=${r.status} duree=${duree}s filet=${filet.attache ? 1 : 0} exits=${JSON.stringify(exits)} dumps_nouveaux=${nouveaux.map((d) => d.nom).join(",") || 0}`,
+    );
+
+    for (const dump of nouveaux) {
+      const analysePath = join(dossierSerie, `analyse-${dump.nom}.txt`);
+      const { resume } = analyserDump(dump.chemin, analysePath);
+      pilesCrash.push({ passe: exploitable, dump: dump.nom, resume });
+      log(`cdb ${dump.nom} : ${resume.slice(0, 800)}`);
+      writeFileSync(join(dossierSerie, `pile-passe-${exploitable}.txt`), resume, "utf8");
+    }
+
+    if (modeB && classe === "crash") {
+      bloquer(
+        `série B, passe ${exploitable} : crash du poste (cliché ${nouveaux.map((d) => d.nom).join(",") || "aucun"}), sortie ${fichierPasse}`,
+      );
+      break;
     }
   }
 
-  const cible = cibleExploitable * scenarios.length;
   log(
-    `série ${serie} fin — exploitables=${total} reussie=${compteurs.reussie} crash=${compteurs.crash} delai=${compteurs.delai} echec_recette=${compteurs.echec_recette} environnement_rejoues=${compteurs.environnement}`,
+    `série ${serie} fin — exploitables=${exploitable} reussie=${compteurs.reussie} crash=${compteurs.crash} delai=${compteurs.delai} echec_recette=${compteurs.echec_recette} environnement_rejoues=${compteurs.environnement}`,
   );
   for (const p of pilesCrash) {
-    log(`pile crash ${p.scenario} passe ${p.passe} (${p.dump}) : ${p.resume.slice(0, 500)}`);
+    log(`pile crash passe ${p.passe} (${p.dump}) : ${p.resume.slice(0, 500)}`);
   }
 
   const resumeJson = {
     serie,
-    exploitables: total,
+    exploitables: exploitable,
     compteurs,
     pilesCrash,
   };
   writeFileSync(join(dossierSerie, "resume.json"), JSON.stringify(resumeJson, null, 2), "utf8");
-  process.exit(total < cible || (modeB && compteurs.crash > 0) ? 1 : 0);
+  process.exit(exploitable < cibleExploitable || (modeB && compteurs.crash > 0) ? 1 : 0);
 }
 
 main().catch((err) => {
