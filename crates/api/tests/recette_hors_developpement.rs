@@ -29,7 +29,11 @@ async fn statut(developpement: bool, methode: &str, chemin: &str) -> StatusCode 
 #[tokio::test]
 async fn les_routes_de_recette_rendent_404_hors_developpement() {
     for (methode, chemin) in ROUTES {
-        assert_eq!(statut(false, methode, chemin).await, StatusCode::NOT_FOUND, "{methode} {chemin}");
+        assert_eq!(
+            statut(false, methode, chemin).await,
+            StatusCode::NOT_FOUND,
+            "{methode} {chemin}"
+        );
     }
 }
 
@@ -37,6 +41,10 @@ async fn les_routes_de_recette_rendent_404_hors_developpement() {
 async fn les_routes_de_recette_sont_montees_en_developpement() {
     // Essai négatif : une méthode non servie rend 405 quand le chemin existe.
     for (_, chemin) in ROUTES {
-        assert_eq!(statut(true, "PUT", chemin).await, StatusCode::METHOD_NOT_ALLOWED, "{chemin}");
+        assert_eq!(
+            statut(true, "PUT", chemin).await,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{chemin}"
+        );
     }
 }
