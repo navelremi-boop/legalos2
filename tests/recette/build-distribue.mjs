@@ -61,6 +61,24 @@ for (const chemin of walk(join(root, "apps/poste/src-tauri"))) {
   }
 }
 
+// CSP du build distribué : l'instance en HTTPS seulement ; localhost reste à la configuration de développement.
+const CONNECT_SRC = "connect-src 'self' ipc: http://ipc.localhost https:";
+function connectSrc(csp) {
+  return String(csp ?? "")
+    .split(";")
+    .map((directive) => directive.trim())
+    .find((directive) => directive.startsWith("connect-src "));
+}
+if (connectSrc(conf.app?.security?.csp) !== CONNECT_SRC) fail(`CSP distribuée : connect-src attendu « ${CONNECT_SRC} »`);
+if (connectSrc(`default-src 'self'; ${CONNECT_SRC} http://localhost:*`) === CONNECT_SRC) fail("essai négatif CSP muet");
+
+// Aucune acceptation de certificat invalide dans le code du poste.
+const certificatInvalide = /danger_accept_invalid|accept_invalid_(certs|hostnames)|ignore-certificate-errors/;
+if (!certificatInvalide.test("builder.danger_accept_invalid_certs(true)")) fail("essai négatif certificat muet");
+for (const chemin of walk(join(root, "apps/poste/src-tauri/src"))) {
+  if (certificatInvalide.test(readFileSync(chemin, "utf8"))) fail(`certificat invalide accepté dans ${chemin}`);
+}
+
 const exeFlag = process.argv.indexOf("--exe");
 if (exeFlag !== -1) {
   const exe = process.argv[exeFlag + 1];

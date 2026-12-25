@@ -288,7 +288,8 @@ export function creerSession(etiquette) {
   function cheminBinairePoste() {
     // `.cargo/config.toml` fixe `target-dir = "target"` à la racine du dépôt.
     const target = process.env.CARGO_TARGET_DIR ?? join(root, "target");
-    return join(target, "debug", "legal-os-poste.exe");
+    const profil = process.env.LEGALOS_POSTE_PROFIL === "release" ? "release" : "debug";
+    return join(target, profil, "legal-os-poste.exe");
   }
 
   /**

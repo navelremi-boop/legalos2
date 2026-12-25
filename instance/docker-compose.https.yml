@@ -1,0 +1,11 @@
+# Surcouche de recette : instance en HTTPS (Stabilisation du poste).
+# Les certificats sont fournis par LEGALOS_HTTPS_CERT_DIR (hors dépôt).
+# Le port HTTP 8088 reste publié ; le healthcheck Caddy continue sur :80.
+
+services:
+  caddy:
+    ports:
+      - "${CADDY_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ${LEGALOS_HTTPS_CERT_DIR}:/certs:ro
+      - ./caddy/Caddyfile.https:/etc/caddy/Caddyfile:ro
