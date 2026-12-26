@@ -1,7 +1,7 @@
 # Commentaire de clôture à poster sur powersync-native#52
 
 Issue : https://github.com/powersync-ja/powersync-native/issues/52
-Le commandement poste ce texte, **après** la série B, et en remplaçant la ligne entre crochets par son résultat.
+Le commandement poste ce texte. La série B est jouée (45 passes, 0 crash, 26/12/2026) : la ligne de résultat est complétée.
 Il n'est pas envoyé depuis ici.
 
 ---
@@ -14,6 +14,6 @@ That fits what we saw: the failure was detected at different, unrelated sites (`
 
 We upgraded to `tauri` 2.13.1 (`tauri-runtime-wry` 2.14.0, `tao` 0.38.0) and left `powersync` 0.1.1 and `powersync_core` unchanged.
 
-[Result of the verification run: N passes of the same end-to-end scenario, M crashes.]
+Since the upgrade we ran the same end-to-end scenario 45 times in a row with a debugger attached: 0 crashes. Before it, on the same scenario, we had seen 5 crashes in 15 passes.
 
 Thank you for taking the time to look at the trace, and sorry for the noise.
