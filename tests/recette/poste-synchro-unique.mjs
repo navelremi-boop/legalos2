@@ -6,15 +6,17 @@
  * - cinq appels simultanés de connect_powersync : un seul client actif, aucun disconnect intermédiaire ;
  * - connect_powersync sans envoi manuel, sans disconnect/connect de déblocage, sans écriture ps_* ;
  * - modifications hors ligne, poste fermé puis relancé : chacune arrive une fois (compteur API) ;
- * - réinitialisation de session : synchro Rust arrêtée avant fermeture JS, une seule base, reconnexion OK.
+ * - réinitialisation de session (menu « Se déconnecter ») : synchro Rust arrêtée avant fermeture JS, plus aucun
+ *   accès au fichier de la base
+ *   (Windows refuse de le renommer tant qu'un accès reste ouvert), reconnexion OK.
  *
  * Usage : node tests/recette/poste-synchro-unique.mjs [--build]
  * Ne journalise aucun secret.
  */
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
@@ -25,7 +27,7 @@ const modeBuild = process.argv.includes("--build");
 const cibleBuild = join(racine, "target-recette");
 const exeBuild = join(cibleBuild, "debug", "legal-os-poste.exe");
 const session = creerSession("poste-synchro");
-const { fail, ok, ouvrirPoste, stopApp, evaluate, apiJson, assurerInstance, fermer } = session;
+const { fail, ok, ouvrirPoste, stopApp, evaluate, ecranAuth, login, apiJson, assurerInstance, fermer } = session;
 const marque = String(Date.now()).slice(-6);
 const posteId = `synchro${marque}`;
 
@@ -66,6 +68,47 @@ function corpsConnectPowersync() {
   const fin = src.indexOf("pub async fn arreter_synchro");
   if (debut < 0 || fin < 0 || fin <= debut) fail("connect_powersync introuvable dans powersync_connect.rs");
   return src.slice(debut, fin);
+}
+
+/**
+ * Windows refuse de renommer un fichier tant qu'un accès ouvert sans partage de suppression le tient, ce qui est
+ * le cas de SQLite. Le nom d'origine est remis aussitôt.
+ */
+function renommageAccepte(fichier) {
+  const essai = `${fichier}.essai`;
+  try {
+    renameSync(fichier, essai);
+  } catch (err) {
+    if (["EPERM", "EBUSY", "EACCES"].includes(err.code)) return false;
+    throw err;
+  }
+  renameSync(essai, fichier);
+  return true;
+}
+
+/** Essai négatif : un second processus ouvre la base et garde l'accès jusqu'à `fermer()`. */
+function garderOuverte(fichier) {
+  const code = [
+    "import sqlite3, sys",
+    "c = sqlite3.connect(sys.argv[1])",
+    "c.execute('SELECT count(*) FROM sqlite_master').fetchone()",
+    "print('ouverte', flush=True)",
+    "sys.stdin.read()",
+    "c.close()",
+  ].join("\n");
+  const enfant = spawn("python", ["-I", "-c", code, fichier], { stdio: ["pipe", "pipe", "inherit"] });
+  const fermer = () =>
+    new Promise((resolve) => {
+      enfant.once("exit", resolve);
+      enfant.stdin.end();
+    });
+  return new Promise((resolve, reject) => {
+    enfant.once("error", reject);
+    enfant.once("exit", (sortie) => reject(new Error(`accès témoin terminé (${sortie})`)));
+    enfant.stdout.on("data", (bloc) => {
+      if (String(bloc).includes("ouverte")) resolve({ fermer });
+    });
+  });
 }
 
 async function attendreNomDossier(id, nom, delaiMs) {
@@ -188,16 +231,43 @@ async function main() {
   }
   ok("hors ligne puis relance : chaque entrée de file arrive une fois");
 
-  await evaluate(page.send, `window.__legalosRecette.fermerBase()`);
-  await evaluate(page.send, `window.__legalosRecette.reconnectSync()`);
-  const bases = await evaluate(
-    page.send,
-    `window.__legalosRecette.lireSqlite("PRAGMA database_list")`,
-  );
-  const fichiers = Array.isArray(bases)
-    ? bases.filter((l) => l && (l.name === "main" || l[1] === "main" || l.file))
-    : [];
-  if (!Array.isArray(bases) || bases.length < 1) fail("PRAGMA database_list vide après reconnexion");
+  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
+  const fichierBase = join(roaming, "fr.legalos.poste", `legalos-powersync-${posteId}.db`);
+  if (!existsSync(fichierBase)) fail(`base locale absente : ${fichierBase}`);
+  // La mesure voit l'accès de l'app : sans cela, un renommage accepté après coup ne prouverait rien.
+  if (renommageAccepte(fichierBase)) fail("la base se renomme alors que l'app la tient ouverte : mesure sans valeur");
+
+  // La vraie réinitialisation, par l'interface : elle ferme la base et démonte la coque. Fermer la base sous une
+  // coque affichée la laisse aussitôt rouverte par ses lectures.
+  for (const testid of ["menu-compte", "menu-compte-deconnexion"]) {
+    const clique = await evaluate(
+      page.send,
+      `(() => { const e = document.querySelector("[data-testid=${testid}]"); e?.click(); return Boolean(e); })()`,
+    );
+    if (!clique) fail(`commande ${testid} absente de l'interface`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  const debutSortie = Date.now();
+  while (!["login", "creds"].includes(await ecranAuth(page.send))) {
+    if (Date.now() - debutSortie > 30_000) fail("l'écran de connexion ne s'affiche pas après la déconnexion");
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  // La fermeture suit l'affichage de l'écran de connexion : attente bornée, un accès qui reste fait échouer.
+  const debutFermeture = Date.now();
+  while (!renommageAccepte(fichierBase)) {
+    if (Date.now() - debutFermeture > 10_000) fail("après la réinitialisation, un accès reste ouvert sur la base");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  ok(`réinitialisation : aucun accès ouvert sur la base (renommage accepté après ${Date.now() - debutFermeture} ms)`);
+
+  const temoin = await garderOuverte(fichierBase);
+  const accepteMalgreTemoin = renommageAccepte(fichierBase);
+  await temoin.fermer();
+  if (accepteMalgreTemoin) fail("essai négatif muet : la base se renomme malgré un accès gardé ouvert");
+  if (!renommageAccepte(fichierBase)) fail("la base reste tenue après la fermeture de l'accès témoin");
+  ok("essai négatif : un accès gardé ouvert fait refuser le renommage");
+
+  await login(page.send, demoEmail, demoPassword, totpSecretB32, `Poste synchro ${marque}`, { forcer: true });
   const cabinets = await evaluate(
     page.send,
     `window.__legalosRecette.lireSqlite("SELECT id FROM cabinets LIMIT 1")`,
@@ -205,8 +275,7 @@ async function main() {
   if (!Array.isArray(cabinets) || cabinets.length === 0) {
     fail("reconnexion après fermeture : cabinet local absent");
   }
-  ok(`réinitialisation : ${bases.length} entrée(s) database_list, reconnexion OK`);
-  void fichiers;
+  ok("reconnexion après réinitialisation");
 
   await stopApp(child);
   page.ws.close();

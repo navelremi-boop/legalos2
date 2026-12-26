@@ -120,6 +120,8 @@ function App() {
     localStorage.removeItem(STORAGE_SYNC_DONE);
     setSyncDone(false);
     setAuthenticated(false);
+    // La coque doit disparaître : restée affichée derrière la connexion, ses lectures rouvriraient la base.
+    setLocalReady(false);
     setForceLogin(true);
   }, []);
 

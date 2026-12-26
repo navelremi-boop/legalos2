@@ -20,7 +20,7 @@ import { fts5Disponible } from "@/documents/rechercheDocuments";
 import { reprendreDepots as reprendreDepotsModeles } from "@/modeles/produireDocument";
 import { exigerCabinetCourant, lireCabinetCourant } from "@/sync/cabinetCourant";
 import { arreterPowersync, connecterPowersync } from "@/sync/connecterSync";
-import { closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
+import { getPowerSyncDatabase } from "@/sync/database";
 import {
   CHAMP_SEUL_PAR_TABLE,
   CHAMPS_PAR_TABLE,
@@ -117,8 +117,6 @@ export type RecetteHooks = {
     deconnexions: number;
   }>;
   remettreCompteursSynchro: () => Promise<void>;
-  /** Arrêt Rust puis fermeture JS de la base (réinitialisation de session). */
-  fermerBase: () => Promise<void>;
   cheminCacheDocument: (documentId: string) => Promise<string | null>;
   ouvrirDocument: (documentId: string) => Promise<string>;
   renvoyerVersionDocument: (
@@ -330,9 +328,6 @@ export function createRecetteHooks(): RecetteHooks {
     },
     async remettreCompteursSynchro() {
       await invoke("recette_remettre_compteurs_synchro");
-    },
-    async fermerBase() {
-      await closePowerSyncDatabase();
     },
     async cheminCacheDocument(documentId: string) {
       return cheminCacheDocument(documentId);
