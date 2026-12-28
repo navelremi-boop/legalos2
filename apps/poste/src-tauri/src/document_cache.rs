@@ -1,5 +1,5 @@
 //! Cache local des documents + surveillance filesystem (`notify`).
-//! Aucun éditeur codé en dur : l'ouverture passe par `tauri-plugin-opener`.
+//! Aucun éditeur codé en dur : l'ouverture passe par `tauri-plugin-opener`, appelé d'ici et jamais par la page.
 //! Les commandes prennent un UUID de document, jamais un chemin fourni par l'interface.
 
 use std::collections::HashMap;
@@ -652,6 +652,120 @@ pub fn chemin_cache_document(
     }
 }
 
+/// Extensions que Windows ou macOS exécute, installe ou monte à l'ouverture.
+const EXTENSIONS_LANCEES: &[&str] = &[
+    "action",
+    "app",
+    "appinstaller",
+    "application",
+    "appref-ms",
+    "appx",
+    "appxbundle",
+    "bat",
+    "chm",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "diagcab",
+    "dmg",
+    "exe",
+    "gadget",
+    "hta",
+    "img",
+    "inf",
+    "inetloc",
+    "iso",
+    "jar",
+    "jnlp",
+    "js",
+    "jse",
+    "library-ms",
+    "lnk",
+    "mpkg",
+    "msc",
+    "msi",
+    "msix",
+    "msixbundle",
+    "msp",
+    "mst",
+    "pif",
+    "pkg",
+    "ps1",
+    "psd1",
+    "psm1",
+    "py",
+    "pyw",
+    "rdp",
+    "reg",
+    "scf",
+    "scpt",
+    "scr",
+    "sct",
+    "search-ms",
+    "settingcontent-ms",
+    "sh",
+    "terminal",
+    "tool",
+    "url",
+    "vb",
+    "vbe",
+    "vbs",
+    "vhd",
+    "vhdx",
+    "webloc",
+    "workflow",
+    "wsc",
+    "wsf",
+    "wsh",
+    "xll",
+];
+
+/// Windows ignore les points et les espaces en fin de nom : « a.exe. » ouvre « a.exe ». Il lit aussi un deux-points
+/// comme le début d'un flux du fichier : « a.exe::$DATA » est « a.exe ».
+fn peut_lancer_un_programme(nom: &str) -> bool {
+    let nom = if cfg!(windows) {
+        nom.split(':').next().unwrap_or(nom)
+    } else {
+        nom
+    };
+    nom.trim_end_matches(['.', ' '])
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| EXTENSIONS_LANCEES.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// `canonicalize` rend la forme longue de Windows, que tous les programmes ne savent pas lire.
+fn chemin_pour_programme(chemin: &Path) -> String {
+    let texte = chemin.to_string_lossy();
+    match texte.strip_prefix(r"\\?\") {
+        Some(court) if !court.starts_with("UNC\\") => court.to_owned(),
+        _ => texte.into_owned(),
+    }
+}
+
+/// Ouvre un document du cache avec le programme par défaut du système. Rejette avec `type_refuse` ou
+/// `ouverture_impossible`. `lancer` faux : tout est vérifié, rien n'est lancé.
+#[tauri::command]
+pub async fn ouvrir_document_cache(
+    app: AppHandle,
+    document_id: String,
+    lancer: bool,
+) -> Result<(), &'static str> {
+    use tauri_plugin_opener::OpenerExt;
+    const IMPOSSIBLE: &str = "ouverture_impossible";
+    let lieux = LieuxPoste::depuis_app(&app).map_err(|_| IMPOSSIBLE)?;
+    let chemin = fichier_existant_du_document(&lieux, &document_id).map_err(|_| IMPOSSIBLE)?;
+    if peut_lancer_un_programme(&references::nom(&chemin)) {
+        return Err("type_refuse");
+    }
+    if !lancer {
+        return Ok(());
+    }
+    app.opener()
+        .open_path(chemin_pour_programme(&chemin), None::<&str>)
+        .map_err(|_| IMPOSSIBLE)
+}
+
 #[tauri::command]
 pub fn lire_octets_cache(app: AppHandle, document_id: String) -> Result<Vec<u8>, String> {
     let chemin = fichier_existant_du_document(&LieuxPoste::depuis_app(&app)?, &document_id)?;
@@ -773,6 +887,39 @@ mod tests {
         assert!(uuid_document("pas-un-uuid").is_err());
         assert!(uuid_document("../aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee").is_err());
         assert!(uuid_document(UUID_OK).is_ok());
+    }
+
+    #[test]
+    fn un_fichier_qui_lancerait_un_programme_n_est_pas_ouvert() {
+        for nom in [
+            "facture.pdf.exe",
+            "piece.EXE",
+            "piece.exe.",
+            "piece.exe ",
+            "piece.lnk",
+            "piece.js",
+            "piece.command",
+        ] {
+            assert!(peut_lancer_un_programme(nom), "{nom}");
+        }
+        for nom in [
+            "conclusions.docx",
+            "piece.pdf",
+            "exe",
+            "note.exe.txt",
+            "sans extension",
+        ] {
+            assert!(!peut_lancer_un_programme(nom), "{nom}");
+        }
+        assert_eq!(peut_lancer_un_programme("a.exe::$DATA"), cfg!(windows));
+    }
+
+    #[test]
+    fn le_programme_recoit_un_chemin_ordinaire() {
+        let rendu = |chemin: &str| chemin_pour_programme(Path::new(chemin));
+        assert_eq!(rendu(r"\\?\C:\cache\a.docx"), r"C:\cache\a.docx");
+        assert_eq!(rendu(r"\\?\UNC\serveur\a.docx"), r"\\?\UNC\serveur\a.docx");
+        assert_eq!(rendu("/cache/a.docx"), "/cache/a.docx");
     }
 
     #[test]

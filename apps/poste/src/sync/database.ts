@@ -8,6 +8,7 @@ import { nomBaseLocale } from "@/sync/cheminBaseLocale";
 import { arreterPowersync } from "@/sync/connecterSync";
 import { definirLectureFile } from "@/sync/fileEcritures";
 import { creerPorteBase } from "@/sync/porteBase";
+import { traceBase } from "@/sync/traceBase";
 
 /** Une requête figée peut retenir l'arrêt de la synchro : passé ce délai, la base se rouvre sans l'attendre. */
 const DELAI_ARRET_MS = 15_000;
@@ -41,6 +42,7 @@ async function ouvrirBase(): Promise<PowerSyncTauriDatabase> {
       dbLocationAsync: appDataDir,
     },
   });
+  traceBase.ouverte();
   await database.init();
   return database;
 }
@@ -56,4 +58,5 @@ async function fermerBase(database: PowerSyncTauriDatabase): Promise<void> {
   } finally {
     await borner(database.close(), DELAI_ARRET_MS);
   }
+  traceBase.fermee();
 }

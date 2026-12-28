@@ -46,6 +46,11 @@ export function codeErreur(erreur: unknown): string {
   return erreur instanceof Error ? erreur.message : "";
 }
 
+/** Rejette si l'application ne peut pas se relancer. */
+export async function relancerApplication(): Promise<void> {
+  await invoke("relancer_application");
+}
+
 export function lireEtatSession(): Promise<EtatSession> {
   return invoke<EtatSession>("etat_session");
 }

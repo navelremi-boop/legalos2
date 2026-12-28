@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { filtrerDossiers, type DossierChoix } from "@/dossiers/rechercheDossier";
+import { effetEntree, filtrerDossiers, optionALOuverture, type DossierChoix } from "@/dossiers/rechercheDossier";
 import { fr } from "@/lib/fr";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 
@@ -45,6 +45,7 @@ export function ChoixDossier({
   function choisir(dossier: DossierChoix) {
     onChange(dossier.id);
     setSaisie(null);
+    setActif(optionALOuverture(dossier.id));
     setOuvert(false);
   }
 
@@ -62,6 +63,7 @@ export function ChoixDossier({
         placeholder={fr(placeholder)}
         value={affiche}
         onFocus={() => {
+          setActif(optionALOuverture(valeur));
           setOuvert(true);
         }}
         onBlur={() => {
@@ -82,12 +84,14 @@ export function ChoixDossier({
           } else if (event.key === "ArrowUp") {
             event.preventDefault();
             setActif((index) => Math.max(index - 1, 0));
-          } else if (event.key === "Enter" && ouvert) {
+          } else if (event.key === "Enter") {
+            const effet = effetEntree({ ouverte: ouvert, actif, resultats: resultats.length });
+            if (effet === "envoyer") return;
+            event.preventDefault();
             const cible = resultats[actif];
-            if (cible) {
-              event.preventDefault();
-              choisir(cible);
-            }
+            if (effet === "choisir" && cible) choisir(cible);
+            // Rien de cherché ni de désigné : le dossier déjà choisi reste.
+            if (effet === "refermer") setOuvert(false);
           } else if (event.key === "Escape") {
             setOuvert(false);
             setSaisie(null);

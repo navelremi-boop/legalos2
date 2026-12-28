@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { lireNotificationsEmises, type NotificationEmise } from "@/lib/notificationBureau";
 import { ouvrirDocument } from "@/documents/ouvrirDocument";
+import { retenirOuverturesPourLaRecette } from "@/documents/ouvertureSysteme";
 import { cheminCacheDocument, renvoyerVersionDepuisCache } from "@/documents/renvoyerDocument";
 import { estFichierIgnorePourVersion } from "@/documents/filtreTemporaire";
 import { suspendreRappelsRecette } from "@/agenda/rappels";
@@ -108,7 +109,10 @@ export type RecetteHooks = {
   }>;
   remettreCompteursSynchro: () => Promise<void>;
   cheminCacheDocument: (documentId: string) => Promise<string | null>;
+  /** Le programme du système n'est pas lancé : voir `retenirOuverturesPourLaRecette`. */
   ouvrirDocument: (documentId: string) => Promise<string>;
+  /** La coque a été montée depuis le chargement de la page, même un instant. */
+  coqueVue: () => boolean;
   renvoyerVersionDocument: (
     documentId: string,
     baseNumero: number,
@@ -136,6 +140,21 @@ export type RecetteHooks = {
   /** Reprend les fichiers en file d'attente d'envoi (après reconnect). */
   reprendreDepots: () => Promise<number>;
 };
+
+/** À appeler avant le premier rendu : aucun montage, même bref, n'échappe à l'observateur. */
+function suivreLaCoque(): () => boolean {
+  let vue = false;
+  new MutationObserver((changements) => {
+    vue ||= changements.some(({ addedNodes }) =>
+      [...addedNodes].some(
+        (noeud) =>
+          noeud instanceof Element &&
+          (noeud.matches("[data-testid=barre-haut]") || noeud.querySelector("[data-testid=barre-haut]") !== null),
+      ),
+    );
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  return () => vue;
+}
 
 export function createRecetteHooks(): RecetteHooks {
   return {
@@ -295,6 +314,7 @@ export function createRecetteHooks(): RecetteHooks {
     async ouvrirDocument(documentId: string) {
       return ouvrirDocument(documentId);
     },
+    coqueVue: suivreLaCoque(),
     async renvoyerVersionDocument(documentId: string, baseNumero: number) {
       const resultat = await renvoyerVersionDepuisCache(documentId, baseNumero);
       if (!resultat) return null;
@@ -362,6 +382,7 @@ declare global {
 
 export function exposeRecetteHooksIfEnabled(): void {
   if (import.meta.env.VITE_LEGALOS_RECETTE_HOOKS === "1") {
+    retenirOuverturesPourLaRecette();
     window.__legalosRecette = createRecetteHooks();
   }
 }

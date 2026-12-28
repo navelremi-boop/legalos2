@@ -10,6 +10,7 @@ import {
   fermerSession,
   lireEtatSession,
   listerAnnexes,
+  relancerApplication,
   verrouillerSession,
 } from "@/lib/session/commandes";
 import { suivreEffacement } from "@/lib/session/effacementSuivi";
@@ -27,6 +28,7 @@ import { creerControleurSession } from "@/session/controleurSession";
 import { cabinetLocalPresent } from "@/sync/cabinetCourant";
 import { arreterPowersync, connecterPowersync } from "@/sync/connecterSync";
 import { autoriserBase, closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
+import { traceBase } from "@/sync/traceBase";
 import { attendreOperations, operationsEnCours, viderEcritures } from "@/sync/ecrituresEnCours";
 
 /** Session du poste : le contrôleur, branché sur le Rust, la base et le stockage de la page. */
@@ -71,6 +73,23 @@ export const sessionDuPoste = creerControleurSession(
   loadLastInstanceUrl() ?? DEFAULT_INSTANCE_URL,
 );
 
+/** Au-delà, l'application ne s'est pas relancée : l'écran d'attente propose alors son issue. */
+const DELAI_RELANCE_MS = 15_000;
+
+/**
+ * Page rechargée base ouverte (F5, menu contextuel) : ses connexions restent au greffon et la base ne se rouvrirait
+ * pas. L'application se relance ; la session et la file, gardées sur le disque, s'y retrouvent.
+ */
+async function relancerSiBaseLaissee(): Promise<void> {
+  if (!traceBase.laisseeOuverte()) return;
+  try {
+    await relancerApplication();
+  } catch {
+    return;
+  }
+  await new Promise((resolve) => window.setTimeout(resolve, DELAI_RELANCE_MS));
+}
+
 /** Lit l'état et suit les événements du Rust jusqu'à l'appel de la fonction rendue. */
 export function demarrerSession(): () => void {
   purgerAnciennesCles();
@@ -82,7 +101,9 @@ export function demarrerSession(): () => void {
     }),
   ];
   // Les écoutes d'abord : aucun signal du Rust n'est manqué pendant la lecture. Hors de l'app, elles échouent.
-  void Promise.allSettled(ecoutes).then(() => sessionDuPoste.lire());
+  void Promise.allSettled(ecoutes)
+    .then(relancerSiBaseLaissee)
+    .then(() => sessionDuPoste.lire());
   return () => {
     for (const ecoute of ecoutes) {
       void ecoute.then(

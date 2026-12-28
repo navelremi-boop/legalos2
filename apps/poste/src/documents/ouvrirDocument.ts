@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { openPath } from "@tauri-apps/plugin-opener";
 import { apiUrl } from "@/lib/auth/client";
 import { estFichierIgnorePourVersion } from "@/documents/filtreTemporaire";
+import { ouvrirAvecLeSysteme } from "@/documents/ouvertureSysteme";
 import { reprendrePlusTard } from "@/documents/programmeRejeu";
 import { documentNonRenvoye } from "@/documents/referencesDocuments";
 import { jetonEtBase, renvoyerModification } from "@/documents/renvoyerDocument";
@@ -57,8 +57,8 @@ function planifierRenvoi(documentId: string, chemin: string): void {
 
 /**
  * Télécharge la dernière version dans le cache local (ou garde la copie locale si elle porte une modification pas
- * encore renvoyée), ouvre avec l'éditeur par défaut du système (`plugin-opener`, jamais un binaire codé en dur), et
- * surveille le fichier (`notify`) pour renvoyer une version.
+ * encore renvoyée), surveille le fichier (`notify`) pour renvoyer une version, et l'ouvre avec le programme par défaut
+ * du système. Rejette si aucun programme ne l'ouvre ; la surveillance reste active.
  */
 export async function ouvrirDocument(documentId: string): Promise<string> {
   const { numero, nom } = await derniereVersion(documentId);
@@ -92,11 +92,7 @@ export async function ouvrirDocument(documentId: string): Promise<string> {
   // La copie locale a pu être gardée : sa modification part sans attendre un nouvel enregistrement.
   planifierRenvoi(documentId, chemin);
 
-  try {
-    await openPath(chemin);
-  } catch {
-    // Éditeur absent en CI / poste sans association : le cache et notify restent actifs.
-  }
+  await ouvrirAvecLeSysteme(documentId, nom);
   return chemin;
 }
 

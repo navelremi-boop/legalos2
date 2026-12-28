@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { filtrerDossiers, type DossierChoix } from "./rechercheDossier.ts";
+import { effetEntree, filtrerDossiers, optionALOuverture, type DossierChoix } from "./rechercheDossier.ts";
 
 const DOSSIERS: DossierChoix[] = [
   { id: "a", nom: "Ferrand Métal", reference: "2026-042" },
@@ -10,6 +10,31 @@ const DOSSIERS: DossierChoix[] = [
 ];
 
 const ids = (liste: DossierChoix[]) => liste.map((dossier) => dossier.id);
+
+describe("optionALOuverture", () => {
+  it("ne désigne aucun dossier quand un dossier est déjà choisi : Entrée ne le remplace pas", () => {
+    assert.equal(filtrerDossiers(DOSSIERS, "")[optionALOuverture("d")], undefined);
+  });
+
+  it("désigne le premier de la liste quand rien n'est choisi", () => {
+    assert.equal(filtrerDossiers(DOSSIERS, "")[optionALOuverture("")]?.id, "a");
+  });
+});
+
+describe("effetEntree", () => {
+  it("n'envoie pas le formulaire quand la recherche ne trouve rien : l'ancien dossier partirait sous un autre nom", () => {
+    assert.equal(effetEntree({ ouverte: true, actif: 0, resultats: 0 }), "garder");
+  });
+
+  it("choisit le dossier désigné, referme quand rien n'est désigné", () => {
+    assert.equal(effetEntree({ ouverte: true, actif: 1, resultats: 2 }), "choisir");
+    assert.equal(effetEntree({ ouverte: true, actif: -1, resultats: 2 }), "refermer");
+  });
+
+  it("laisse partir le formulaire liste fermée", () => {
+    assert.equal(effetEntree({ ouverte: false, actif: 0, resultats: 2 }), "envoyer");
+  });
+});
 
 describe("filtrerDossiers", () => {
   it("rend la liste sans saisie", () => {

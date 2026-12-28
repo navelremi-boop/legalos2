@@ -610,6 +610,19 @@ async fn arreter_synchro_si_fermee(app: &AppHandle, lieux: LieuxPoste, forcer: b
     .await;
 }
 
+/// Relance l'application. Une page rechargée alors que la base était ouverte laisse au greffon PowerSync des connexions
+/// que plus rien ne rend : la base ne se rouvre pas dans ce processus. Refusé sous `tauri dev`, où l'outil s'arrêterait.
+#[tauri::command]
+pub async fn relancer_application(app: AppHandle) -> Result<(), &'static str> {
+    if tauri::is_dev() {
+        return Err("relance_impossible");
+    }
+    // Jamais au milieu d'une ouverture, d'une fermeture ou d'un effacement.
+    let _operation = OPERATION.lock().await;
+    app.request_restart();
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn etat_session(app: AppHandle) -> Result<EtatSession, Refus> {
     let _operation = OPERATION.lock().await;

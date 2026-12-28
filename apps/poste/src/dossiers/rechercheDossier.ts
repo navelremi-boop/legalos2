@@ -15,6 +15,28 @@ function normaliser(texte: string): string {
 }
 
 /**
+ * Option désignée à l'ouverture de la liste : aucune (-1) quand un dossier est déjà choisi. Entrée ne le remplace alors
+ * pas par le premier de la liste ; il faut chercher ou descendre dans la liste.
+ */
+export function optionALOuverture(valeur: string): number {
+  return valeur === "" ? 0 : -1;
+}
+
+/**
+ * Effet d'Entrée dans le champ. Liste ouverte, la touche n'envoie jamais le formulaire : une recherche sans résultat y
+ * laisserait partir l'ancien dossier alors que le champ affiche un autre nom.
+ */
+export function effetEntree(liste: {
+  ouverte: boolean;
+  actif: number;
+  resultats: number;
+}): "envoyer" | "choisir" | "refermer" | "garder" {
+  if (!liste.ouverte) return "envoyer";
+  if (liste.actif < 0) return "refermer";
+  return liste.actif < liste.resultats ? "choisir" : "garder";
+}
+
+/**
  * Dossiers dont le nom ou la référence contient chacun des mots saisis, accents et casse ignorés.
  * Ceux dont le nom commence par la saisie viennent d'abord ; sans saisie, la liste dans l'ordre reçu.
  */
