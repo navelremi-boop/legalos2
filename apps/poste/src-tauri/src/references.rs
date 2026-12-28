@@ -32,6 +32,17 @@ pub struct Reference {
     pub scellees: BTreeMap<String, Scellee>,
     /// Contenus écrits par l'application et pas encore scellés : aucune saisie n'y est perdue si on les remplace.
     pub posees: Vec<String>,
+    /// Version préparée sur l'instance dont le scellement n'est pas confirmé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envoi: Option<EnvoiPrepare>,
+}
+
+/// Envoi commencé : si la réponse au scellement s'est perdue, c'est ce numéro qu'il faut redemander, pas une version de
+/// plus issue de la même base.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvoiPrepare {
+    pub numero: i64,
+    pub empreinte: String,
 }
 
 impl Reference {
@@ -73,6 +84,7 @@ pub struct DocumentNonRenvoye {
     pub nom: String,
     /// Version sur laquelle repose la modification, si elle est connue.
     pub base_numero: Option<i64>,
+    pub envoi: Option<EnvoiPrepare>,
 }
 
 /// Fichier que l'utilisateur a mis à côté d'un document du cache : il n'est envoyé nulle part.
@@ -311,18 +323,38 @@ pub fn numero_connu(lieux: &LieuxPoste, document_id: &str, empreinte: &str) -> O
     }
 }
 
+fn empreinte_valide(empreinte: &str) -> Result<String, String> {
+    let empreinte = empreinte.trim().to_ascii_lowercase();
+    if empreinte.len() == 64 && empreinte.bytes().all(|c| c.is_ascii_hexdigit()) {
+        Ok(empreinte)
+    } else {
+        Err("empreinte invalide".to_owned())
+    }
+}
+
+/// Retient la version préparée avant le dépôt de son contenu.
+pub fn noter_envoi(
+    lieux: &LieuxPoste,
+    document_id: &str,
+    empreinte: &str,
+    numero: i64,
+) -> Result<(), String> {
+    let empreinte = empreinte_valide(empreinte)?;
+    let mut reference = lire(lieux, document_id)
+        .ok_or_else(|| "document sans référence dans le cache".to_owned())?;
+    reference.envoi = Some(EnvoiPrepare { numero, empreinte });
+    ecrire(lieux, document_id, reference)
+}
+
 /// L'instance a scellé ce contenu : il devient la référence du fichier qui l'a, à défaut du fichier courant.
-/// Un fichier modifié depuis reste non renvoyé.
+/// Un fichier modifié depuis reste non renvoyé. Une réponse tardive ne ramène pas le document à une version antérieure.
 pub fn marquer_scelle(
     lieux: &LieuxPoste,
     document_id: &str,
     empreinte_scellee: &str,
     numero: Option<i64>,
 ) -> Result<(), String> {
-    let empreinte_scellee = empreinte_scellee.trim().to_ascii_lowercase();
-    if empreinte_scellee.len() != 64 || !empreinte_scellee.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("empreinte invalide".to_owned());
-    }
+    let empreinte_scellee = empreinte_valide(empreinte_scellee)?;
     let mut courant = fichier_courant(lieux, document_id)?
         .ok_or_else(|| "document absent du cache".to_owned())?;
     let reference = lire(lieux, document_id);
@@ -335,9 +367,14 @@ pub fn marquer_scelle(
         }
     }
     let mut reference = reference.unwrap_or_default();
+    let connu = reference.scellee(&nom(&courant)).and_then(|s| s.numero);
+    if numero.is_some() && numero < connu {
+        return Ok(());
+    }
     reference.nom = nom(&courant);
     reference.sceller(&nom(&courant), empreinte_scellee, numero);
     reference.posees.clear();
+    reference.envoi = None;
     ecrire(lieux, document_id, reference)
 }
 
@@ -389,27 +426,49 @@ pub fn non_renvoyes(lieux: &LieuxPoste) -> Result<Vec<DocumentNonRenvoye>, Strin
     let base = BaseLue::ouvrir(&lieux.base())?;
     let mut trouves = Vec::new();
     for document_id in documents {
-        let reference = lire(lieux, &document_id);
-        let juges = fichiers_du_document(lieux, &document_id, reference.as_ref(), None)?
-            .into_iter()
-            .map(|c| juger(base.as_ref(), reference.as_ref(), &document_id, c))
-            .collect::<Result<Vec<_>, _>>()?;
-        let Some(choisi) = choisir(&juges, reference.as_ref()) else {
-            continue;
-        };
-        if choisi.contenu != Contenu::Renvoye {
-            let nom = nom(&choisi.chemin);
-            trouves.push(DocumentNonRenvoye {
-                base_numero: reference
-                    .as_ref()
-                    .and_then(|r| r.scellee(&nom))
-                    .and_then(|s| s.numero),
-                document_id,
-                nom,
-            });
-        }
+        trouves.extend(non_renvoye_selon(lieux, base.as_ref(), document_id)?);
     }
     Ok(trouves)
+}
+
+/// Même règle que `non_renvoyes`, pour un seul document. `None` s'il est renvoyé ou absent du cache.
+pub fn non_renvoye(
+    lieux: &LieuxPoste,
+    document_id: &str,
+) -> Result<Option<DocumentNonRenvoye>, String> {
+    if effacement::inacheve(lieux) {
+        return Err(effacement::MESSAGE_INACHEVE.to_owned());
+    }
+    let base = BaseLue::ouvrir(&lieux.base())?;
+    non_renvoye_selon(lieux, base.as_ref(), uuid_document(document_id)?)
+}
+
+fn non_renvoye_selon(
+    lieux: &LieuxPoste,
+    base: Option<&BaseLue>,
+    document_id: String,
+) -> Result<Option<DocumentNonRenvoye>, String> {
+    let reference = lire(lieux, &document_id);
+    let juges = fichiers_du_document(lieux, &document_id, reference.as_ref(), None)?
+        .into_iter()
+        .map(|c| juger(base, reference.as_ref(), &document_id, c))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(choisi) = choisir(&juges, reference.as_ref()) else {
+        return Ok(None);
+    };
+    if choisi.contenu == Contenu::Renvoye {
+        return Ok(None);
+    }
+    let nom = nom(&choisi.chemin);
+    Ok(Some(DocumentNonRenvoye {
+        base_numero: reference
+            .as_ref()
+            .and_then(|r| r.scellee(&nom))
+            .and_then(|s| s.numero),
+        envoi: reference.and_then(|r| r.envoi),
+        document_id,
+        nom,
+    }))
 }
 
 /// Fichiers annexes du cache : l'effacement les emporte alors que `non_renvoyes` ne les compte pas.

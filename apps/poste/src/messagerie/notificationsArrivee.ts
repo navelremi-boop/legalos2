@@ -1,6 +1,5 @@
 import { emettreNotificationBureau } from "@/lib/notificationBureau";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import {
   boitesLues,
   contenuNotificationArrivee,
@@ -30,7 +29,7 @@ async function passer(): Promise<void> {
      )`,
   );
   const comptes = await database.getAll<CompteLocal>("SELECT id, adresse, type_compte, titulaire_id FROM comptes_mail");
-  const monId = identifiantUtilisateur(comptes) ?? utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+  const monId = identifiantUtilisateur(comptes) ?? utilisateurCourant();
   if (monId === null) return;
   const presence = await database.getAll<{ perso: number | null; partagee: number | null }>(
     `SELECT SUM(CASE WHEN titulaire_id = ? THEN 1 ELSE 0 END) AS perso,

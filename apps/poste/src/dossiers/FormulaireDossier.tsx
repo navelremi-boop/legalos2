@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import type { SubmitEvent } from "react";
 import { CHEMISE_IDS } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { ecrireDossier } from "@/dossiers/ecrireDossier";
 import { libelleMembre, membresActifs, type LigneUtilisateur } from "@/identite/libelleMembre";
 import { lireMembres } from "@/identite/lireMembres";
@@ -47,37 +46,20 @@ export function FormulaireDossier({
   const [message, setMessage] = useState("");
   const [utilisateurs, setUtilisateurs] = useState<LigneUtilisateur[]>([]);
   const [responsableId, setResponsableId] = useState("");
-  const moiId = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+  const moiId = utilisateurCourant();
 
   useEffect(() => {
     let stop = false;
-    let timer = 0;
-    const charger = () => {
-      void lireMembres()
-        .then((tous) => {
-          if (stop) return;
-          const rows = membresActifs(tous);
-          const moi = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
-          setUtilisateurs(rows);
-          const defaut =
-            moi !== null && (rows.length === 0 || rows.some((u) => u.id === moi))
-              ? moi
-              : (moi ?? rows[0]?.id ?? "");
-          if (defaut !== "") setResponsableId(defaut);
-          else timer = window.setTimeout(charger, 500);
-        })
-        .catch(() => {
-          if (stop) return;
-          const moi = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
-          setUtilisateurs([]);
-          if (moi !== null) setResponsableId(moi);
-          else timer = window.setTimeout(charger, 500);
-        });
-    };
-    charger();
+    void lireMembres()
+      .catch(() => [])
+      .then((tous) => {
+        if (stop) return;
+        setUtilisateurs(membresActifs(tous));
+        // Le responsable proposé est l'utilisateur de la session, jamais un autre membre pris au hasard.
+        setResponsableId(utilisateurCourant() ?? "");
+      });
     return () => {
       stop = true;
-      window.clearTimeout(timer);
     };
   }, []);
 
@@ -99,7 +81,7 @@ export function FormulaireDossier({
       setMessage(fr("Choisissez une couleur de chemise."));
       return;
     }
-    const moi = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+    const moi = utilisateurCourant();
     const responsable =
       champ(form, "responsable_id") || responsableId || moi || "";
     if (responsable === "") {

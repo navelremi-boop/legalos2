@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { compteDeComposition, DELAI_OUVERTURE_MS, lireSignatureCompte } from "@/messagerie/apiRedactionCabinet";
 import { lireCache, majCache, stockageNavigateur } from "@/messagerie/cacheRedaction";
 import type { GenreRedaction } from "@/messagerie/citation";
@@ -32,7 +31,7 @@ type Resultat = { signature: SignatureResolue | null; etat: EtatSignature };
 
 function depuisCopie(entree: EntreeSignature): SignatureResolue | null {
   if (!entree.actif) return null;
-  const utilisateurId = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+  const utilisateurId = utilisateurCourant();
   const cache = lireCache(stockageNavigateur(), utilisateurId);
   if (cache === null) return null;
   const compteId = entree.compteConnu ?? (entree.genre === "nouveau" ? cache.compteNouveau : null);
@@ -51,7 +50,7 @@ export function useSignatureRedaction(entree: EntreeSignature): Resultat {
   useEffect(() => {
     if (!actif) return;
     const controle = { annule: false };
-    const utilisateurId = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+    const utilisateurId = utilisateurCourant();
     void (async () => {
       let compteId = compteConnu;
       let statutEchec: number | null = null;

@@ -1,12 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { lireNotificationsEmises, type NotificationEmise } from "@/lib/notificationBureau";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
-import { loadInstanceUrl, loadSessionTokens } from "@/lib/session/storage";
-import {
-  cheminCacheDocument,
-  ouvrirDocument,
-  renvoyerVersionDepuisCache,
-} from "@/documents/ouvrirDocument";
+import { ouvrirDocument } from "@/documents/ouvrirDocument";
+import { cheminCacheDocument, renvoyerVersionDepuisCache } from "@/documents/renvoyerDocument";
 import { estFichierIgnorePourVersion } from "@/documents/filtreTemporaire";
 import { suspendreRappelsRecette } from "@/agenda/rappels";
 import { chargerClasseur } from "@/documents/classeurDonnees";
@@ -17,7 +12,7 @@ import {
 } from "@/documents/importerDocuments";
 import { creerCrochetOAuthRecette, type CrochetOAuthRecette } from "@/messagerie/oauthRecette";
 import { fts5Disponible } from "@/documents/rechercheDocuments";
-import { reprendreDepots as reprendreDepotsModeles } from "@/modeles/produireDocument";
+import { reprendreDepots as reprendreDepotsModeles } from "@/documents/versement";
 import { exigerCabinetCourant, lireCabinetCourant } from "@/sync/cabinetCourant";
 import { arreterPowersync, connecterPowersync } from "@/sync/connecterSync";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -104,11 +99,6 @@ export type RecetteHooks = {
   disconnectSync: () => Promise<void>;
   /** Rétablit la synchronisation coupée par `disconnectSync` (même appel que le démarrage de l'app) : la file d'envoi part. */
   reconnectSync: () => Promise<void>;
-  /**
-   * Reconnecte avec le jeton d'accès déjà en mémoire, sans le renouveler.
-   * Sert à éprouver un 401 après expiration, alors que le rafraîchissement est révoqué.
-   */
-  reconnectSyncJetonCourant: () => Promise<void>;
   /** Cinq `connect_powersync` simultanés (garde Rust, hors promesse JS). */
   connecterCinqFois: () => Promise<void>;
   compteursSynchro: () => Promise<{
@@ -256,6 +246,7 @@ export function createRecetteHooks(): RecetteHooks {
       }
     },
     async lireSqlite(sql, params = []) {
+      // Base fermée (connexion, verrou) : l'appel rejette avec `BaseFermee`, jamais une liste vide.
       const database = await getPowerSyncDatabase();
       return database.getAll(sql, params);
     },
@@ -279,42 +270,11 @@ export function createRecetteHooks(): RecetteHooks {
     },
     async reconnectSync() {
       const database = await getPowerSyncDatabase();
-      const accessToken = await assurerJetonAcces();
-      const instanceUrl = loadInstanceUrl();
-      if (accessToken === null || instanceUrl === null) {
-        throw new Error("session absente");
-      }
-      await connecterPowersync({
-        handle: database.rustHandle,
-        instanceUrl,
-        accessToken,
-      });
-    },
-    async reconnectSyncJetonCourant() {
-      const database = await getPowerSyncDatabase();
-      const accessToken = loadSessionTokens().accessToken;
-      const instanceUrl = loadInstanceUrl();
-      if (accessToken === null || accessToken === "" || instanceUrl === null) {
-        throw new Error("session absente");
-      }
-      await connecterPowersync({
-        handle: database.rustHandle,
-        instanceUrl,
-        accessToken,
-      });
+      await connecterPowersync(database.rustHandle);
     },
     async connecterCinqFois() {
       const database = await getPowerSyncDatabase();
-      const accessToken = await assurerJetonAcces();
-      const instanceUrl = loadInstanceUrl();
-      if (accessToken === null || instanceUrl === null) {
-        throw new Error("session absente");
-      }
-      const args = {
-        handle: database.rustHandle,
-        instanceUrl,
-        accessToken,
-      };
+      const args = { handle: database.rustHandle };
       await Promise.all([
         invoke("connect_powersync", args),
         invoke("connect_powersync", args),

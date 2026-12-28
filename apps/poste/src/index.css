@@ -5315,6 +5315,99 @@
     letter-spacing: -0.01em;
   }
 
+  /* Champ de mot de passe avec « Afficher » à droite, dans le champ. */
+  .champ-secret {
+    position: relative;
+  }
+
+  .champ-secret > .champ {
+    padding-right: 84px;
+  }
+
+  .champ-secret > .bouton {
+    position: absolute;
+    top: 50%;
+    right: var(--espace-1);
+    transform: translateY(-50%);
+  }
+
+  /* --- Confirmation (déconnexion, effacement) : au-dessus de tout, menus compris --- */
+  .dialogue-session {
+    z-index: 80;
+  }
+
+  .dialogue-session__titre {
+    margin: 0;
+    font-size: var(--font-size-section);
+    font-weight: 800;
+    line-height: 1.3;
+  }
+
+  .dialogue-session__texte {
+    display: flex;
+    flex-direction: column;
+    gap: var(--espace-3);
+    margin: var(--espace-3) 0 0;
+    font-size: var(--font-size-base);
+    line-height: 1.5;
+  }
+
+  .dialogue-session__texte > p {
+    margin: 0;
+  }
+
+  .dialogue-session .message-erreur {
+    margin: var(--espace-3) 0 0;
+  }
+
+  .dialogue-session__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--espace-2);
+    margin-top: var(--espace-5);
+  }
+
+  /* --- Comptes rendus de retour, en tête de l'espace de travail --- */
+  .annonces-poste {
+    display: flex;
+    flex-direction: column;
+    gap: var(--espace-2);
+    padding: 0 var(--gouttiere);
+  }
+
+  .annonces-poste:not(:empty) {
+    padding-block: var(--espace-2);
+  }
+
+  .annonces-poste__ligne {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--espace-3);
+  }
+
+  /* --- Documents que l'instance refuse (Réglages) --- */
+  .documents-refuses ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--espace-4);
+    margin-top: var(--espace-3);
+  }
+
+  .documents-refuses__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--espace-2);
+    margin-top: var(--espace-2);
+  }
+
+  .documents-refuses__actions .champ {
+    width: auto;
+    flex: 1 1 240px;
+  }
+
   .verifications {
     display: flex;
     flex-direction: column;

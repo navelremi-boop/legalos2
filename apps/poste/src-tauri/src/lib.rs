@@ -1,5 +1,6 @@
 // Feature `test-webdriver` : WebDriver embarqué réservé aux builds CI (§ 22-tauri).
 
+mod depot_stockage;
 mod document_cache;
 mod effacement;
 mod import_depot;
@@ -72,28 +73,27 @@ pub fn run() {
             powersync_connect::recette_remettre_compteurs_synchro,
             trousseau::assurer_repertoire_poste,
             trousseau::poste_isolation_id,
-            trousseau::keyring_store_refresh,
-            trousseau::keyring_has_refresh,
-            trousseau::keyring_clear_refresh,
-            jeton::rafraichir_acces,
             session::etat_session,
             session::ouvrir_session,
             session::verrouiller_session,
             session::deverrouiller_session,
             session::fermer_session,
-            session::renouveler_session,
+            session::rafraichir_acces,
             session::compter_non_envoyees,
             effacement::effacer_poste,
             effacement::accuser_base_fermee,
             document_cache::ecrire_cache_document,
             document_cache::telecharger_vers_cache,
             document_cache::marquer_document_scelle,
+            document_cache::noter_envoi_document,
             document_cache::documents_non_renvoyes,
             document_cache::fichiers_annexes,
             document_cache::chemin_cache_document,
             document_cache::lire_octets_cache,
             document_cache::ecrire_octets_cache,
-            document_cache::deposer_octets_url,
+            depot_stockage::deposer_octets_url,
+            depot_stockage::empreinte_document_cache,
+            depot_stockage::deposer_document_cache,
             document_cache::surveiller_cache_document,
             document_cache::arreter_surveillance_document,
             import_depot::fixer_limite_taille_document,

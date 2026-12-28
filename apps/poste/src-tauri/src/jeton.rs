@@ -1,30 +1,21 @@
-//! Renouvellement du jeton d'accès : le Rust lit lui-même le jeton de rafraîchissement dans le trousseau.
+//! Échanges d'authentification avec l'instance, et lecture des jetons. Le jeton de rafraîchissement et son adresse
+//! viennent de l'entrée du trousseau (`session.rs`), jamais de l'interface.
 
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::trousseau;
-
 const MARGE_EXP_SECS: u64 = 15;
 const DELAI_INSTANCE: Duration = Duration::from_secs(15);
+/// Silence toléré pendant un envoi : la durée totale n'est pas bornée, un message peut être long.
+const SILENCE_ENVOI: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EchecJeton {
-    Absent,
+    /// L'instance a répondu 401.
     Revoque,
     Transitoire,
-}
-
-impl EchecJeton {
-    pub fn message(self) -> &'static str {
-        match self {
-            Self::Absent => "jeton de rafraîchissement absent",
-            Self::Revoque => "jeton de rafraîchissement révoqué",
-            Self::Transitoire => "renouvellement du jeton impossible",
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -91,21 +82,30 @@ pub fn jeton_expire_bientot(jeton: &str, maintenant_secs: u64) -> bool {
     exp <= maintenant_secs.saturating_add(MARGE_EXP_SECS)
 }
 
-/// Client des échanges d'authentification. Aucune redirection n'est suivie : le jeton de rafraîchissement
+/// Client des échanges courts avec l'instance. Aucune redirection n'est suivie : le jeton de rafraîchissement
 /// est dans le corps, une réponse 307 ou 308 l'enverrait ailleurs.
-fn client_instance() -> Result<reqwest::Client, EchecJeton> {
+pub fn client_instance() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(DELAI_INSTANCE)
         .build()
-        .map_err(|_| EchecJeton::Transitoire)
+}
+
+/// Client de l'envoi des écritures. Aucune redirection n'est suivie : le corps porte les données du cabinet.
+pub fn client_envoi() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(DELAI_INSTANCE)
+        .read_timeout(SILENCE_ENVOI)
+        .build()
 }
 
 /// Demande un jeton d'accès à l'instance. Seul un 200 réussit, seul un 401 vaut refus : une panne, un portail
 /// captif ou une redirection sont transitoires.
 pub async fn demander_acces(instance: &str, refresh: &str) -> Result<String, EchecJeton> {
     let url = format!("{}/api/auth/rafraichir", instance.trim_end_matches('/'));
-    let reponse = client_instance()?
+    let reponse = client_instance()
+        .map_err(|_| EchecJeton::Transitoire)?
         .post(&url)
         .json(&serde_json::json!({ "refresh_token": refresh }))
         .send()
@@ -121,22 +121,6 @@ pub async fn demander_acces(instance: &str, refresh: &str) -> Result<String, Ech
         return Err(EchecJeton::Transitoire);
     }
     Ok(corps.access_token)
-}
-
-/// Lit le trousseau et demande un nouvel accès. Ne renvoie jamais le jeton de rafraîchissement.
-pub async fn rafraichir_depuis_trousseau(instance_url: &str) -> Result<String, EchecJeton> {
-    let refresh = trousseau::lire_refresh().map_err(|_| EchecJeton::Absent)?;
-    if refresh.is_empty() {
-        return Err(EchecJeton::Absent);
-    }
-    demander_acces(instance_url, &refresh).await
-}
-
-#[tauri::command]
-pub async fn rafraichir_acces(instance_url: String) -> Result<String, String> {
-    rafraichir_depuis_trousseau(&instance_url)
-        .await
-        .map_err(|e| e.message().to_string())
 }
 
 /// Jetons et instance locale des tests.

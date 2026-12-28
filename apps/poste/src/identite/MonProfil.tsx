@@ -5,8 +5,7 @@ import { lireProfilLocal } from "@/identite/lireMembres";
 import { enregistrerProfil, lireMonProfil } from "@/identite/profilApi";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { fr } from "@/lib/fr";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 
 type MonProfilProps = {
   instanceUrl: string;
@@ -38,7 +37,7 @@ export function MonProfil({ instanceUrl, horsLigne, profilFixe }: MonProfilProps
         }
         setErreur(lu.message);
       }
-      const moi = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+      const moi = utilisateurCourant();
       const local = moi === null ? null : await lireProfilLocal(moi).catch(() => null);
       if (!etat.annule && local !== null) setProfil(local);
     })();

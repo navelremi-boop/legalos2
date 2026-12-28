@@ -1,0 +1,123 @@
+import { listen } from "@tauri-apps/api/event";
+import { chronometreDuPoste } from "@/facturation/chronometre";
+import { DEFAULT_INSTANCE_URL } from "@/lib/auth/client";
+import {
+  accuserBaseFermee,
+  compterNonEnvoyees,
+  demanderOuverture,
+  deverrouillerSession,
+  effacerPoste,
+  fermerSession,
+  lireEtatSession,
+  listerAnnexes,
+  verrouillerSession,
+} from "@/lib/session/commandes";
+import { suivreEffacement } from "@/lib/session/effacementSuivi";
+import { ouvrirSession, type ResultatOuverture } from "@/lib/session/ouvrirSession";
+import {
+  loadLastInstanceUrl,
+  oublierJetonAcces,
+  purgerAnciennesCles,
+  saveAccessToken,
+  saveAccountEmail,
+  saveInstanceUrl,
+} from "@/lib/session/storage";
+import { definirCompte } from "@/lib/session/utilisateurCourant";
+import { creerControleurSession } from "@/session/controleurSession";
+import { cabinetLocalPresent } from "@/sync/cabinetCourant";
+import { arreterPowersync, connecterPowersync } from "@/sync/connecterSync";
+import { autoriserBase, closePowerSyncDatabase, getPowerSyncDatabase } from "@/sync/database";
+import { attendreOperations, operationsEnCours, viderEcritures } from "@/sync/ecrituresEnCours";
+
+/** Session du poste : le contrôleur, branché sur le Rust, la base et le stockage de la page. */
+
+const { effacer, memoirePerimee } = suivreEffacement(effacerPoste);
+
+function recharger(): void {
+  window.location.reload();
+}
+
+export const sessionDuPoste = creerControleurSession(
+  {
+    lireEtat: lireEtatSession,
+    verrouiller: verrouillerSession,
+    deverrouiller: deverrouillerSession,
+    fermer: fermerSession,
+    effacer,
+    accuserBaseFermee,
+    compterNonEnvoyees,
+    compterAnnexes: async () => (await listerAnnexes()).length,
+    autoriserBase,
+    fermerBase: closePowerSyncDatabase,
+    viderEcritures,
+    operationsEnCours,
+    attendreOperations,
+    baseSynchronisee: cabinetLocalPresent,
+    connecterSynchro: async () => {
+      const database = await getPowerSyncDatabase();
+      await connecterPowersync(database.rustHandle);
+    },
+    arreterSynchro: arreterPowersync,
+    definirCompte,
+    oublierJeton: oublierJetonAcces,
+    remettreChrono: chronometreDuPoste.remettreAZero,
+    memoriserInstance: saveInstanceUrl,
+    memoirePerimee,
+    recharger,
+    plusTard: (travail, delaiMs) => {
+      window.setTimeout(travail, delaiMs);
+    },
+  },
+  loadLastInstanceUrl() ?? DEFAULT_INSTANCE_URL,
+);
+
+/** Lit l'état et suit les événements du Rust jusqu'à l'appel de la fonction rendue. */
+export function demarrerSession(): () => void {
+  purgerAnciennesCles();
+  const ecoutes = [
+    // L'événement ne décide de rien : l'état est relu.
+    listen("session-revoquee", () => void sessionDuPoste.lire()),
+    listen<{ demande: number }>("fermer-base-demandee", (evenement) => {
+      void sessionDuPoste.fermetureDemandee(evenement.payload.demande);
+    }),
+  ];
+  // Les écoutes d'abord : aucun signal du Rust n'est manqué pendant la lecture. Hors de l'app, elles échouent.
+  void Promise.allSettled(ecoutes).then(() => sessionDuPoste.lire());
+  return () => {
+    for (const ecoute of ecoutes) {
+      void ecoute.then(
+        (arreter) => {
+          arreter();
+        },
+        () => undefined,
+      );
+    }
+  };
+}
+
+/** Suite d'une connexion acceptée par l'instance. En cas de refus, rien n'est rangé et la phrase est rendue. */
+export async function ouvrirSessionDuPoste(connexion: {
+  instance: string;
+  email: string;
+  jetonAcces: string;
+  jetonRefresh: string;
+  motDePasse: string;
+}): Promise<ResultatOuverture> {
+  const resultat = await ouvrirSession({
+    ouvrir: () => demanderOuverture(connexion.instance, connexion.jetonRefresh, connexion.motDePasse),
+    fermer: fermerSession,
+    annexes: listerAnnexes,
+    effacer,
+    ranger: () => {
+      saveInstanceUrl(connexion.instance);
+      saveAccountEmail(connexion.email);
+    },
+    memoirePerimee,
+    recharger,
+  });
+  if (resultat.ok && !resultat.rechargee) {
+    saveAccessToken(connexion.jetonAcces);
+    await sessionDuPoste.lire();
+  }
+  return resultat;
+}

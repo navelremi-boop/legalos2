@@ -1,30 +1,25 @@
 /**
- * Identifiant utilisateur porté par le jeton d’accès (`sub` du JWT).
- * Décodage local du payload uniquement — pas de vérification cryptographique
- * (le serveur reste la source d’autorité).
+ * Compte de la session ouverte sur ce poste, tel que le Rust le rend (`etat_session`) : seule source de l'utilisateur
+ * courant, en ligne comme hors ligne. Gardé en mémoire seulement ; vide quand aucune session n'est ouverte.
  */
-export function utilisateurIdDepuisJeton(jeton: string | null | undefined): string | null {
-  if (jeton === null || jeton === undefined || jeton.trim() === "") {
-    return null;
-  }
-  const segment = jeton.split(".")[1];
-  if (segment === undefined || segment === "") {
-    return null;
-  }
-  try {
-    const b64 = segment.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-    const json = atob(padded);
-    const corps = JSON.parse(json) as unknown;
-    if (corps === null || typeof corps !== "object" || !("sub" in corps)) {
-      return null;
-    }
-    const sub = corps.sub;
-    if (typeof sub === "string" && sub.trim() !== "") {
-      return sub.trim();
-    }
-    return null;
-  } catch {
-    return null;
-  }
+export type CompteSession = {
+  /** Adresse rangée au trousseau avec le jeton. */
+  instance: string;
+  cabinetId: string;
+  utilisateurId: string;
+};
+
+let compte: CompteSession | null = null;
+
+export function definirCompte(suivant: CompteSession | null): void {
+  compte = suivant;
+}
+
+export function compteDeLaSession(): CompteSession | null {
+  return compte;
+}
+
+/** Identifiant de l'utilisateur de la session ; `null` sans session : aucune écriture ne doit alors être attribuée. */
+export function utilisateurCourant(): string | null {
+  return compte?.utilisateurId ?? null;
 }

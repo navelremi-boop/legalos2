@@ -85,12 +85,20 @@ function decoderJwt(jeton) {
 function controlesSource() {
   const lib = readFileSync(join(racine, "apps/poste/src-tauri/src/lib.rs"), "utf8");
   if (lib.includes("keyring_read_refresh")) fail("keyring_read_refresh est encore une commande exposée");
-  if (!lib.includes("jeton::rafraichir_acces")) fail("rafraichir_acces absent du gestionnaire Tauri");
+  if (!lib.includes("session::rafraichir_acces")) fail("rafraichir_acces absent du gestionnaire Tauri");
+  if (/keyring_\w+/.test(lib)) fail("une commande keyring_* est encore exposée");
   const trousseau = readFileSync(join(racine, "apps/poste/src-tauri/src/trousseau.rs"), "utf8");
   if (/#\[tauri::command\][\s\S]{0,80}fn keyring_read_refresh/.test(trousseau)) {
     fail("keyring_read_refresh est encore annotée comme commande");
   }
-  if (!trousseau.includes("pub fn lire_refresh")) fail("lire_refresh interne absente");
+  if (/fn (keyring_\w+|lire_refresh)/.test(trousseau)) fail("l'ancienne entrée du trousseau est encore lue");
+  // Le jeton de rafraîchissement ne part que vers l'adresse rangée avec lui : aucune des deux commandes n'en reçoit.
+  const session = readFileSync(join(racine, "apps/poste/src-tauri/src/session.rs"), "utf8");
+  const parametres = (source, commande) =>
+    source.match(new RegExp(`pub async fn ${commande}(?:<[^>]*>)?\\(([\\s\\S]*?)\\) ->`, "u"))?.[1] ?? fail(`${commande} introuvable`);
+  if (!/^\s*app: AppHandle\s*$/u.test(parametres(session, "rafraichir_acces"))) {
+    fail("rafraichir_acces prend autre chose que l'application");
+  }
   const js = readFileSync(join(racine, "apps/poste/src/lib/session/rafraichir.ts"), "utf8");
   if (js.includes("keyring_read_refresh") || js.includes("refresh_token")) {
     fail("l'interface lit encore le jeton de rafraîchissement");
@@ -98,6 +106,12 @@ function controlesSource() {
   if (!js.includes("rafraichir_acces")) fail("l'interface n'appelle pas rafraichir_acces");
   const connecteur = readFileSync(join(racine, "apps/poste/src-tauri/src/powersync_connect.rs"), "utf8");
   if (!connecteur.includes("jeton_pour_envoi")) fail("le connecteur ne renouvelle pas le jeton");
+  if (/instance|url|token|jeton/iu.test(parametres(connecteur, "connect_powersync"))) {
+    fail("connect_powersync prend encore une adresse ou un jeton");
+  }
+  if (connecteur.split("#[cfg(test)]")[0].includes("reqwest::Client::new(")) {
+    fail("un envoi de la file suit encore les redirections");
+  }
   const debutRefus = connecteur.indexOf("fn est_refus_definitif");
   const finRefus = connecteur.indexOf("fn message_refus");
   if (debutRefus < 0 || finRefus < 0 || finRefus <= debutRefus) {

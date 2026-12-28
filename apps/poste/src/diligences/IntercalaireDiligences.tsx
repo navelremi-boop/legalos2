@@ -22,6 +22,7 @@ import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { propositionTemps } from "@/messagerie/tempsMail";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
@@ -286,6 +287,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
       prixUnitaireCentimes: prixCentimes,
       description,
       origine: "saisie",
+      intervenantId: utilisateurCourant(),
     });
     if (!resultat.ok) {
       setMessage(resultat.message);
@@ -664,6 +666,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                                 prixUnitaireCentimes: typeTemps.prix_defaut_centimes,
                                 description: p.libelle,
                                 origine: "mail",
+                                intervenantId: utilisateurCourant(),
                               });
                               if (!r.ok) {
                                 setMessage(r.message);

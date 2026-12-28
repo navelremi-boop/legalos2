@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { stockageNavigateur } from "@/messagerie/cacheRedaction";
 import {
   ecrireJournal,
@@ -18,7 +17,7 @@ export function useJournalMails(): {
   noterReglement: (messageId: string) => void;
 } {
   const [journal, setJournal] = useState<JournalMails | null>(() =>
-    lireJournal(stockageNavigateur(), utilisateurIdDepuisJeton(loadSessionTokens().accessToken)),
+    lireJournal(stockageNavigateur(), utilisateurCourant()),
   );
   const courant = useRef(journal);
 

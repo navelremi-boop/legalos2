@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Schema } from "@/api/contrat";
 import { apiUrl } from "@/lib/auth/client";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
 import { loadInstanceUrl } from "@/lib/session/storage";
+import { erreurDeDepot, marquerScelle, VersionRefusee } from "@/documents/referencesDocuments";
+import { messageErreurHttp } from "@/messagerie/erreursHttp";
 import type { GenreModele } from "@/modeles/fusionDocx";
 
 /** Identifiants UUID du cache local des modèles (le cache n'accepte qu'un UUID). */
@@ -139,128 +142,109 @@ export async function lireModeleDistant(genre: GenreModele): Promise<Uint8Array 
 export type LienDepotDocument = {
   url: string;
   entetes: Record<string, string>;
-  /** `false` si le document existait déjà (409) : pas de PUT à refaire. */
+  /** `false` si l'instance a déjà le contenu de la version 1 (409) : elle n'attend que le scellement, ou l'a fait. */
   depotRequis: boolean;
 };
 
-/**
- * Crée le document et renvoie l'URL de dépôt présignée (sans envoyer les octets).
- * Une coupure réseau lève `DepotDiffere`.
- */
+export const ETAPE_CREATION = "création du document";
+const DELAI_PREPARATION_MS = 20_000;
+/** L'instance relit le fichier et en extrait le texte avant de répondre. */
+const DELAI_SCELLEMENT_MS = 120_000;
+
+/** Coupure, délai dépassé ou réponse passagère : `DepotDiffere`. Refus que l'instance répétera : `VersionRefusee`. */
+async function appelerInstance(etape: string, chemin: string, corps: object, delaiMs: number): Promise<Response> {
+  const { jeton, base } = await session();
+  let reponse: Response;
+  try {
+    reponse = await fetch(apiUrl(base, chemin), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${jeton}`,
+        accept: "application/json",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(corps),
+      signal: AbortSignal.timeout(delaiMs),
+    });
+  } catch {
+    throw new DepotDiffere();
+  }
+  if (reponse.ok) return reponse;
+  const json = await lireReponse(reponse).catch(() => null);
+  const refus = new VersionRefusee(etape, reponse.status, messageErreurHttp(reponse.status, json));
+  if (refus.definitive) throw refus;
+  throw new DepotDiffere();
+}
+
+/** Le corps d'une réponse coupée en route ne se lit pas : l'issue est inconnue, à reprendre. */
+async function corpsRecu(reponse: Response): Promise<unknown> {
+  try {
+    return await lireReponse(reponse);
+  } catch {
+    throw new DepotDiffere();
+  }
+}
+
+/** Crée le document et rend l'URL où déposer sa version 1. */
 export async function preparerDocumentVersement(
   documentId: string,
   dossierId: string,
   nom: string,
-  repertoireId: string | null = null,
-  cleIdempotence = `fusion:${documentId}`,
+  repertoireId: string | null,
 ): Promise<LienDepotDocument> {
-  const { jeton, base } = await session();
-  const entetes = {
-    authorization: `Bearer ${jeton}`,
-    accept: "application/json",
-    "content-type": "application/json",
-  };
   let preparation: Response;
   try {
-    preparation = await fetch(apiUrl(base, "/documents"), {
-      method: "POST",
-      headers: entetes,
-      body: JSON.stringify({
+    preparation = await appelerInstance(
+      ETAPE_CREATION,
+      "/documents",
+      {
         id: documentId,
         dossier_id: dossierId,
         nom,
-        idempotence_cle: cleIdempotence,
+        idempotence_cle: `fusion:${documentId}`,
         repertoire_id: repertoireId,
-      }),
-    });
-  } catch {
-    throw new DepotDiffere();
-  }
-  if (preparation.ok) {
-    const depot = (await lireReponse(preparation)) as DepotLien;
-    const url = exigerLien(depot);
-    const entetesDepot: Record<string, string> = {};
-    for (const [cle, valeur] of Object.entries(depot.entetes ?? {})) {
-      if (typeof valeur === "string") entetesDepot[cle] = valeur;
+      },
+      DELAI_PREPARATION_MS,
+    );
+  } catch (erreur) {
+    if (erreur instanceof VersionRefusee && erreur.statut === 409) {
+      return { url: "", entetes: {}, depotRequis: false };
     }
-    return { url, entetes: entetesDepot, depotRequis: true };
+    throw erreur;
   }
-  if (preparation.status >= 500) {
-    throw new DepotDiffere();
-  }
-  if (preparation.status === 409) {
-    return { url: "", entetes: {}, depotRequis: false };
-  }
-  const corps = await lireReponse(preparation).catch(() => null);
-  const message =
-    corps !== null &&
-    typeof corps === "object" &&
-    typeof (corps as { message?: unknown }).message === "string"
-      ? (corps as { message: string }).message.trim()
-      : "";
-  throw new Error(message !== "" ? message : "création du document refusée");
+  const depot = (await corpsRecu(preparation)) as DepotLien;
+  return { url: exigerLien(depot), entetes: depot.entetes ?? {}, depotRequis: true };
 }
 
-/** Scelle la version 1 avec l'empreinte calculée hors webview (Rust) ou côté File. */
-export async function scellerDocumentVersion(
+/** Dépose le fichier du cache, s'il a encore cette empreinte. Ses octets ne passent pas par l'interface. */
+export async function deposerDocumentCache(
   documentId: string,
   empreinte: string,
-  cleIdempotence = `fusion:${documentId}`,
+  lien: { url: string; entetes: Record<string, string> },
 ): Promise<void> {
-  const { jeton, base } = await session();
-  const entetes = {
-    authorization: `Bearer ${jeton}`,
-    accept: "application/json",
-    "content-type": "application/json",
-  };
-  let sceau: Response;
   try {
-    sceau = await fetch(apiUrl(base, `/documents/${documentId}/versions/1/sceller`), {
-      method: "POST",
-      headers: entetes,
-      body: JSON.stringify({
-        empreinte,
-        idempotence_cle: `${cleIdempotence}:sceau`,
-      }),
+    await invoke("deposer_document_cache", {
+      documentId,
+      empreinte,
+      url: lien.url,
+      entetes: lien.entetes,
     });
-  } catch {
-    throw new DepotDiffere();
-  }
-  if (!sceau.ok) {
-    if (sceau.status >= 500) throw new DepotDiffere();
-    const corps = await lireReponse(sceau).catch(() => null);
-    const message =
-      corps !== null &&
-      typeof corps === "object" &&
-      typeof (corps as { message?: unknown }).message === "string"
-        ? (corps as { message: string }).message.trim()
-        : "";
-    throw new Error(message !== "" ? message : "scellement du document refusé");
+  } catch (erreur) {
+    throw erreurDeDepot(erreur);
   }
 }
 
 /**
- * Crée le document versionné (version 1 scellée). Une coupure réseau lève `DepotDiffere`
- * sans rien confirmer : l'appelant garde le fichier en cache et réessaie.
+ * Scelle la version 1. Si elle l'est déjà, l'instance rend celle qu'elle a, sans regarder `empreinte` : c'est cette
+ * réponse qui fait référence, pour qu'un fichier modifié depuis reste à renvoyer.
  */
-export async function verserDocument(
-  documentId: string,
-  dossierId: string,
-  nom: string,
-  octets: Uint8Array,
-  empreinte: string,
-  repertoireId: string | null = null,
-  cleIdempotence = `fusion:${documentId}`,
-): Promise<void> {
-  const lien = await preparerDocumentVersement(
-    documentId,
-    dossierId,
-    nom,
-    repertoireId,
-    cleIdempotence,
+export async function scellerDocumentVersion(documentId: string, empreinte: string): Promise<void> {
+  const sceau = await appelerInstance(
+    "scellement",
+    `/documents/${documentId}/versions/1/sceller`,
+    { empreinte, idempotence_cle: `fusion:${documentId}:sceau` },
+    DELAI_SCELLEMENT_MS,
   );
-  if (lien.depotRequis) {
-    await deposer(lien.url, octets, lien.entetes);
-  }
-  await scellerDocumentVersion(documentId, empreinte, cleIdempotence);
+  const scellee = (await corpsRecu(sceau)) as Schema<"VersionScellee">;
+  await marquerScelle(documentId, scellee.empreinte, scellee.numero);
 }

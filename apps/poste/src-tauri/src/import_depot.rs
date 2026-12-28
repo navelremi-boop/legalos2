@@ -9,10 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewEvent};
 
-use crate::document_cache::{
-    client_stockage, ecrire_cache_document_interne, origine_stockage_instance,
-    url_origine_autorisee, verifier_entetes, SurveillanceDocuments,
-};
+use crate::document_cache::{ecrire_cache_document_interne, SurveillanceDocuments};
+use crate::references::empreinte;
 
 /// Profondeur maximale d'une arborescence importée (racine glissée = niveau 1).
 pub const IMPORT_PROFONDEUR_MAX: usize = 32;
@@ -166,43 +164,34 @@ pub fn abandonner_depot(etat: State<'_, EtatDepots>, identifiant: String) -> Res
     Ok(())
 }
 
-/// Plan d'envoi d'un fichier du dépôt vers le stockage (URL présignée).
+/// Fichier du dépôt à ranger dans le cache, sous l'identifiant de son futur document.
 /// Les clés IPC arrivent déjà en snake_case (conversion camelCase → snake_case de Tauri).
 #[derive(Clone, Debug, Deserialize)]
 pub struct PlanFichierDepot {
     /// Chemin relatif dans le dépôt (clé d'entrée fichier).
     pub relatif: String,
-    pub url: String,
-    #[serde(default)]
-    pub entetes: HashMap<String, String>,
     pub document_id: String,
     pub nom_fichier: String,
 }
 
-/// Résultat d'un fichier versé (empreinte pour le scellement côté interface).
-#[derive(Clone, Debug, Serialize)]
-pub struct ResultatFichierDepot {
-    pub relatif: String,
-    pub document_id: String,
+/// Fichier du dépôt présent dans le cache.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FichierRange {
     pub empreinte: String,
-    pub taille: u64,
     pub chemin_cache: String,
 }
 
-/// Chaque envoi ne vise que l'origine du stockage de l'instance, avec la liste fermée d'en-têtes.
-fn verifier_plans(plans: &[PlanFichierDepot], origine: &str) -> Result<(), String> {
-    for plan in plans.iter().filter(|p| !p.url.is_empty()) {
-        verifier_entetes(&plan.entetes)?;
-        url_origine_autorisee(&plan.url, origine)?;
-    }
-    Ok(())
+/// Issue d'un fichier du dépôt : un échec ne fait pas oublier les fichiers déjà rangés.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ResultatFichierDepot {
+    pub document_id: String,
+    pub range: Option<FichierRange>,
+    pub erreur: Option<String>,
 }
 
-/// Consomme le dépôt, refuse les fichiers trop gros **avant toute lecture**, puis envoie
-/// chaque plan vers le stockage sans faire passer les octets par l'IPC de l'interface.
-///
-/// Reste documenté : PUT réellement en flux (`Body::wrap_stream`) pour ne pas tenir tout
-/// le fichier en RAM côté Rust ; aujourd'hui lecture + PUT hors webview, sans IPC octets.
+/// Consomme le dépôt, refuse les fichiers trop gros **avant toute lecture**, puis range chaque fichier dans le cache sans
+/// faire passer ses octets par l'IPC. Aucun envoi ici : l'interface met d'abord tous les fichiers en attente, puis les
+/// verse un par un (`depot_stockage::deposer_document_cache`).
 #[tauri::command]
 pub async fn importer_depot(
     app: AppHandle,
@@ -245,11 +234,6 @@ pub async fn importer_depot(
         }
     }
 
-    // Origine et en-têtes de tous les plans, avant la première lecture de fichier.
-    if plans.iter().any(|p| !p.url.is_empty()) {
-        verifier_plans(&plans, &origine_stockage_instance(&app).await?)?;
-    }
-
     let mut resultats = Vec::with_capacity(plans.len());
     for plan in plans {
         let entree = fichiers.get(&plan.relatif).ok_or_else(|| {
@@ -258,44 +242,51 @@ pub async fn importer_depot(
                 plan.relatif
             )
         })?;
-        let chemin = entree.chemin.clone();
-        let nom = entree.nom.clone();
-
-        // Hors webview : empreinte + cache (lecture bornée), PUT en flux depuis le fichier.
-        let chemin_hash = chemin.clone();
-        let nom_hash = nom.clone();
-        let octets = tokio::task::spawn_blocking(move || std::fs::read(&chemin_hash))
+        let source = entree.clone();
+        let lue = tokio::task::spawn_blocking(move || lire_fichier(&source, limite))
             .await
-            .map_err(|err| format!("lecture interrompue : {err}"))?
-            .map_err(|err| format!("lecture de « {nom_hash} » : {err}"))?;
-
-        let taille = octets.len() as u64;
-        if taille > limite {
-            return Err(message_depasse_limite(&nom, limite));
-        }
-        let empreinte = empreinte_sha256(&octets);
-
-        if !plan.url.is_empty() {
-            deposer_fichier_url_en_flux(&plan.url, &chemin, taille, plan.entetes.clone()).await?;
-        }
-
-        let chemin_cache = ecrire_cache_document_interne(
-            &app,
-            cache.inner(),
-            plan.document_id.clone(),
-            plan.nom_fichier.clone(),
-            &octets,
-        )?;
-
-        resultats.push(ResultatFichierDepot {
-            relatif: plan.relatif,
-            document_id: plan.document_id,
-            empreinte,
-            taille,
-            chemin_cache,
+            .map_err(|err| format!("lecture interrompue : {err}"))?;
+        let issue = lue.and_then(|octets| {
+            let chemin_cache = ecrire_cache_document_interne(
+                &app,
+                cache.inner(),
+                plan.document_id.clone(),
+                plan.nom_fichier,
+                &octets,
+            )?;
+            Ok(FichierRange {
+                empreinte: empreinte(&octets),
+                chemin_cache,
+            })
         });
+        resultats.push(resultat_fichier(plan.document_id, issue));
     }
     Ok(resultats)
+}
+
+fn resultat_fichier(
+    document_id: String,
+    issue: Result<FichierRange, String>,
+) -> ResultatFichierDepot {
+    let (range, erreur) = match issue {
+        Ok(range) => (Some(range), None),
+        Err(erreur) => (None, Some(erreur)),
+    };
+    ResultatFichierDepot {
+        document_id,
+        range,
+        erreur,
+    }
+}
+
+/// Lit un fichier du dépôt. Sa taille est relue : il a pu grossir depuis le contrôle des métadonnées.
+fn lire_fichier(entree: &EntreeInterne, limite: u64) -> Result<Vec<u8>, String> {
+    let octets = std::fs::read(&entree.chemin)
+        .map_err(|err| format!("lecture de « {} » : {err}", entree.nom))?;
+    if octets.len() as u64 > limite {
+        return Err(message_depasse_limite(&entree.nom, limite));
+    }
+    Ok(octets)
 }
 
 fn message_depasse_limite(nom: &str, limite: u64) -> String {
@@ -323,39 +314,6 @@ fn format_taille_fr(octets: u64) -> String {
         let frac = mio_x10 % 10;
         format!("{entier},{frac} Mio")
     }
-}
-
-fn empreinte_sha256(octets: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(octets);
-    digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Envoie le fichier vers l'URL présignée en flux (sans charger le corps dans le body Vec).
-async fn deposer_fichier_url_en_flux(
-    url: &str,
-    chemin: &std::path::Path,
-    taille: u64,
-    entetes: HashMap<String, String>,
-) -> Result<(), String> {
-    use tokio_util::io::ReaderStream;
-
-    let fichier = tokio::fs::File::open(chemin)
-        .await
-        .map_err(|err| format!("ouverture pour dépôt : {err}"))?;
-    let body = reqwest::Body::wrap_stream(ReaderStream::new(fichier));
-    let mut req = client_stockage()?
-        .put(url)
-        .header(reqwest::header::CONTENT_LENGTH, taille)
-        .body(body);
-    for (cle, valeur) in entetes {
-        req = req.header(cle, valeur);
-    }
-    let reponse = req.send().await.map_err(|err| format!("dépôt : {err}"))?;
-    if !reponse.status().is_success() {
-        return Err(format!("dépôt HTTP {}", reponse.status()));
-    }
-    Ok(())
 }
 
 fn nom_entree(path: &Path) -> Result<String, String> {
@@ -718,99 +676,23 @@ mod tests {
         let _ = fs::remove_dir_all(&racine);
     }
 
-    /// Faux serveur HTTP : répond `reponse` à la première requête, puis signale qu'il l'a reçue.
-    fn serveur_unique(reponse: String) -> (String, std::sync::mpsc::Receiver<()>) {
-        use std::io::Read;
-        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").expect("écoute");
-        let origine = format!("http://{}", ecoute.local_addr().expect("adresse"));
-        let (emetteur, recepteur) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let Ok((mut flux, _)) = ecoute.accept() else {
-                return;
-            };
-            let mut tampon = [0u8; 4096];
-            let _ = flux.read(&mut tampon);
-            let _ = flux.write_all(reponse.as_bytes());
-            let _ = emetteur.send(());
-        });
-        (origine, recepteur)
-    }
-
-    fn plan(url: &str, entete: Option<&str>) -> PlanFichierDepot {
-        PlanFichierDepot {
-            relatif: "a.txt".to_owned(),
-            url: url.to_owned(),
-            entetes: entete
-                .map(|nom| HashMap::from([(nom.to_owned(), "x".to_owned())]))
-                .unwrap_or_default(),
-            document_id: "00000000-0000-4000-8000-000000000001".to_owned(),
-            nom_fichier: "a.txt".to_owned(),
-        }
-    }
-
+    /// Un fichier disparu ou trop gros au moment de la lecture n'emporte que lui-même.
     #[test]
-    fn plans_de_l_origine_du_stockage_acceptes() {
-        let origine = "https://stockage.exemple.test";
-        let plans = [
-            plan(
-                "https://stockage.exemple.test/seau/objet?X-Amz-Signature=a",
-                Some("x-amz-meta-a"),
-            ),
-            plan("", None),
-        ];
-        assert!(verifier_plans(&plans, origine).is_ok());
-    }
-
-    #[test]
-    fn plan_vers_une_autre_origine_refuse() {
-        let origine = "https://stockage.exemple.test";
-        for url in [
-            "https://ailleurs.exemple.test/objet",
-            "http://stockage.exemple.test/objet",
-            "https://stockage.exemple.test@ailleurs.exemple.test/objet",
-            "file:///C:/Windows/win.ini",
-        ] {
-            // Le premier plan est bon : un seul mauvais plan refuse tout l'import.
-            let plans = [
-                plan("https://stockage.exemple.test/ok", None),
-                plan(url, None),
-            ];
-            assert!(verifier_plans(&plans, origine).is_err(), "{url}");
-        }
-    }
-
-    #[test]
-    fn en_tete_hors_liste_refuse() {
-        let origine = "https://stockage.exemple.test";
-        for entete in ["authorization", "cookie", "host"] {
-            let plans = [plan("https://stockage.exemple.test/objet", Some(entete))];
-            assert!(verifier_plans(&plans, origine).is_err(), "{entete}");
-        }
-    }
-
-    #[tokio::test]
-    async fn depot_ne_suit_pas_une_redirection() {
-        let racine = dossier_temp("redir");
-        let fichier = racine.join("a.txt");
-        fs::write(&fichier, b"contenu fictif").expect("write");
-        let ok = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-        let (ailleurs, recu_ailleurs) = serveur_unique(ok.to_owned());
-        let (stockage, _) = serveur_unique(format!(
-            "HTTP/1.1 302 Found\r\nlocation: {ailleurs}/vol\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-        ));
-        let resultat =
-            deposer_fichier_url_en_flux(&format!("{stockage}/objet"), &fichier, 14, HashMap::new())
-                .await;
-        assert!(
-            resultat.is_err(),
-            "la redirection doit faire échouer le dépôt"
-        );
-        assert!(
-            recu_ailleurs
-                .recv_timeout(std::time::Duration::from_millis(500))
-                .is_err(),
-            "une autre origine a reçu la requête"
-        );
+    fn un_fichier_illisible_est_nomme_sans_arreter_les_autres() {
+        let racine = dossier_temp("lecture");
+        let present = racine.join("a.txt");
+        let perdu = racine.join("b.txt");
+        fs::write(&present, b"abc").expect("write");
+        fs::write(&perdu, b"abc").expect("write");
+        let entrees = parcourir_chemins(&[present, perdu.clone()]).expect("parcours");
+        fs::remove_file(&perdu).expect("retrait");
+        assert_eq!(lire_fichier(&entrees[0], 3), Ok(b"abc".to_vec()));
+        let trop_gros = lire_fichier(&entrees[0], 2).expect_err("limite");
+        assert!(trop_gros.contains("a.txt"), "{trop_gros}");
+        let absent = lire_fichier(&entrees[1], 3).expect_err("absent");
+        assert!(absent.contains("b.txt"), "{absent}");
+        let issue = resultat_fichier("d".to_owned(), Err(absent.clone()));
+        assert_eq!((issue.range, issue.erreur), (None, Some(absent)));
         let _ = fs::remove_dir_all(&racine);
     }
 }

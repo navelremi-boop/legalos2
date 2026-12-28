@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures_lite::future::Boxed;
 use futures_lite::StreamExt;
 use powersync::error::PowerSyncError;
 use powersync::{
@@ -11,17 +12,38 @@ use powersync::{
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_powersync::PowerSyncExt;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 
-use crate::jeton::{self, EchecJeton};
+use crate::jeton::{self, client_envoi};
+use crate::session::{self, Refus};
+
+type Renouveler = Arc<dyn Fn() -> Boxed<Result<String, Refus>> + Send + Sync>;
 
 #[derive(Clone)]
 struct SessionSync {
+    /// Adresse rangée au trousseau avec le jeton, jamais reçue de l'interface.
     instance_url: String,
+    /// Vide jusqu'au premier renouvellement.
     access_token: String,
-    revoquee: Arc<dyn Fn() + Send + Sync>,
+    renouveler: Renouveler,
+    /// Prévient l'interface que la session n'existe plus.
+    fermee: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Refus de connecter la synchro : code de session, ou message du SDK.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum EchecConnexion {
+    Session(Refus),
+    Synchro(String),
+}
+
+impl From<Refus> for EchecConnexion {
+    fn from(refus: Refus) -> Self {
+        Self::Session(refus)
+    }
 }
 
 #[derive(Debug)]
@@ -98,38 +120,52 @@ async fn arreter_interne(inner: &mut InterieurSynchro) {
     }
 }
 
+/// Prend le verrou de la synchro, puis lit la session. Une fermeture ou un verrouillage qui l'a précédé est vu : la
+/// synchro ne peut pas repartir derrière eux.
+async fn verrouiller_puis_lire<T, F: std::future::Future<Output = Result<T, Refus>>>(
+    etat: &EtatSynchro,
+    lire: impl FnOnce() -> F,
+) -> Result<(AsyncMutexGuard<'_, InterieurSynchro>, T), Refus> {
+    let inner = etat.inner.lock().await;
+    let lue = lire().await?;
+    Ok((inner, lue))
+}
+
+/// Connecte la base ouverte par l'interface. L'adresse et le jeton viennent du trousseau ; rien n'est envoyé ni reçu
+/// si la session n'est pas active ou n'est pas celle du compte de la base.
 #[tauri::command]
 pub async fn connect_powersync<R: Runtime>(
     app: AppHandle<R>,
     etat: State<'_, EtatSynchro>,
     handle: usize,
-    instance_url: String,
-    access_token: String,
-) -> tauri_plugin_powersync::Result<()> {
+) -> Result<(), EchecConnexion> {
+    let (mut inner, instance_url) =
+        verrouiller_puis_lire(etat.inner(), || session::instance_du_poste(&app)).await?;
     if let Some(origine) = app.try_state::<crate::document_cache::OrigineStockage>() {
         origine.fixer_instance(&instance_url);
     }
-    let mut inner = etat.inner.lock().await;
     if let Some(actif) = inner.actif.as_ref() {
         if actif.handle == handle {
             if let Ok(mut session) = actif.session.lock() {
                 session.instance_url = instance_url;
-                session.access_token = access_token;
             }
             return Ok(());
         }
         arreter_interne(&mut inner).await;
     }
     let ps = app.powersync();
-    let database = ps.database_from_javascript_handle(handle)?;
-    let app_evt = app.clone();
-    let revoquee: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        let _ = app_evt.emit("session-revoquee", ());
-    });
+    let database = ps
+        .database_from_javascript_handle(handle)
+        .map_err(|err| EchecConnexion::Synchro(err.to_string()))?;
+    let (app_jeton, app_fermee) = (app.clone(), app.clone());
     let session = Arc::new(Mutex::new(SessionSync {
         instance_url,
-        access_token,
-        revoquee: Arc::clone(&revoquee),
+        access_token: String::new(),
+        renouveler: Arc::new(move || {
+            let app = app_jeton.clone();
+            Box::pin(async move { session::renouveler_du_poste(&app).await })
+        }),
+        fermee: Arc::new(move || session::signaler_session_fermee(&app_fermee)),
     }));
     database
         .connect(SyncOptions::new(CabinetConnector {
@@ -223,16 +259,15 @@ async fn jeton_pour_envoi(
     session: &Arc<Mutex<SessionSync>>,
     forcer: bool,
 ) -> Result<(String, String), PowerSyncError> {
-    let (url, token, revoquee) = {
-        let session = session
-            .lock()
-            .map_err(|_| upload_err("session sync verrouillée"))?;
-        (
-            session.instance_url.clone(),
-            session.access_token.clone(),
-            Arc::clone(&session.revoquee),
-        )
-    };
+    let SessionSync {
+        instance_url: url,
+        access_token: token,
+        renouveler,
+        fermee,
+    } = session
+        .lock()
+        .map_err(|_| upload_err("session sync verrouillée"))?
+        .clone();
     let maintenant = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -240,18 +275,22 @@ async fn jeton_pour_envoi(
     if !forcer && !token.is_empty() && !jeton::jeton_expire_bientot(&token, maintenant) {
         return Ok((url, token));
     }
-    match jeton::rafraichir_depuis_trousseau(&url).await {
+    match renouveler().await {
         Ok(neuf) => {
             if let Ok(mut session) = session.lock() {
                 session.access_token = neuf.clone();
             }
             Ok((url, neuf))
         }
-        Err(EchecJeton::Revoque) | Err(EchecJeton::Absent) => {
-            revoquee();
-            Err(upload_err(EchecJeton::Revoque.message()))
+        Err(refus) => {
+            if matches!(refus, Refus::JetonRefuse | Refus::SessionFermee) {
+                fermee();
+            }
+            // La file reste intacte : le SDK réessaie, ou l'interface arrête la synchro.
+            Err(upload_err(format!(
+                "renouvellement du jeton impossible ({refus:?})"
+            )))
         }
-        Err(EchecJeton::Transitoire) => Err(upload_err(EchecJeton::Transitoire.message())),
     }
 }
 
@@ -1005,7 +1044,7 @@ async fn envoyer_http_post(
     for tentative in 0..2 {
         let (instance_url, token) = jeton_pour_envoi(session, tentative == 1).await?;
         let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
-        let client = reqwest::Client::new();
+        let client = client_envoi()?;
         let response = client
             .post(&url)
             .bearer_auth(token)
@@ -1210,7 +1249,7 @@ async fn envoyer_http(
     for tentative in 0..2 {
         let (instance_url, token) = jeton_pour_envoi(session, tentative == 1).await?;
         let url = format!("{}{chemin}", instance_url.trim_end_matches('/'));
-        let client = reqwest::Client::new();
+        let client = client_envoi()?;
         let request = match operation {
             "PATCH" => client.patch(&url),
             // PUT local → POST création côté API (idempotence_cle).
@@ -1434,7 +1473,146 @@ async fn appliquer_revision_locale(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jeton::essais::{jeton_de, Instance};
+    use crate::lieux::essais::Dossier;
+    use crate::non_envoyees::essais::base_du_sdk;
     use serde_json::json;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Session de la synchro sans jeton : `reponse` est rendue à chaque renouvellement.
+    struct Banc {
+        session: Arc<Mutex<SessionSync>>,
+        renouvellements: Arc<AtomicU32>,
+        fermetures: Arc<AtomicU32>,
+    }
+
+    impl Banc {
+        fn nouveau(instance_url: &str, reponse: Result<String, Refus>) -> Self {
+            let renouvellements = Arc::new(AtomicU32::new(0));
+            let fermetures = Arc::new(AtomicU32::new(0));
+            let (compte, signale) = (Arc::clone(&renouvellements), Arc::clone(&fermetures));
+            let session = SessionSync {
+                instance_url: instance_url.to_owned(),
+                access_token: String::new(),
+                renouveler: Arc::new(move || {
+                    compte.fetch_add(1, Ordering::SeqCst);
+                    let reponse = reponse.clone();
+                    Box::pin(async move { reponse })
+                }),
+                fermee: Arc::new(move || {
+                    signale.fetch_add(1, Ordering::SeqCst);
+                }),
+            };
+            Self {
+                session: Arc::new(Mutex::new(session)),
+                renouvellements,
+                fermetures,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn le_jeton_est_renouvele_une_fois_puis_reutilise() {
+        let acces = jeton_de("cab", "util", "a");
+        let banc = Banc::nouveau("http://instance.example", Ok(acces.clone()));
+        for _ in 0..2 {
+            let (url, jeton) = jeton_pour_envoi(&banc.session, false).await.expect("jeton");
+            assert_eq!((url.as_str(), &jeton), ("http://instance.example", &acces));
+        }
+        assert_eq!(banc.renouvellements.load(Ordering::SeqCst), 1);
+        jeton_pour_envoi(&banc.session, true).await.expect("jeton");
+        assert_eq!(banc.renouvellements.load(Ordering::SeqCst), 2);
+        assert_eq!(banc.fermetures.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn seule_une_session_disparue_est_signalee() {
+        for (refus, signale) in [
+            (Refus::JetonRefuse, 1),
+            (Refus::SessionFermee, 1),
+            (Refus::SessionVerrouillee, 0),
+            (Refus::Indisponible, 0),
+            (Refus::Trousseau, 0),
+        ] {
+            let banc = Banc::nouveau("http://instance.example", Err(refus));
+            assert!(jeton_pour_envoi(&banc.session, false).await.is_err());
+            assert_eq!(banc.fermetures.load(Ordering::SeqCst), signale, "{refus:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn l_envoi_de_la_file_ne_suit_aucune_redirection() {
+        let dossier = Dossier::nouveau();
+        let base = base_du_sdk(&dossier.lieux("a").base(), &[]);
+        for statut in [
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+            "302 Found",
+        ] {
+            let ailleurs = Instance::repondant("200 OK", "", "{}");
+            let entete = format!("location: {}/vol\r\n", ailleurs.adresse);
+            let instance = Instance::repondant(statut, &entete, "");
+            let banc = Banc::nouveau(&instance.adresse, Ok(jeton_de("cab", "util", "a")));
+            let corps = json!({ "nom": "Dossier fictif" });
+            for operation in ["PATCH", "PUT", "DELETE", OPERATION_PUT_API] {
+                let envoi = envoyer_http(
+                    &banc.session,
+                    &base,
+                    "dossiers",
+                    "id",
+                    operation,
+                    "/api/dossiers/id",
+                    &corps,
+                );
+                assert!(envoi.await.is_err(), "{statut} {operation}");
+            }
+            let corbeille = envoyer_http_post(
+                &banc.session,
+                &base,
+                "documents",
+                "id",
+                "CORBEILLE",
+                "/api/documents/id/corbeille",
+                &corps,
+            );
+            assert!(corbeille.await.is_err(), "{statut}");
+            let recues = instance.recues();
+            assert_eq!(recues.len(), 5, "{statut}");
+            assert!(recues.iter().all(|r| r.contains("Dossier fictif")));
+            assert!(ailleurs.recues().is_empty(), "{statut} : écriture partie");
+        }
+    }
+
+    /// Une fermeture qui tient le verrou de la synchro finit d'abord : la session est lue après elle.
+    #[tokio::test]
+    async fn la_session_est_lue_apres_la_prise_du_verrou() {
+        let etat = EtatSynchro::default();
+        let lectures = AtomicU32::new(0);
+        let fermeture = etat.inner.lock().await;
+        let mut connexion = Box::pin(verrouiller_puis_lire(&etat, || async {
+            lectures.fetch_add(1, Ordering::SeqCst);
+            Err::<(), _>(Refus::SessionFermee)
+        }));
+        let delai = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(delai, &mut connexion).await.is_err());
+        assert_eq!(lectures.load(Ordering::SeqCst), 0, "lue trop tôt");
+        drop(fermeture);
+        assert_eq!(connexion.await.err(), Some(Refus::SessionFermee));
+        assert_eq!(lectures.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn un_refus_de_session_garde_son_code() {
+        let code = |echec: EchecConnexion| serde_json::to_value(echec).expect("json");
+        assert_eq!(
+            code(Refus::SessionVerrouillee.into()),
+            json!("session_verrouillee")
+        );
+        assert_eq!(
+            code(EchecConnexion::Synchro("poignée".into())),
+            json!("poignée")
+        );
+    }
 
     #[test]
     fn ressource_par_table() {

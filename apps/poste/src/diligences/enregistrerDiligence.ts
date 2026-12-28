@@ -7,6 +7,7 @@ import {
   htRemiseCentimes,
   htTempsCentimes,
 } from "@/diligences/calculs";
+import { MESSAGE_SANS_UTILISATEUR } from "@/facturation/ecrireTemps";
 
 export type BaseDiligence = Pick<CommonPowerSyncDatabase, "getAll" | "writeTransaction" | "execute">;
 
@@ -22,7 +23,8 @@ export type SaisieDiligence = {
   diligenceId?: string;
   /** Lien optionnel vers une ligne `temps_saisis` (reprise / miroir J8). */
   tempsId?: string | null;
-  intervenantId?: string | null;
+  /** L'utilisateur de la session (`utilisateurCourant`). Sans lui, la saisie est refusée. */
+  intervenantId: string | null;
   maintenant?: Date;
 };
 
@@ -84,15 +86,9 @@ export async function enregistrerDiligence(
     return { ok: false, message: "Quantité ou prix invalides pour ce type." };
   }
 
-  let intervenantId = saisie.intervenantId ?? null;
+  const { intervenantId } = saisie;
   if (intervenantId === null || intervenantId === "") {
-    const utilisateurs = await base.getAll<{ id: string }>(
-      "SELECT id FROM utilisateurs WHERE actif = 1 LIMIT 1",
-    );
-    intervenantId = utilisateurs[0]?.id ?? null;
-  }
-  if (intervenantId === null || intervenantId === "") {
-    return { ok: false, message: "Aucun intervenant synchronisé." };
+    return { ok: false, message: MESSAGE_SANS_UTILISATEUR };
   }
 
   const diligenceId = saisie.diligenceId ?? crypto.randomUUID();

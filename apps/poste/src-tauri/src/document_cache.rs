@@ -10,6 +10,8 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::depot_stockage;
+use crate::jeton::client_instance;
 use crate::lieux::{ecrire_provisoire, LieuxPoste};
 use crate::references::{self, DocumentNonRenvoye, FichierAnnexe, Reference};
 use crate::session::hors_effacement;
@@ -21,6 +23,8 @@ pub struct SurveillanceDocuments {
     watchers: Mutex<HashMap<String, RecommendedWatcher>>,
     /// Vrai pendant et après un effacement : plus aucune écriture dans le cache jusqu'à la prochaine session.
     suspendu: Mutex<bool>,
+    /// Documents surveillés au moment de la suspension, à reprendre si les données reviennent en place.
+    a_reprendre: Mutex<Vec<String>>,
 }
 
 impl SurveillanceDocuments {
@@ -33,22 +37,48 @@ impl SurveillanceDocuments {
         Ok(garde)
     }
 
-    /// Attend l'écriture en cours, refuse les suivantes et lâche les fichiers. Rend les documents surveillés.
-    pub fn suspendre(&self) -> Vec<String> {
+    /// Attend l'écriture en cours, refuse les suivantes et lâche les fichiers. Les documents surveillés sont retenus.
+    pub fn suspendre(&self) {
         *self.suspendu.lock().unwrap_or_else(PoisonError::into_inner) = true;
         let mut watchers = self.watchers.lock().unwrap_or_else(PoisonError::into_inner);
-        watchers.drain().map(|(id, _)| id).collect()
+        self.a_reprendre()
+            .extend(watchers.drain().map(|(id, _)| id));
     }
 
-    pub fn autoriser(&self) {
-        *self.suspendu.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    /// Les données sont effacées : il n'y a plus de document à reprendre.
+    pub fn oublier_documents(&self) {
+        self.a_reprendre().clear();
+    }
+
+    /// Lève la suspension et rend les documents à surveiller de nouveau. `None` si rien n'était suspendu.
+    fn lever_suspension(&self) -> Option<Vec<String>> {
+        let mut suspendu = self.suspendu.lock().unwrap_or_else(PoisonError::into_inner);
+        if !std::mem::take(&mut *suspendu) {
+            return None;
+        }
+        Some(std::mem::take(&mut *self.a_reprendre()))
+    }
+
+    fn a_reprendre(&self) -> MutexGuard<'_, Vec<String>> {
+        self.a_reprendre
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Après un effacement refusé : repose les surveillances et signale les documents enregistrés entre-temps.
-pub fn reprendre_surveillances(app: &AppHandle, documents: &[String]) -> Result<(), String> {
+/// Rouvre le cache suspendu par un effacement refusé : les écritures sont de nouveau admises et les documents surveillés.
+/// Sans suspension, ne fait rien.
+pub fn rouvrir_cache(app: &AppHandle) -> Result<(), String> {
+    const MESSAGE: &str = "Rouvrez vos documents depuis LEGAL OS : leurs prochains enregistrements ne seraient pas envoyés.";
+    match app.state::<SurveillanceDocuments>().lever_suspension() {
+        None => Ok(()),
+        Some(documents) => reprendre_surveillances(app, &documents).map_err(|_| MESSAGE.to_owned()),
+    }
+}
+
+/// Repose les surveillances et signale les documents enregistrés entre-temps.
+fn reprendre_surveillances(app: &AppHandle, documents: &[String]) -> Result<(), String> {
     let state = app.state::<SurveillanceDocuments>();
-    state.autoriser();
     let lieux = LieuxPoste::depuis_app(app)?;
     let mut echec = Ok(());
     for id in documents {
@@ -209,7 +239,10 @@ pub fn chemin_document_calcule(
     verifier_sous_cache(racine, &candidat)
 }
 
-fn fichier_existant_du_document(lieux: &LieuxPoste, document_id: &str) -> Result<PathBuf, String> {
+pub(crate) fn fichier_existant_du_document(
+    lieux: &LieuxPoste,
+    document_id: &str,
+) -> Result<PathBuf, String> {
     let racine = lieux.cache_documents();
     verifier_sous_cache(&racine, &racine.join(uuid_document(document_id)?))?;
     let chemin = references::fichier_courant(lieux, document_id)?
@@ -431,15 +464,6 @@ pub fn url_origine_autorisee(url: &str, origine_stockage: &str) -> Result<(), St
     Ok(())
 }
 
-/// Client des échanges avec le stockage. L'origine est vérifiée avant l'appel ; aucune redirection n'est
-/// suivie, sinon le stockage pourrait envoyer le fichier, ou le faire venir, d'une autre origine.
-pub(crate) fn client_stockage() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|err| format!("client du stockage : {err}"))
-}
-
 pub fn entete_autorise(nom: &str) -> bool {
     let n = nom.trim().to_ascii_lowercase();
     n == "content-type" || n == "content-md5" || n.starts_with("x-amz-")
@@ -454,7 +478,8 @@ pub fn verifier_entetes(entetes: &HashMap<String, String>) -> Result<(), String>
     Ok(())
 }
 
-async fn origine_stockage_connectee(app: &AppHandle) -> Result<String, String> {
+/// Origine du stockage annoncée par l'instance connectée.
+pub(crate) async fn origine_stockage_connectee(app: &AppHandle) -> Result<String, String> {
     let etat = app.state::<OrigineStockage>();
     if let Some(origine) = etat.stockage() {
         return Ok(origine);
@@ -462,8 +487,18 @@ async fn origine_stockage_connectee(app: &AppHandle) -> Result<String, String> {
     let instance = etat
         .instance()
         .ok_or_else(|| "instance non connectée".to_owned())?;
+    let origine = demander_origine_stockage(&instance).await?;
+    etat.fixer_stockage(origine.clone());
+    Ok(origine)
+}
+
+/// Les documents partent vers l'origine rendue ici : aucune redirection n'est suivie, seule l'instance peut la dire.
+async fn demander_origine_stockage(instance: &str) -> Result<String, String> {
     let url = format!("{instance}/health");
-    let reponse = reqwest::get(&url)
+    let reponse = client_instance()
+        .map_err(|err| format!("santé instance : {err}"))?
+        .get(&url)
+        .send()
         .await
         .map_err(|err| format!("santé instance : {err}"))?;
     if !reponse.status().is_success() {
@@ -473,14 +508,12 @@ async fn origine_stockage_connectee(app: &AppHandle) -> Result<String, String> {
         .json()
         .await
         .map_err(|err| format!("santé instance : {err}"))?;
-    let origine = corps
+    corps
         .get("stockage_origine")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "origine du stockage absente".to_owned())?
-        .to_owned();
-    etat.fixer_stockage(origine.clone());
-    Ok(origine)
+        .map(str::to_owned)
+        .ok_or_else(|| "origine du stockage absente".to_owned())
 }
 
 pub fn ecrire_cache_document_interne(
@@ -526,19 +559,7 @@ pub async fn telecharger_vers_cache(
     nom_fichier_cache(&nom_fichier)?;
     let origine = origine_stockage_connectee(&app).await?;
     url_origine_autorisee(&url, &origine)?;
-    let reponse = client_stockage()?
-        .get(&url)
-        .send()
-        .await
-        .map_err(|err| format!("téléchargement : {err}"))?;
-    if !reponse.status().is_success() {
-        return Err(format!("téléchargement HTTP {}", reponse.status()));
-    }
-    let octets = reponse
-        .bytes()
-        .await
-        .map_err(|err| format!("lecture corps : {err}"))?
-        .to_vec();
+    let octets = depot_stockage::telecharger(&url).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let chemin = ranger_document(
             &LieuxPoste::depuis_app(&app)?,
@@ -572,12 +593,42 @@ pub async fn marquer_document_scelle(
     .map_err(|err| err.to_string())?
 }
 
-/// Documents du cache dont l'instance n'a pas le contenu, pour les renvoyer à l'ouverture de la coque.
+/// À appeler entre la préparation d'une version et le dépôt de son contenu.
 #[tauri::command]
-pub async fn documents_non_renvoyes(app: AppHandle) -> Result<Vec<DocumentNonRenvoye>, String> {
-    hors_effacement(move || references::non_renvoyes(&LieuxPoste::depuis_app(&app)?))
-        .await
-        .map_err(|_| "lecture du cache interrompue".to_owned())?
+pub async fn noter_envoi_document(
+    app: AppHandle,
+    document_id: String,
+    empreinte: String,
+    numero: i64,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<SurveillanceDocuments>();
+        let _garde = state.ecriture()?;
+        let lieux = LieuxPoste::depuis_app(&app)?;
+        references::noter_envoi(&lieux, &document_id, &empreinte, numero)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Documents du cache dont l'instance n'a pas le contenu, pour les renvoyer. `document_id` limite la lecture à un
+/// document : un enregistrement dans l'éditeur ne fait pas relire tout le cache.
+#[tauri::command]
+pub async fn documents_non_renvoyes(
+    app: AppHandle,
+    document_id: Option<String>,
+) -> Result<Vec<DocumentNonRenvoye>, String> {
+    hors_effacement(move || {
+        let lieux = LieuxPoste::depuis_app(&app)?;
+        match document_id {
+            Some(id) => {
+                references::non_renvoye(&lieux, &id).map(|trouve| trouve.into_iter().collect())
+            }
+            None => references::non_renvoyes(&lieux),
+        }
+    })
+    .await
+    .map_err(|_| "lecture du cache interrompue".to_owned())?
 }
 
 /// Fichiers mis par l'utilisateur à côté des documents du cache. `compter_non_envoyees` ne les compte pas, mais
@@ -617,33 +668,6 @@ pub fn ecrire_octets_cache(
     let _garde = state.ecriture()?;
     let chemin = fichier_existant_du_document(&LieuxPoste::depuis_app(&app)?, &document_id)?;
     std::fs::write(&chemin, octets).map_err(|err| err.to_string())
-}
-
-/// Dépôt S3 / Garage hors webview (évite le CORS sur l'endpoint public).
-#[tauri::command]
-pub async fn deposer_octets_url(
-    app: AppHandle,
-    url: String,
-    octets: Vec<u8>,
-    entetes: HashMap<String, String>,
-) -> Result<(), String> {
-    verifier_entetes(&entetes)?;
-    let origine = origine_stockage_connectee(&app).await?;
-    url_origine_autorisee(&url, &origine)?;
-    let mut req = client_stockage()?.put(&url).body(octets);
-    for (cle, valeur) in entetes {
-        req = req.header(cle, valeur);
-    }
-    let reponse = req.send().await.map_err(|err| format!("dépôt : {err}"))?;
-    if !reponse.status().is_success() {
-        return Err(format!("dépôt HTTP {}", reponse.status()));
-    }
-    Ok(())
-}
-
-/// Origine du stockage annoncée par l'instance connectée.
-pub(crate) async fn origine_stockage_instance(app: &AppHandle) -> Result<String, String> {
-    origine_stockage_connectee(app).await
 }
 
 #[tauri::command]
@@ -736,9 +760,10 @@ pub fn arreter_surveillance_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jeton::essais::Instance;
     use crate::lieux::essais::{ecrire, Dossier};
     use crate::non_envoyees::essais::base_du_sdk;
-    use crate::references::{empreinte, non_renvoyes};
+    use crate::references::{empreinte, non_renvoye, non_renvoyes};
     use std::fs;
 
     const UUID_OK: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -811,6 +836,38 @@ mod tests {
         non_renvoyes(lieux).expect("comptage").len()
     }
 
+    /// L'origine annoncée dit où partent les documents : une redirection ne la donne pas.
+    #[tokio::test]
+    async fn l_origine_du_stockage_ne_vient_que_de_l_instance() {
+        let corps = r#"{"stockage_origine":"https://stockage.example"}"#;
+        let ailleurs = Instance::repondant("200 OK", "", corps);
+        let entete = format!("location: {}/health\r\n", ailleurs.adresse);
+        let instance = Instance::repondant("307 Temporary Redirect", &entete, "");
+        assert!(demander_origine_stockage(&instance.adresse).await.is_err());
+        assert!(ailleurs.recues().is_empty());
+        assert_eq!(
+            demander_origine_stockage(&ailleurs.adresse).await,
+            Ok("https://stockage.example".to_owned())
+        );
+    }
+
+    #[test]
+    fn un_seul_document_se_juge_comme_dans_la_liste() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("a");
+        assert_eq!(non_renvoye(&lieux, UUID_OK), Ok(None), "absent du cache");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        assert_eq!(non_renvoye(&lieux, UUID_OK), Ok(None));
+        ecrire(&chemin, b"v1 et ma modification");
+        let trouve = non_renvoye(&lieux, UUID_OK).expect("lecture");
+        assert!(trouve.is_some());
+        assert_eq!(
+            trouve.into_iter().collect::<Vec<_>>(),
+            non_renvoyes(&lieux).expect("liste")
+        );
+        assert!(non_renvoye(&lieux, "pas-un-uuid").is_err());
+    }
+
     #[test]
     fn un_document_telecharge_est_a_jour_et_se_remplace() {
         let dossier = Dossier::nouveau();
@@ -870,6 +927,57 @@ mod tests {
         ecrire(&chemin, b"v3");
         references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v2"), Some(2)).expect("marque");
         assert_eq!(nombre_non_renvoyes(&lieux), 1);
+    }
+
+    /// Réponse au scellement de la v1 reçue après l'envoi de la v2 : la base du prochain envoi reste la v2.
+    #[test]
+    fn une_reponse_tardive_ne_ramene_pas_a_une_version_anterieure() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Poste);
+        ecrire(&chemin, b"v2");
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v2"), Some(2)).expect("v2");
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v1"), Some(1)).expect("tardive");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        ecrire(&chemin, b"v3");
+        let attente = non_renvoyes(&lieux).expect("comptage");
+        assert_eq!(attente[0].base_numero, Some(2));
+    }
+
+    /// Document produit ici, dont l'instance a scellé le contenu d'origine, puis modifié : la modification part en v2.
+    #[test]
+    fn un_import_modifie_avant_la_reponse_reste_a_renvoyer_depuis_la_v1() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"import", Provenance::Poste);
+        ecrire(&chemin, b"import et ma modification");
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"import"), Some(1)).expect("v1");
+        let attente = non_renvoyes(&lieux).expect("comptage");
+        assert_eq!(attente.len(), 1);
+        assert_eq!(attente[0].base_numero, Some(1));
+        assert_eq!(contenu(&chemin), b"import et ma modification");
+    }
+
+    #[test]
+    fn une_version_preparee_est_retenue_jusqu_au_scellement() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let v2 = empreinte(b"v2");
+        assert!(references::noter_envoi(&lieux, UUID_OK, &v2, 2).is_err());
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v1"), Some(1)).expect("v1");
+        ecrire(&chemin, b"v2");
+        let envoi = || non_renvoyes(&lieux).expect("comptage")[0].envoi.clone();
+        assert_eq!(envoi(), None);
+        references::noter_envoi(&lieux, UUID_OK, &v2, 2).expect("préparation");
+        ecrire(&chemin, b"v3");
+        let prepare = envoi().expect("version préparée");
+        assert_eq!(
+            (prepare.numero, prepare.empreinte.as_str()),
+            (2, v2.as_str())
+        );
+        references::marquer_scelle(&lieux, UUID_OK, &v2, Some(2)).expect("v2");
+        assert_eq!(envoi(), None);
     }
 
     /// Interface actuelle : elle ne marque pas le scellement, la base synchronisée le prouve.
@@ -1264,8 +1372,34 @@ mod tests {
             assert_eq!(refus, Err(CACHE_SUSPENDU.to_owned()));
         }
         assert!(!lieux.donnees_presentes());
-        etat.autoriser();
+        // Remise en place incomplète, puis achevée par une reprise : le cache se rouvre une seule fois.
+        assert_eq!(etat.lever_suspension(), Some(Vec::new()));
+        assert_eq!(etat.lever_suspension(), None);
         ranger_document(&lieux, &etat, UUID_OK, "n.txt", b"x", Provenance::Poste).expect("rétabli");
+    }
+
+    #[test]
+    fn la_suspension_retient_les_documents_surveilles() {
+        let etat = SurveillanceDocuments::default();
+        assert_eq!(etat.lever_suspension(), None, "rien n'est suspendu");
+        let surveiller = || {
+            let muet = RecommendedWatcher::new(|_| {}, notify::Config::default());
+            let mut watchers = etat.watchers.lock().expect("surveillances");
+            watchers.insert(UUID_OK.to_owned(), muet.expect("surveillance"));
+        };
+        surveiller();
+        etat.suspendre();
+        // Un second essai d'effacement, refusé lui aussi, ne les perd pas.
+        etat.suspendre();
+        assert_eq!(etat.lever_suspension(), Some(vec![UUID_OK.to_owned()]));
+        surveiller();
+        etat.suspendre();
+        etat.oublier_documents();
+        assert_eq!(
+            etat.lever_suspension(),
+            Some(Vec::new()),
+            "données effacées"
+        );
     }
 
     #[test]
@@ -1286,48 +1420,5 @@ mod tests {
         let mut entetes = HashMap::new();
         entetes.insert("Authorization".into(), "Bearer x".into());
         assert!(verifier_entetes(&entetes).is_err());
-    }
-
-    /// Faux serveur HTTP : répond `reponse` à la première requête, puis signale qu'il l'a reçue.
-    fn serveur_unique(reponse: String) -> (String, std::sync::mpsc::Receiver<()>) {
-        use std::io::{Read, Write};
-        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").expect("écoute");
-        let origine = format!("http://{}", ecoute.local_addr().expect("adresse"));
-        let (emetteur, recepteur) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let Ok((mut flux, _)) = ecoute.accept() else {
-                return;
-            };
-            let mut tampon = [0u8; 4096];
-            let _ = flux.read(&mut tampon);
-            let _ = flux.write_all(reponse.as_bytes());
-            let _ = emetteur.send(());
-        });
-        (origine, recepteur)
-    }
-
-    #[tokio::test]
-    async fn le_client_du_stockage_ne_suit_aucune_redirection() {
-        let ok = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-        for methode in [reqwest::Method::GET, reqwest::Method::PUT] {
-            let (ailleurs, recu_ailleurs) = serveur_unique(ok.to_owned());
-            let (stockage, _) = serveur_unique(format!(
-                "HTTP/1.1 307 Temporary Redirect\r\nlocation: {ailleurs}/vol\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-            ));
-            let reponse = client_stockage()
-                .expect("client")
-                .request(methode.clone(), format!("{stockage}/objet"))
-                .body(b"contenu fictif".to_vec())
-                .send()
-                .await
-                .expect("réponse");
-            assert_eq!(reponse.status().as_u16(), 307, "{methode}");
-            assert!(
-                recu_ailleurs
-                    .recv_timeout(std::time::Duration::from_millis(500))
-                    .is_err(),
-                "{methode} : une autre origine a reçu la requête"
-            );
-        }
     }
 }

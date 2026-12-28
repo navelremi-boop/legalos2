@@ -1,14 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
 import { destinationParRegle } from "@/documents/destinationModele";
-import { lireAttente, memoriserAttente, oublierAttente, type DepotEnAttente } from "@/modeles/attenteDepot";
 import { champsAnnuaireFusion } from "@/modeles/champsFusionAnnuaire";
 import { champsCapitalFusion } from "@/modeles/champsFusionCapital";
 import { champsInstancesFusion } from "@/modeles/champsFusionInstances";
 import { lireCapitalLocal } from "@/contacts/lireCapital";
 import { aujourdhuiParis } from "@/lib/jourParis";
 import { chargerClasseur, nomLibreAvecSuffixe } from "@/documents/classeurDonnees";
-import { DepotDiffere, empreinteSha256, verserDocument } from "@/modeles/depotCabinet";
+import { mettreEnAttente, verserEnAttente } from "@/documents/versement";
+import { empreinteSha256 } from "@/modeles/depotCabinet";
 import {
   balisesResiduelles,
   fusionnerDocx,
@@ -25,6 +25,8 @@ export type ResultatFusion = {
   stylesIdentiques: boolean;
   balisesResiduelles: number;
   enAttente: boolean;
+  /** Cause du refus de l'instance ; le document reste sur le poste. */
+  refus: string | null;
 };
 
 const NOMS: Record<GenreModele, string> = {
@@ -132,46 +134,6 @@ async function donneesDossier(dossierId: string): Promise<{
   };
 }
 
-async function verserOuDifferer(
-  stock: Storage,
-  entree: DepotEnAttente,
-  octets: Uint8Array,
-): Promise<boolean> {
-  try {
-    await verserDocument(
-      entree.documentId,
-      entree.dossierId,
-      entree.nom,
-      octets,
-      entree.empreinte,
-      entree.repertoireId ?? null,
-    );
-    oublierAttente(stock, entree.documentId);
-    return false;
-  } catch (erreur) {
-    if (!(erreur instanceof DepotDiffere)) throw erreur;
-    memoriserAttente(stock, entree);
-    return true;
-  }
-}
-
-/** Reprend les documents déjà fusionnés dont le versement a été coupé. */
-export async function reprendreDepots(stock: Storage = localStorage): Promise<number> {
-  let repris = 0;
-  for (const entree of lireAttente(stock)) {
-    let octets: Uint8Array;
-    try {
-      const lus = await invoke<number[]>("lire_octets_cache", { documentId: entree.documentId });
-      octets = Uint8Array.from(lus);
-    } catch {
-      continue;
-    }
-    const differe = await verserOuDifferer(stock, entree, octets);
-    if (!differe) repris += 1;
-  }
-  return repris;
-}
-
 /** Produit le document sur le poste. Le versement au dossier versionné attend le réseau, sans rien perdre. */
 export async function produireDocument(
   dossierId: string,
@@ -194,16 +156,14 @@ export async function produireDocument(
     nomFichier: nom,
     octets: Array.from(octets),
   });
-  const enAttente = await verserOuDifferer(
-    stock,
-    { documentId, dossierId, nom, empreinte, chemin, repertoireId },
-    octets,
-  );
+  mettreEnAttente({ documentId, dossierId, nom, empreinte, chemin, repertoireId }, stock);
+  const issue = await verserEnAttente(documentId, stock);
   return {
     documentId,
     nom,
     stylesIdentiques: stylesIdentiques(modele, octets),
     balisesResiduelles: balisesResiduelles(octets),
-    enAttente,
+    enAttente: issue.etat !== "verse",
+    refus: issue.etat === "refuse" ? issue.cause : null,
   };
 }

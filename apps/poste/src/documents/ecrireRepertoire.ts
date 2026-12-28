@@ -1,8 +1,8 @@
 import type { CorpsRequete, Recu } from "@/api/contrat";
 import { apiUrl } from "@/lib/auth/client";
 import { assurerJetonAcces } from "@/lib/session/rafraichir";
-import { loadInstanceUrl, loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { loadInstanceUrl } from "@/lib/session/storage";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
 import { validerNomClasseur } from "@/documents/classeurLogique";
 import {
@@ -230,7 +230,7 @@ export async function mettreEnCorbeille(cible: CibleCorbeille): Promise<Resultat
     return mettreEnCorbeilleLocal({
       kind: cible.kind,
       id: cible.id,
-      auteurId: utilisateurIdDepuisJeton(loadSessionTokens().accessToken),
+      auteurId: utilisateurCourant(),
     });
   }
   const corps: CorpsRequete<"CorbeilleRequest"> = {
@@ -246,7 +246,7 @@ export async function mettreEnCorbeille(cible: CibleCorbeille): Promise<Resultat
     return mettreEnCorbeilleLocal({
       kind: cible.kind,
       id: cible.id,
-      auteurId: utilisateurIdDepuisJeton(loadSessionTokens().accessToken),
+      auteurId: utilisateurCourant(),
     });
   }
   return resultat;

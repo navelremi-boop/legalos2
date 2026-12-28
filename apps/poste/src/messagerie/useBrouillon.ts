@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import {
   ecrireBrouillonSurServeur,
   envoyerBrouillon,
@@ -34,7 +33,10 @@ import {
   type PieceBrouillon,
 } from "@/messagerie/piecesRedaction";
 import type { RemplacementEditeur } from "@/messagerie/EditeurMessage";
+import { conduireEnvoi } from "@/messagerie/envoiMessage";
+import { annoncesDuPoste } from "@/session/annonces";
 import { getPowerSyncDatabase } from "@/sync/database";
+import { avantFermeture } from "@/sync/ecrituresEnCours";
 
 /**
  * Cycle de vie d'un message en cours de rédaction : enregistrement automatique dans la base locale (donc hors
@@ -119,6 +121,13 @@ export function useBrouillon(entree: EntreeBrouillon): RetourBrouillon {
   const minuterie = useRef<number | null>(null);
   const file = useRef<Promise<void>>(Promise.resolve());
   const ferme = useRef(false);
+  const monte = useRef(false);
+  useEffect(() => {
+    monte.current = true;
+    return () => {
+      monte.current = false;
+    };
+  }, []);
   const operationsPieces = useRef(0);
   const tenirPieces = useRef(false);
   const piecesServeurRef = useRef(piecesServeur);
@@ -152,11 +161,10 @@ export function useBrouillon(entree: EntreeBrouillon): RetourBrouillon {
         }
         try {
           const base = await getPowerSyncDatabase();
-          const jeton = loadSessionTokens().accessToken;
           const resultat = await enregistrerBrouillon(base, {
             etat: courant,
             precedent: precedentRef.current,
-            auteurId: utilisateurIdDepuisJeton(jeton),
+            auteurId: utilisateurCourant(),
             maintenant: new Date(),
           });
           precedentRef.current = champsEcrits(courant);
@@ -233,16 +241,19 @@ export function useBrouillon(entree: EntreeBrouillon): RetourBrouillon {
     [modifier, montrer],
   );
 
-  // À la fermeture du volet (autre mail, autre écran), ce qui est en attente est écrit tout de suite.
-  useEffect(() => {
-    return () => {
-      if (minuterie.current !== null) {
-        window.clearTimeout(minuterie.current);
-        minuterie.current = null;
-      }
-      void vider(false);
-    };
-  }, [vider]);
+  // Ce qui est en attente est écrit tout de suite à la fermeture du volet (autre mail, autre écran), et avant que la
+  // base ne se ferme (verrou, déconnexion, effacement), qui attend cette écriture.
+  useEffect(
+    () =>
+      avantFermeture(() => {
+        if (minuterie.current !== null) {
+          window.clearTimeout(minuterie.current);
+          minuterie.current = null;
+        }
+        return vider(false);
+      }),
+    [vider],
+  );
 
   // Surveillance : le brouillon est « visible sur vos autres appareils » quand la file d'envoi du poste est vide.
   useEffect(() => {
@@ -423,34 +434,38 @@ export function useBrouillon(entree: EntreeBrouillon): RetourBrouillon {
       return;
     }
     setEnvoiEnCours(true);
-    void (async () => {
-      try {
-        if (minuterie.current !== null) {
-          window.clearTimeout(minuterie.current);
-          minuterie.current = null;
-        }
-        await vider(true);
-        const base = await getPowerSyncDatabase();
+    if (minuterie.current !== null) {
+      window.clearTimeout(minuterie.current);
+      minuterie.current = null;
+    }
+    const { id, objet } = etatRef.current;
+    void conduireEnvoi({
+      objet,
+      etapes: {
+        enregistrer: () => vider(true),
         // Les écritures du poste partent avant l'envoi : un envoi qui précède une écriture la ferait refuser.
-        await attendreFileVide(base, DELAI_FILE_VIDE_MS);
-        const impossible = await assurerSurServeur();
-        if (impossible !== null) {
-          setErreur(impossible);
-          return;
-        }
-        const resultat = await envoyerBrouillon(instanceUrl, etatRef.current.id);
-        if (!resultat.ok) {
-          setErreur(resultat.statut === 0 ? "Le serveur est injoignable : l'envoi se fait en ligne. Le brouillon est conservé." : resultat.message);
-          return;
-        }
-        ferme.current = true;
-        // La file d'envoi mène le message jusqu'à « copie dans Envoyés confirmée » ; l'écran suit son état dans le rail.
-        void traiterEnvoi(instanceUrl, resultat.valeur.id);
-        onEnvoye();
-      } finally {
-        setEnvoiEnCours(false);
-      }
-    })();
+        attendreFile: async () => attendreFileVide(await getPowerSyncDatabase(), DELAI_FILE_VIDE_MS),
+        assurerSurServeur,
+        envoyer: async () => {
+          const resultat = await envoyerBrouillon(instanceUrl, id);
+          if (!resultat.ok) {
+            return resultat.statut === 0
+              ? "Le serveur est injoignable : l'envoi se fait en ligne. Le brouillon est conservé."
+              : resultat.message;
+          }
+          ferme.current = true;
+          // La file d'envoi mène le message jusqu'à « copie dans Envoyés confirmée » ; l'écran suit son état dans le rail.
+          void traiterEnvoi(instanceUrl, resultat.valeur.id);
+          return null;
+        },
+      },
+      ecranPresent: () => monte.current,
+      afficher: setErreur,
+      annoncer: annoncesDuPoste.ajouter,
+    }).then((echec) => {
+      setEnvoiEnCours(false);
+      if (echec === null) onEnvoye();
+    });
   }, [assurerSurServeur, hors, instanceUrl, onEnvoye, vider]);
 
   const supprimer = useCallback(() => {

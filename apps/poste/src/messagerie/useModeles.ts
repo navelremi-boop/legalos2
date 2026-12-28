@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { listerModeles } from "@/messagerie/apiRedactionCabinet";
 import { lireCache, majCache, stockageNavigateur } from "@/messagerie/cacheRedaction";
 import type { ModeleMessage } from "@/messagerie/corpsRedaction";
@@ -18,13 +17,13 @@ export type ModelesDisponibles = {
 
 /** Copie des modèles pour le poste, après une lecture ou une modification réussie. */
 export function memoriserModeles(modeles: readonly ModeleMessage[]): void {
-  const utilisateurId = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+  const utilisateurId = utilisateurCourant();
   majCache(stockageNavigateur(), utilisateurId, (cache) => ({ ...cache, modeles: [...modeles] }));
 }
 
 export function useModeles(instanceUrl: string, actif: boolean): ModelesDisponibles {
   const [etat, setEtat] = useState<ModelesDisponibles>(() => {
-    const utilisateurId = utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+    const utilisateurId = utilisateurCourant();
     const copie = actif ? lireCache(stockageNavigateur(), utilisateurId) : null;
     return { modeles: copie?.modeles ?? [], enLigne: true };
   });

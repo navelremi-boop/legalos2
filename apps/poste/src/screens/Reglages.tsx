@@ -1,3 +1,4 @@
+import { DocumentsNonEnvoyes } from "@/documents/DocumentsNonEnvoyes";
 import { useEffect, useRef, useState } from "react";
 import { choisirDensite, lireDensite, type Densite } from "@/coque/densite";
 import { BarreActions } from "@/coque/BarreActions";
@@ -17,7 +18,6 @@ import {
   type ApercuReference,
 } from "@/lib/referenceCabinet";
 import { MESSAGE_CABINET_INCONNU } from "@/lib/session/cabinetCourant";
-import { clearSession } from "@/lib/session/storage";
 import { PanneauIdentiteCabinet } from "@/identite/PanneauIdentiteCabinet";
 import { PanneauUtilisateurs } from "@/identite/PanneauUtilisateurs";
 import { PanneauReferentiel } from "@/reglages/PanneauReferentiel";
@@ -37,8 +37,11 @@ export type ThemeMode = "light" | "dark" | "system";
 type ReglagesProps = {
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
-  onResetSession?: () => void;
-  onReconnect?: () => void;
+  /** Relance la synchro sans fermer la session ; rend la phrase à afficher. */
+  onRelancerSynchro?: () => Promise<string>;
+  /** Demande l'effacement des données de ce poste (confirmation à part). */
+  onEffacerPoste?: () => void;
+  signalementSession?: string | null;
   instanceUrl: string;
   horsLigne: boolean;
   onNouveauDossier?: () => void;
@@ -61,8 +64,9 @@ function estRemise(valeur: string): valeur is RemiseAZero {
 export function Reglages({
   themeMode,
   onThemeChange,
-  onResetSession,
-  onReconnect,
+  onRelancerSynchro,
+  onEffacerPoste,
+  signalementSession = null,
   instanceUrl,
   horsLigne,
   onNouveauDossier,
@@ -91,6 +95,7 @@ export function Reglages({
   const [administrateur, setAdministrateur] = useState<boolean | null>(
     utilisateursDemo === undefined ? null : true,
   );
+  const [messageSynchro, setMessageSynchro] = useState("");
   const baseNomRef = useRef("");
   const baseSlugRef = useRef("");
   /** Cabinet du poste (jeton, session, ou seule ligne locale) ; `null` jusqu'à la première synchronisation. */
@@ -530,31 +535,44 @@ export function Reglages({
             </p>
           ) : null}
 
+          <DocumentsNonEnvoyes />
+
+          {signalementSession !== null ? (
+            <p className="message-info" role="status" data-testid="signalement-session">
+              {fr(signalementSession)}
+            </p>
+          ) : null}
+
           <div className="flex flex-wrap gap-3">
-            {onReconnect !== undefined ? (
+            {onRelancerSynchro !== undefined ? (
               <button
                 type="button"
                 className="bouton text-graphite"
                 data-testid="se-reconnecter"
-                onClick={onReconnect}
+                onClick={() => {
+                  setMessageSynchro("");
+                  void onRelancerSynchro().then(setMessageSynchro);
+                }}
               >
                 {fr("Se reconnecter")}
               </button>
             ) : null}
-            {onResetSession !== undefined ? (
+            {onEffacerPoste !== undefined ? (
               <button
                 type="button"
-                className="bouton"
-                onClick={() => {
-                  void clearSession().then(() => {
-                    onResetSession();
-                  });
-                }}
+                className="bouton bouton--danger"
+                data-testid="effacer-poste"
+                onClick={onEffacerPoste}
               >
-                {fr("Se déconnecter (test)")}
+                {fr("Effacer les données de ce poste")}
               </button>
             ) : null}
           </div>
+          {messageSynchro !== "" ? (
+            <p className="text-[length:var(--font-size-dense)] text-encre" role="status" data-testid="synchro-relancee">
+              {fr(messageSynchro)}
+            </p>
+          ) : null}
           </div>
         </div>
       </Feuille>

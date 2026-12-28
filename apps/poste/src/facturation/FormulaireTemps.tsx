@@ -20,6 +20,7 @@ import { ecrireDiligenceLocale } from "@/diligences/ecrireDiligence";
 import { attendreFileEnvoiVide } from "@/facturation/attendreEnvoi";
 import { parserDateDiligence } from "@/diligences/saisie";
 import { quantiteVersMilli } from "@/diligences/calculs";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { getPowerSyncDatabase } from "@/sync/database";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
 
@@ -152,12 +153,9 @@ export function FormulaireTemps({
     let annule = false;
     async function suggererTaux() {
       const database = await getPowerSyncDatabase();
-      const utilisateurs = await database.getAll<{ id: string }>(
-        "SELECT id FROM utilisateurs WHERE actif = 1 LIMIT 1",
-      );
       const scopes = await chargerTauxHorairesScopes(database, {
         dossierId: dossierSelect,
-        intervenantId: utilisateurs[0]?.id ?? null,
+        intervenantId: utilisateurCourant(),
       });
       const resolu = resoudreTauxHoraire({ ...scopes, contexte: "automatique" });
       const taux = resolu.ok ? resolu.centimes : null;
@@ -227,12 +225,10 @@ export function FormulaireTemps({
         return;
       }
       const databasePourTaux = await getPowerSyncDatabase();
-      const utilisateurs = await databasePourTaux.getAll<{ id: string }>(
-        "SELECT id FROM utilisateurs WHERE actif = 1 LIMIT 1",
-      );
+      const intervenantId = utilisateurCourant();
       const scopes = await chargerTauxHorairesScopes(databasePourTaux, {
         dossierId,
-        intervenantId: utilisateurs[0]?.id ?? null,
+        intervenantId,
       });
       const resolu = resoudreTauxHoraire({
         saisiCentimes: tauxSaisi,
@@ -255,6 +251,7 @@ export function FormulaireTemps({
         minutes,
         libelle,
         tauxCentimesHeure: taux,
+        intervenantId,
       });
       if (!ecrit.ok) {
         setMessage(fr(ecrit.message));
@@ -270,6 +267,7 @@ export function FormulaireTemps({
         diligenceId: ecrit.tempsId,
         tempsId: ecrit.tempsId,
         origine: "saisie",
+        intervenantId,
       });
       if (!miroir.ok) {
         setMessage(fr(miroir.message));
@@ -307,6 +305,7 @@ export function FormulaireTemps({
       prixUnitaireCentimes: prix,
       description: libelle,
       origine: "saisie",
+      intervenantId: utilisateurCourant(),
     });
     if (!dil.ok) {
       setMessage(fr(dil.message));

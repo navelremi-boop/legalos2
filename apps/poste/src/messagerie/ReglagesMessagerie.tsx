@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fr } from "@/lib/fr";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import {
   creerModele,
   ecrireSignatureCompte,
@@ -55,7 +54,7 @@ type ReglagesMessagerieProps = {
 const MESSAGE_EN_LIGNE = "Modification possible en ligne seulement.";
 
 function identifiantUtilisateur(): string | null {
-  return utilisateurIdDepuisJeton(loadSessionTokens().accessToken);
+  return utilisateurCourant();
 }
 
 // ---------------------------------------------------------------------------------------------

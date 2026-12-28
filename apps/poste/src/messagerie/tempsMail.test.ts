@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { enregistrerDiligence } from "../diligences/enregistrerDiligence.ts";
 import {
+  MESSAGE_SANS_UTILISATEUR,
   centimesDepuisEuros,
   enregistrerTemps,
   eurosDepuisCentimes,
@@ -256,16 +258,38 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
 
   it("essai négatif : sans type « temps passé », rien n'est écrit : le temps serait perdu pour la facturation", async () => {
     const { base, ecritures } = baseFictive({ taux: 9_000, sansType: true });
-    const resultat = await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId: null });
+    const resultat = await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId: "utilisateur-1" });
     assert.equal(resultat.ok, false);
+    if (!resultat.ok) assert.match(resultat.message, /temps passé/u);
     assert.equal(ecritures.length, 0);
+  });
+
+  it("essai négatif : sans utilisateur de session, refus ; le temps ne va jamais au premier utilisateur de la base", async () => {
+    for (const intervenantId of [null, ""]) {
+      const { base, ecritures } = baseFictive({ taux: 9_000 });
+      const mail = await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId });
+      const temps = await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "x", tauxCentimesHeure: 9_000, intervenantId });
+      const diligence = await enregistrerDiligence(base, {
+        dossierId: "d",
+        dateDiligence: "2026-10-14",
+        typeId: "type-temps",
+        quantiteMilli: 6_000,
+        prixUnitaireCentimes: 9_000,
+        intervenantId,
+      });
+      for (const resultat of [mail, temps, diligence]) {
+        assert.equal(resultat.ok, false);
+        if (!resultat.ok) assert.equal(resultat.message, MESSAGE_SANS_UTILISATEUR);
+      }
+      assert.equal(ecritures.length, 0);
+    }
   });
 
   it("un dossier restreint donne une saisie restreinte", async () => {
     const { base, ecritures } = baseFictive({ dossier: { restreint: 1 }, taux: 9_000 });
-    await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId: null });
+    await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId: "utilisateur-1" });
     assert.equal(ecritures[0]?.valeurs[8], "restreint");
-    assert.equal(ecritures[0]?.valeurs[3], "utilisateur-local");
+    assert.equal(ecritures[0]?.valeurs[3], "utilisateur-1");
   });
 
   it("essai négatif : minutes nulles, dossier inconnu du poste, cabinet absent : rien n'est écrit", async () => {
@@ -277,16 +301,17 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
       [{ cabinet: false }, 6],
     ] as const) {
       const { base, ecritures } = baseFictive({ taux: 9_000, ...options });
-      const resultat = await saisirTempsDuMail(base, { dossierId: "d", minutes, actes: [], intervenantId: null });
+      const resultat = await saisirTempsDuMail(base, { dossierId: "d", minutes, actes: [], intervenantId: "utilisateur-1" });
       assert.equal(resultat.ok, false);
+      if (!resultat.ok) assert.notEqual(resultat.message, MESSAGE_SANS_UTILISATEUR);
       assert.equal(ecritures.length, 0);
     }
   });
 
   it("essai négatif : un libellé vide ou un taux nul est refusé par le chemin commun", async () => {
     const { base, ecritures } = baseFictive({});
-    assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "  ", tauxCentimesHeure: 9_000 })).ok, false);
-    assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "x", tauxCentimesHeure: 0 })).ok, false);
+    assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "  ", tauxCentimesHeure: 9_000, intervenantId: "u" })).ok, false);
+    assert.equal((await enregistrerTemps(base, { dossierId: "d", minutes: 6, libelle: "x", tauxCentimesHeure: 0, intervenantId: "u" })).ok, false);
     assert.equal(ecritures.length, 0);
   });
 });

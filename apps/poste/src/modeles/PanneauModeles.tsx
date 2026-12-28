@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { DepotDiffere, envoyerModele, lireModeleDistant } from "@/modeles/depotCabinet";
 import { FusionIncomplete, GENRES_MODELE, type GenreModele } from "@/modeles/fusionDocx";
-import { produireDocument, reprendreDepots } from "@/modeles/produireDocument";
+import { reprendreDepots } from "@/documents/versement";
+import { produireDocument, type ResultatFusion } from "@/modeles/produireDocument";
+import { useCompteRendu } from "@/session/useCompteRendu";
+import { suivreOperation } from "@/sync/ecrituresEnCours";
 import { enregistrerModele, lireModele, modeleRemplace } from "@/modeles/stockModeles";
 import { fr } from "@/lib/fr";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -11,6 +14,12 @@ const LIBELLES: Record<GenreModele, string> = {
   convention: "Convention",
   acte: "Acte",
 };
+
+function texteProduit({ nom, enAttente, refus }: ResultatFusion): string {
+  if (refus !== null) return `« ${nom} » est prêt sur ce poste, mais l'instance l'a refusé : ${refus}`;
+  if (enAttente) return "Le document est prêt sur ce poste. Il sera versé au dossier au retour du réseau.";
+  return `${nom} est une version du dossier.`;
+}
 
 type DossierChoix = { id: string; nom: string };
 
@@ -27,6 +36,7 @@ export function PanneauModeles() {
   const [genre, setGenre] = useState<GenreModele>("courrier");
   const [remplace, setRemplace] = useState(false);
   const [message, setMessage] = useState("");
+  const rendreCompte = useCompteRendu(setMessage);
   const [resultat, setResultat] = useState<{
     id: string;
     nom: string;
@@ -160,7 +170,7 @@ export function PanneauModeles() {
         onClick={() => {
           setMessage("");
           setResultat(null);
-          void produireDocument(dossierId, genre)
+          void suivreOperation("document", () => produireDocument(dossierId, genre))
             .then((produit) => {
               setResultat({
                 id: produit.documentId,
@@ -169,20 +179,14 @@ export function PanneauModeles() {
                 residuelles: produit.balisesResiduelles,
                 enAttente: produit.enAttente,
               });
-              setMessage(
-                fr(
-                  produit.enAttente
-                    ? "Le document est prêt sur ce poste. Il sera versé au dossier au retour du réseau."
-                    : `${produit.nom} est une version du dossier.`,
-                ),
-              );
+              rendreCompte(fr(texteProduit(produit)));
             })
             .catch((erreur: unknown) => {
               if (erreur instanceof FusionIncomplete) {
-                setMessage(fr(`Champs manquants : ${erreur.champsManquants.join(", ")}`));
+                rendreCompte(fr(`Champs manquants : ${erreur.champsManquants.join(", ")}`));
                 return;
               }
-              setMessage(fr("La génération a échoué."));
+              rendreCompte(fr("La génération a échoué."));
             });
         }}
       >

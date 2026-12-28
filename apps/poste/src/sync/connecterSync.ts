@@ -1,25 +1,30 @@
 import { invoke } from "@tauri-apps/api/core";
 
-let enCours: Promise<void> | null = null;
+/**
+ * Connexion et arrêt de la synchro, exécutés dans l'ordre des appels : un arrêt attend la connexion en vol, sinon elle
+ * aboutirait après lui. L'adresse et le jeton viennent du trousseau, lus par le Rust.
+ */
 
-export type ConnecterSyncArgs = {
-  handle: number;
-  instanceUrl: string;
-  accessToken: string;
-};
+let file: Promise<unknown> = Promise.resolve();
+let connexion: { handle: number; promesse: Promise<void> } | null = null;
 
-/** Une seule promesse d'appel en vol : les appels simultanés partagent le même connect. */
-export function connecterPowersync(args: ConnecterSyncArgs): Promise<void> {
-  if (enCours !== null) {
-    return enCours;
-  }
-  enCours = invoke("connect_powersync", args).then(() => undefined).finally(() => {
-    enCours = null;
-  });
-  return enCours;
+function enfiler(commande: string, args?: Record<string, unknown>): Promise<void> {
+  const resultat = file.then(() => invoke(commande, args)).then(() => undefined);
+  file = resultat.catch(() => undefined);
+  return resultat;
 }
 
-export async function arreterPowersync(): Promise<void> {
-  enCours = null;
-  await invoke("arreter_synchro");
+/** Les appels simultanés pour la même base partagent la même connexion. */
+export function connecterPowersync(handle: number): Promise<void> {
+  if (connexion?.handle === handle) return connexion.promesse;
+  const promesse = enfiler("connect_powersync", { handle }).finally(() => {
+    if (connexion?.promesse === promesse) connexion = null;
+  });
+  connexion = { handle, promesse };
+  return promesse;
+}
+
+export function arreterPowersync(): Promise<void> {
+  connexion = null;
+  return enfiler("arreter_synchro");
 }

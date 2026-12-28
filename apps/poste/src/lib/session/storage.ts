@@ -1,20 +1,30 @@
-import { invoke } from "@tauri-apps/api/core";
-import { cabinetIdDepuisJeton, estIdentifiantCabinet } from "@/lib/session/cabinetCourant";
+import { cabinetIdDepuisJeton } from "@/lib/session/cabinetCourant";
+import { compteDeLaSession } from "@/lib/session/utilisateurCourant";
+
+/**
+ * Ce que l'interface garde de la session. Le jeton d'accès reste en mémoire. Le stockage du navigateur ne contient que
+ * l'adresse et l'e-mail de la dernière connexion, pour préremplir le formulaire : ils n'ouvrent rien.
+ */
 
 const STORAGE_INSTANCE = "legalos.instance_url";
 const STORAGE_ACCOUNT_EMAIL = "legalos.account_email";
-const STORAGE_CABINET_ID = "legalos.cabinet_id";
-const LEGACY_ACCESS = "legalos.access_token";
-const LEGACY_REFRESH = "legalos.refresh_token";
+/** Clés d'anciennes versions : plus lues, supprimées au démarrage. */
+const CLES_ABANDONNEES = [
+  "legalos.access_token",
+  "legalos.refresh_token",
+  "legalos.cabinet_id",
+  "legalos.situation",
+  "legalos.initial_sync_done",
+] as const;
 
 let accessToken: string | null = null;
+let generation = 0;
 
-function purgeBrowserTokens(): void {
-  localStorage.removeItem(LEGACY_ACCESS);
-  localStorage.removeItem(LEGACY_REFRESH);
+export function purgerAnciennesCles(): void {
+  for (const cle of CLES_ABANDONNEES) localStorage.removeItem(cle);
 }
 
-/** Adresse e-mail du compte (pas un secret) : initiales de l'avatar, y compris hors ligne. */
+/** Adresse e-mail de la dernière connexion (pas un secret) : préremplissage et initiales de l'avatar. */
 export function loadAccountEmail(): string | null {
   return localStorage.getItem(STORAGE_ACCOUNT_EMAIL);
 }
@@ -23,7 +33,13 @@ export function saveAccountEmail(email: string): void {
   localStorage.setItem(STORAGE_ACCOUNT_EMAIL, email);
 }
 
+/** Adresse de l'instance de la session ouverte, rendue par le Rust ; `null` sans session. */
 export function loadInstanceUrl(): string | null {
+  return compteDeLaSession()?.instance ?? null;
+}
+
+/** Adresse de la dernière connexion : préremplissage du formulaire seulement. */
+export function loadLastInstanceUrl(): string | null {
   return localStorage.getItem(STORAGE_INSTANCE);
 }
 
@@ -31,43 +47,25 @@ export function saveInstanceUrl(url: string): void {
   localStorage.setItem(STORAGE_INSTANCE, url);
 }
 
-export function loadSessionTokens(): {
-  accessToken: string | null;
-  refreshToken: null;
-} {
-  purgeBrowserTokens();
-  return {
-    accessToken,
-    refreshToken: null,
-  };
+export function loadSessionTokens(): { accessToken: string | null } {
+  return { accessToken };
 }
 
-/** Identifiant du cabinet conservé avec la session (pas un secret) : reprise hors ligne sans jeton en mémoire. */
+/** Identifiant du cabinet de la session, disponible hors ligne ; à défaut, celui du jeton en mémoire. */
 export function loadCabinetId(): string | null {
-  const id = localStorage.getItem(STORAGE_CABINET_ID);
-  return estIdentifiantCabinet(id) ? id : null;
+  return compteDeLaSession()?.cabinetId ?? cabinetIdDepuisJeton(accessToken);
 }
 
 export function saveAccessToken(access: string): void {
   accessToken = access;
-  const cabinetId = cabinetIdDepuisJeton(access);
-  if (cabinetId !== null) localStorage.setItem(STORAGE_CABINET_ID, cabinetId);
-  purgeBrowserTokens();
 }
 
-export async function saveSessionTokens(access: string, refresh: string): Promise<void> {
-  saveAccessToken(access);
-  await invoke("keyring_store_refresh", { token: refresh });
+/** Change à chaque verrouillage, fermeture ou refus : une réponse demandée avant n'est plus à ranger. */
+export function generationJeton(): number {
+  return generation;
 }
 
-export async function clearSession(): Promise<void> {
+export function oublierJetonAcces(): void {
   accessToken = null;
-  purgeBrowserTokens();
-  localStorage.removeItem(STORAGE_ACCOUNT_EMAIL);
-  localStorage.removeItem(STORAGE_CABINET_ID);
-  await invoke("keyring_clear_refresh");
-}
-
-export function isOnboardingComplete(): boolean {
-  return accessToken !== null && accessToken.length > 0;
+  generation += 1;
 }

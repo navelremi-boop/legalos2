@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarreActions, type ActionBarre } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
 import { fr } from "@/lib/fr";
-import { loadSessionTokens } from "@/lib/session/storage";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import {
   annulerEnvoi,
   classerMessage,
@@ -624,7 +623,7 @@ export function EcranMails({
           dossierId,
           minutes,
           actes,
-          intervenantId: utilisateurIdDepuisJeton(loadSessionTokens().accessToken),
+          intervenantId: utilisateurCourant(),
         });
         if (resultat.ok) {
           setTempsSaisis((actuel) => ({ ...actuel, [mailId]: minutes }));

@@ -25,7 +25,7 @@ import {
   REFERENCE_EN_ATTENTE,
 } from "../../apps/poste/src/lib/referenceDossier.ts";
 import { erreurReferenceDepuisCorps } from "../../apps/poste/src/lib/erreurReferenceCabinet.ts";
-import { utilisateurIdDepuisJeton } from "../../apps/poste/src/lib/session/utilisateurCourant.ts";
+import { definirCompte, utilisateurCourant } from "../../apps/poste/src/lib/session/utilisateurCourant.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const vecteurs = JSON.parse(
@@ -269,16 +269,20 @@ const envoieChampsPresents = /for \(k, v\) in &?data/.test(connecteur);
 if (!/responsable_id/.test(connecteur) && !envoieChampsPresents) {
   fail("upload_dossier n’envoie pas responsable_id");
 }
-const payload = Buffer.from(
-  JSON.stringify({ sub: "11111111-1111-1111-1111-111111111111", typ: "access" }),
-).toString("base64url");
-const jeton = `hdr.${payload}.sig`;
-if (utilisateurIdDepuisJeton(jeton) !== "11111111-1111-1111-1111-111111111111") {
-  fail(`utilisateurIdDepuisJeton : ${utilisateurIdDepuisJeton(jeton)}`);
+// Le responsable proposé est l'utilisateur de la session rendue par le Rust, en ligne comme hors ligne.
+if (utilisateurCourant() !== null) fail("utilisateurCourant connu sans session");
+definirCompte({
+  instance: "https://instance.example",
+  cabinetId: "22222222-2222-2222-2222-222222222222",
+  utilisateurId: "11111111-1111-1111-1111-111111111111",
+});
+if (utilisateurCourant() !== "11111111-1111-1111-1111-111111111111") {
+  fail(`utilisateurCourant : ${utilisateurCourant()}`);
 }
-if (utilisateurIdDepuisJeton(null) !== null || utilisateurIdDepuisJeton("pas-un-jwt") !== null) {
-  fail("utilisateurIdDepuisJeton accepte un jeton invalide");
-}
+definirCompte(null);
+if (utilisateurCourant() !== null) fail("utilisateurCourant garde l'utilisateur d'une session fermée");
+const formulaireDossier = readFileSync(join(root, "apps/poste/src/dossiers/FormulaireDossier.tsx"), "utf8");
+if (!formulaireDossier.includes("utilisateurCourant()")) fail("FormulaireDossier ne lit pas utilisateurCourant");
 ok("responsable_id (schéma, écriture, upload, session)");
 
 const reglages = readFileSync(join(root, "apps/poste/src/screens/Reglages.tsx"), "utf8");

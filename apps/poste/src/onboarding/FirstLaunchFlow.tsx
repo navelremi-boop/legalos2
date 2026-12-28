@@ -1,4 +1,4 @@
-import { useCallback, useState, type SubmitEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import {
   ErrorMessage,
   Field,
@@ -8,7 +8,8 @@ import {
 } from "@/components/onboarding/FormControls";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
 import { SaisieCode } from "@/onboarding/SaisieCode";
-import { contenuConnexion, type EtatConnexion } from "@/onboarding/etatsConnexion";
+import { EcranConnexion } from "@/onboarding/EcranConnexion";
+import { contenuConnexion } from "@/onboarding/etatsConnexion";
 import { messageConnexion } from "@/onboarding/codeConnexion";
 import {
   connexion,
@@ -18,28 +19,33 @@ import {
   verifierCodeSecours,
 } from "@/lib/auth/client";
 import { fr } from "@/lib/fr";
-import {
-  saveAccountEmail,
-  saveInstanceUrl,
-  saveSessionTokens,
-} from "@/lib/session/storage";
-export type FirstLaunchComplete = {
-  instanceUrl: string;
-};
+import type { ResultatOuverture } from "@/lib/session/ouvrirSession";
+import { loadAccountEmail } from "@/lib/session/storage";
+import { TEXTE_SANS_JETON_DURABLE } from "@/lib/session/textesSession";
 
-type Step = "instance" | "connexion" | "totp";
+type Step = "instance" | "connexion" | "totp" | "revoque";
 
 type FirstLaunchFlowProps = {
   initialInstanceUrl: string;
-  onComplete: (result: FirstLaunchComplete) => void;
-  /** Poste révoqué : montrer l'écran, sans effacer les données locales. */
-  onSituation?: (etat: EtatConnexion) => void;
+  /** Pourquoi la connexion est demandée (session refusée, trousseau illisible, effacement inachevé). */
+  avis: string | null;
+  /** Ouvre la session : l'écran change si elle s'ouvre, sinon la phrase rendue s'affiche ici. */
+  onOuvrir: (connexion: {
+    instance: string;
+    email: string;
+    jetonAcces: string;
+    jetonRefresh: string;
+    motDePasse: string;
+  }) => Promise<ResultatOuverture>;
+  /** Demande l'effacement du poste, avec sa confirmation. */
+  onEffacer: () => void;
 };
 
-export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }: FirstLaunchFlowProps) {
+export function FirstLaunchFlow({ initialInstanceUrl, avis, onOuvrir, onEffacer }: FirstLaunchFlowProps) {
   const [step, setStep] = useState<Step>("instance");
   const [instanceUrl, setInstanceUrl] = useState(initialInstanceUrl);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => loadAccountEmail() ?? "");
+  /** Gardé jusqu'à l'ouverture de la session : le Rust en tire le vérificateur du verrou. */
   const [password, setPassword] = useState("");
   const [nomAppareil, setNomAppareil] = useState("");
   const [sessionToken, setSessionToken] = useState<string | null>(null);
@@ -48,16 +54,33 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
   const [codeSecours, setCodeSecours] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const finishWithTokens = useCallback(
-    (accessToken: string, refreshToken: string, url: string) => {
-      saveInstanceUrl(url);
-      saveAccountEmail(email.trim());
-      void saveSessionTokens(accessToken, refreshToken).then(() => {
-        onComplete({ instanceUrl: url });
-      });
-    },
-    [onComplete, email],
-  );
+  const [effacementOffert, setEffacementOffert] = useState(false);
+
+  const retourConnexion = (message: string | null) => {
+    setPassword("");
+    setSessionToken(null);
+    setCodeTotp("");
+    setCodeSecours("");
+    setSecours(false);
+    setError(message);
+    setEffacementOffert(false);
+    setStep("connexion");
+  };
+
+  const finishWithTokens = async (accessToken: string, refreshToken: string, url: string) => {
+    const resultat = await onOuvrir({
+      instance: url,
+      email: email.trim(),
+      jetonAcces: accessToken,
+      jetonRefresh: refreshToken,
+      motDePasse: password,
+    });
+    // Le code de double authentification est consommé : un nouvel essai repart des identifiants.
+    if (!resultat.ok) {
+      retourConnexion(resultat.message);
+      setEffacementOffert(resultat.effacementOffert);
+    }
+  };
 
   const handleInstanceSubmit = (event: SubmitEvent) => {
     event.preventDefault();
@@ -67,7 +90,6 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
       typeof fromForm === "string" && fromForm.trim() !== "" ? fromForm : instanceUrl;
     const normalized = normalizeInstanceUrl(raw);
     setInstanceUrl(normalized);
-    saveInstanceUrl(normalized);
     setError(null);
     setStep("connexion");
   };
@@ -76,17 +98,19 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
     event.preventDefault();
     setBusy(true);
     setError(null);
+    setEffacementOffert(false);
     const url = normalizeInstanceUrl(instanceUrl);
     const result = await connexion(url, {
       email: email.trim(),
       password,
       nom_appareil: nomAppareil.trim(),
     });
-    setBusy(false);
 
     if (!result.ok) {
+      setBusy(false);
       if (result.error.message === "Poste révoqué") {
-        onSituation?.("revoque");
+        retourConnexion(null);
+        setStep("revoque");
         return;
       }
       setError(messageConnexion(result.error.message));
@@ -95,24 +119,31 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
 
     const { data } = result;
     if (data.totp_requis) {
-      if (data.session_token === undefined || data.session_token === "") {
+      setBusy(false);
+      if (!data.session_token) {
         setError(
           "Double authentification requise mais le serveur n’a pas fourni de session. Contactez l’administrateur de l’instance.",
         );
         return;
       }
       setSessionToken(data.session_token);
-      setPassword("");
       setStep("totp");
       return;
     }
 
-    if (data.access_token === undefined || data.access_token === "") {
+    if (!data.access_token) {
+      setBusy(false);
       setError("Connexion refusée : jeton d’accès manquant dans la réponse du serveur.");
       return;
     }
+    if (!data.refresh_token) {
+      setBusy(false);
+      setError(TEXTE_SANS_JETON_DURABLE);
+      return;
+    }
 
-    finishWithTokens(data.access_token, "", url);
+    await finishWithTokens(data.access_token, data.refresh_token, url);
+    setBusy(false);
   };
 
   const handleTotpSubmit = async (event: SubmitEvent) => {
@@ -129,14 +160,15 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
       session_token: sessionToken,
       code_totp: codeTotp.trim(),
     });
-    setBusy(false);
 
     if (!result.ok) {
+      setBusy(false);
       setError(result.error.message);
       return;
     }
 
-    finishWithTokens(result.data.access_token, result.data.refresh_token, url);
+    await finishWithTokens(result.data.access_token, result.data.refresh_token, url);
+    setBusy(false);
   };
 
   const handleSecoursSubmit = async (event: SubmitEvent) => {
@@ -153,13 +185,34 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
       session_token: sessionToken,
       code: codeSecours.trim(),
     });
-    setBusy(false);
     if (!result.ok) {
+      setBusy(false);
       setError(result.error.message);
       return;
     }
-    finishWithTokens(result.data.access_token, result.data.refresh_token, url);
+    await finishWithTokens(result.data.access_token, result.data.refresh_token, url);
+    setBusy(false);
   };
+
+  if (step === "revoque") {
+    return (
+      <div className="h-screen">
+        <EcranConnexion
+          etat="revoque"
+          onContinuer={() => {
+            setStep("instance");
+          }}
+        />
+      </div>
+    );
+  }
+
+  const annonce =
+    avis !== null ? (
+      <p className="message-info mb-4" role="status" data-testid="connexion-avis">
+        {fr(avis)}
+      </p>
+    ) : null;
 
   if (step === "instance") {
     return (
@@ -168,6 +221,7 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
         subtitle="Indiquez l’adresse de l’instance LEGAL OS de votre cabinet."
       >
         <form onSubmit={handleInstanceSubmit}>
+          {annonce}
           {error !== null ? <ErrorMessage message={error} /> : null}
           <p className="mb-4" role="status" data-testid="connexion-chiffrement">
             <b>{fr(contenuConnexion("chiffrement").alerte?.titre ?? "")}</b>
@@ -259,12 +313,23 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
             <SecondaryButton
               disabled={busy}
               onClick={() => {
-                setError(null);
+                retourConnexion(null);
                 setStep("instance");
               }}
             >
               {fr("Modifier l’adresse de l’instance")}
             </SecondaryButton>
+            {effacementOffert ? (
+              <button
+                type="button"
+                className="bouton bouton--danger w-full"
+                data-testid="effacer-poste"
+                disabled={busy}
+                onClick={onEffacer}
+              >
+                {fr("Effacer les données de ce poste")}
+              </button>
+            ) : null}
           </div>
         </form>
       </OnboardingShell>
@@ -311,12 +376,7 @@ export function FirstLaunchFlow({ initialInstanceUrl, onComplete, onSituation }:
           <SecondaryButton
             disabled={busy}
             onClick={() => {
-              setSessionToken(null);
-              setCodeTotp("");
-              setCodeSecours("");
-              setSecours(false);
-              setError(null);
-              setStep("connexion");
+              retourConnexion(null);
             }}
           >
             {fr("Retour")}

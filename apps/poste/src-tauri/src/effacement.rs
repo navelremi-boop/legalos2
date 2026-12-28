@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
-use crate::document_cache::{reprendre_surveillances, SurveillanceDocuments};
+use crate::document_cache::{rouvrir_cache, SurveillanceDocuments};
 use crate::lieux::{contient_un_fichier, LieuxPoste};
 use crate::powersync_connect::{arreter_si, EtatSynchro};
 use crate::references::{est_fichier_temporaire, nom};
@@ -65,6 +65,14 @@ pub struct Reste {
 }
 
 impl Reste {
+    #[cfg(test)]
+    pub fn du_trousseau(cause: &str) -> Self {
+        Self {
+            trousseau: Some(cause.to_owned()),
+            ..Self::default()
+        }
+    }
+
     /// Un trousseau qui refuse la suppression ne bloque pas la connexion : l'entrée d'un poste effacé n'ouvre rien.
     pub fn bloquant(&self) -> bool {
         self.a_remettre.is_some() || self.fichier.is_some() || self.navigation.is_some()
@@ -76,12 +84,17 @@ impl Reste {
                 "L'effacement a été interrompu et « {nom} » n'a pas pu être remis en place. Fermez puis rouvrez LEGAL OS."
             );
         }
+        if !self.bloquant() {
+            if let Some(err) = &self.trousseau {
+                return format!(
+                    "Les données de ce poste sont effacées, mais le trousseau du système a refusé de supprimer l'ancienne session ({err}). LEGAL OS réessaiera à son prochain démarrage."
+                );
+            }
+        }
         let cause = if let Some(nom) = &self.fichier {
             format!("« {nom} » n'a pas pu être supprimé")
         } else if let Some(err) = &self.navigation {
             format!("les données d'affichage n'ont pas pu être supprimées ({err})")
-        } else if let Some(err) = &self.trousseau {
-            format!("le trousseau du système a refusé la suppression ({err})")
         } else {
             return MESSAGE_INACHEVE.to_owned();
         };
@@ -472,7 +485,8 @@ pub async fn effacer_donnees(app: &AppHandle) -> Result<(), String> {
     let app_travail = app.clone();
     hors_tache(move || {
         let app = app_travail;
-        let surveilles = app.state::<SurveillanceDocuments>().suspendre();
+        let cache = app.state::<SurveillanceDocuments>();
+        cache.suspendre();
         let deplace = deplacer(&lieux, PATIENCE).and_then(|()| {
             marquer(&lieux).map_err(|err| match remettre(&lieux, PATIENCE) {
                 Ok(()) => Refuse {
@@ -486,14 +500,15 @@ pub async fn effacer_donnees(app: &AppHandle) -> Result<(), String> {
             })
         });
         if let Err(refuse) = deplace {
-            if refuse.remis && reprendre_surveillances(&app, &surveilles).is_err() {
-                return Err(format!(
-                    "{} Rouvrez aussi vos documents depuis LEGAL OS : leurs prochains enregistrements ne seraient pas envoyés.",
-                    refuse.message
-                ));
+            // Remise incomplète : le cache reste suspendu jusqu'à ce que `etat_session` l'achève.
+            if refuse.remis {
+                if let Err(message) = rouvrir_cache(&app) {
+                    return Err(format!("{} {message}", refuse.message));
+                }
             }
             return Err(refuse.message);
         }
+        cache.oublier_documents();
         let navigation = || effacer_navigation(&app);
         achever(&lieux, &CoffreSysteme::du_poste(), navigation, PATIENCE)
             .map_err(|reste| reste.message())
@@ -704,7 +719,7 @@ mod tests {
     #[tokio::test]
     async fn un_effacement_inacheve_n_est_jamais_compte_zero() {
         use crate::non_envoyees::{compter, essais::base_du_sdk};
-        use crate::references::{annexes, non_renvoyes};
+        use crate::references::{annexes, non_renvoye, non_renvoyes};
         let dossier = Dossier::nouveau();
         let lieux = dossier.lieux("a");
         drop(base_du_sdk(
@@ -717,6 +732,10 @@ mod tests {
         assert!(!lieux.donnees_presentes());
         assert_eq!(compter(&lieux), Err(MESSAGE_INACHEVE.to_owned()));
         assert_eq!(non_renvoyes(&lieux), Err(MESSAGE_INACHEVE.to_owned()));
+        assert_eq!(
+            non_renvoye(&lieux, DOCUMENT),
+            Err(MESSAGE_INACHEVE.to_owned())
+        );
         assert_eq!(annexes(&lieux), Err(MESSAGE_INACHEVE.to_owned()));
         // Le journal seul n'est pas revenu : la base paraîtrait vide ou plus courte.
         std::fs::rename(dans_a_effacer(&lieux, &lieux.base()), lieux.base()).expect("retour");
@@ -821,6 +840,7 @@ mod tests {
         coffre.effacement_refuse.store(true, Ordering::SeqCst);
         let reste = achever(&lieux, &coffre, sans_navigation, VITE).expect_err("trousseau");
         assert!(!reste.bloquant());
+        assert!(reste.message().contains("sont effacées, mais le trousseau"));
         assert!(!lieux.donnees_presentes());
         assert!(reste_a_achever(&lieux));
         assert!(!inacheve(&lieux));

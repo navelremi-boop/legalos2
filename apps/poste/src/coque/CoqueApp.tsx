@@ -22,14 +22,13 @@ import { EcranAgenda } from "@/agenda/EcranAgenda";
 import { emettreRappelsEchus } from "@/agenda/rappels";
 import { emettreNotificationsArrivee } from "@/messagerie/notificationsArrivee";
 import { EcranFacturation } from "@/facturation/EcranFacturation";
-import { chronoArrete, libellePhaseChrono, ticChrono, type EtatChrono } from "@/facturation/chronoTemps";
+import { libellePhaseChrono, type EtatChrono } from "@/facturation/chronoTemps";
 import { FormulaireDossier } from "@/dossiers/FormulaireDossier";
 import { PaletteCommandes } from "@/dossiers/PaletteCommandes";
 import { isChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
 import { instanceReachable } from "@/lib/instanceReachable";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
-import { clearSession, loadSessionTokens } from "@/lib/session/storage";
 import { DossierOuvert, type DossierVue } from "@/screens/DossierOuvert";
 import { Dossiers } from "@/screens/Dossiers";
 import { Contacts } from "@/screens/Contacts";
@@ -39,7 +38,8 @@ import { EcranMails } from "@/messagerie/EcranMails";
 import { Journee } from "@/screens/Journee";
 import { EcranTemps } from "@/screens/EcranTemps";
 import { Reglages, type ThemeMode } from "@/screens/Reglages";
-import { utilisateurIdDepuisJeton } from "@/lib/session/utilisateurCourant";
+import { AnnoncesPoste } from "@/session/AnnoncesPoste";
+import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 /** Galerie absente des builds distribués (tree-shake via import.meta.env.DEV). */
@@ -58,10 +58,15 @@ type Panneau = "aucun" | "dossier-form" | "temps" | "delai" | "palette";
 
 type CoqueAppProps = {
   instanceUrl: string;
-  onResetSession?: () => void;
-  onReconnect?: () => void;
-  /** Verrouiller : écran de reprise, sans effacer les données locales. */
-  onVerrouiller?: () => void;
+  /** Tenu par l'application : il continue quand le verrou démonte la coque. */
+  chrono: EtatChrono;
+  onChrono: (etat: EtatChrono) => void;
+  /** Échec signalé par le poste alors que la session reste ouverte. */
+  signalementSession: string | null;
+  onVerrouiller: () => void;
+  onDeconnecter: () => void;
+  onRelancerSynchro: () => Promise<string>;
+  onEffacerPoste: () => void;
 };
 
 type DossierLocal = {
@@ -75,7 +80,16 @@ type DossierLocal = {
   etape: string | null;
 };
 
-export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouiller }: CoqueAppProps) {
+export function CoqueApp({
+  instanceUrl,
+  chrono,
+  onChrono,
+  signalementSession,
+  onVerrouiller,
+  onDeconnecter,
+  onRelancerSynchro,
+  onEffacerPoste,
+}: CoqueAppProps) {
   const [nav, setNav] = useState<NavId>("journee");
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   /** Onglets ouverts : uniquement des dossiers réels (jamais DOSSIERS_DEMO). */
@@ -84,7 +98,6 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
   const [dossierCharge, setDossierCharge] = useState<DossierVue | null>(null);
   const [panneau, setPanneau] = useState<Panneau>("aucun");
   const [profilOuvert, setProfilOuvert] = useState(false);
-  const [chrono, setChrono] = useState<EtatChrono>(chronoArrete);
   const [enAttente, setEnAttente] = useState(0);
   const [mailsAClasser, setMailsAClasser] = useState(0);
   /** Message-ID du mail à ouvrir dans l'écran Mails (lien « Ouvrir le mail » d'une invitation de l'Agenda). */
@@ -94,16 +107,6 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
   const [navigateurHorsLigne, setNavigateurHorsLigne] = useState(!navigator.onLine);
   const [instanceHorsLigne, setInstanceHorsLigne] = useState(false);
   const [initiales] = useState<string | null>(initialesDuCompte);
-
-  useEffect(() => {
-    if (chrono.phase !== "en-cours") return;
-    const timer = window.setInterval(() => {
-      setChrono((actuel) => ticChrono(actuel));
-    }, 1_000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [chrono.phase]);
 
   useEffect(() => {
     const surTouche = (event: KeyboardEvent) => {
@@ -467,9 +470,9 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
       <EcranTemps
         instanceUrl={instanceUrl}
         dossierIdPrefere={ongletActifId}
-        moiId={utilisateurIdDepuisJeton(loadSessionTokens().accessToken)}
+        moiId={utilisateurCourant()}
         chrono={chrono}
-        onChrono={setChrono}
+        onChrono={onChrono}
       />
     );
   } else if (nav === "reglages") {
@@ -477,8 +480,9 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
       <Reglages
         themeMode={themeMode}
         onThemeChange={setThemeMode}
-        onResetSession={onResetSession}
-        onReconnect={onReconnect}
+        signalementSession={signalementSession}
+        onRelancerSynchro={onRelancerSynchro}
+        onEffacerPoste={onEffacerPoste}
         instanceUrl={instanceUrl}
         horsLigne={horsLigne}
         onNouveauDossier={() => {
@@ -609,16 +613,8 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
       onPalette={() => {
         setPanneau("palette");
       }}
-      onVerrouiller={onVerrouiller ?? onReconnect}
-      onDeconnecter={
-        onResetSession === undefined
-          ? undefined
-          : () => {
-              void clearSession().then(() => {
-                onResetSession();
-              });
-            }
-      }
+      onVerrouiller={onVerrouiller}
+      onDeconnecter={onDeconnecter}
       onGalerie={
         import.meta.env.DEV
           ? () => {
@@ -668,6 +664,7 @@ export function CoqueApp({ instanceUrl, onResetSession, onReconnect, onVerrouill
         }}
         compteMenu={compteMenu}
       />
+      <AnnoncesPoste />
       <div className="coque-workspace">{contenu}</div>
 
       {profilOuvert ? (

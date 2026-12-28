@@ -148,6 +148,10 @@ export async function tauxApplicableSansChamp(
   return resoudreTauxHoraire({ ...scopes, contexte: "automatique" });
 }
 
+/** Un temps sans auteur connu n'est jamais attribué à un autre membre du cabinet. */
+export const MESSAGE_SANS_UTILISATEUR =
+  "L'utilisateur de la session est inconnu : rien n'a été enregistré. Fermez puis rouvrez LEGAL OS.";
+
 export type SaisieTemps = {
   dossierId: string;
   minutes: number;
@@ -156,8 +160,8 @@ export type SaisieTemps = {
   /** Identifiants des lignes, générés par l'appelant (rejouables) ; par défaut des UUID aléatoires. */
   tempsId?: string;
   factureId?: string;
-  /** Intervenant : l'utilisateur connecté. Absent : le premier utilisateur synchronisé, puis le cabinet. */
-  intervenantId?: string | null;
+  /** Intervenant : l'utilisateur de la session (`utilisateurCourant`). Sans lui, la saisie est refusée. */
+  intervenantId: string | null;
   /** Instant de l'enregistrement (horloge injectable pour les tests). */
   maintenant?: Date;
 };
@@ -183,15 +187,11 @@ export async function enregistrerTemps(base: BaseTemps, saisie: SaisieTemps): Pr
   const dossiers = await base.getAll<{ restreint: number }>("SELECT restreint FROM dossiers WHERE id = ?", [dossierId]);
   if (dossiers.length === 0) return { ok: false, message: "Dossier introuvable dans la base locale." };
   const visibilite = dossiers[0]?.restreint ? "restreint" : "public";
-  let intervenantId = saisie.intervenantId ?? null;
-  if (intervenantId === null || intervenantId === "") {
-    const utilisateurs = await base.getAll<{ id: string }>("SELECT id FROM utilisateurs WHERE actif = 1 LIMIT 1");
-    intervenantId = utilisateurs[0]?.id ?? cabinetId;
-  }
+  const intervenant = saisie.intervenantId;
+  if (intervenant === null || intervenant === "") return { ok: false, message: MESSAGE_SANS_UTILISATEUR };
   const tempsId = saisie.tempsId ?? crypto.randomUUID();
   const factureId = saisie.factureId ?? crypto.randomUUID();
   const creeLe = (saisie.maintenant ?? new Date()).toISOString();
-  const intervenant = intervenantId;
 
   await base.writeTransaction(async (tx) => {
     await tx.execute(

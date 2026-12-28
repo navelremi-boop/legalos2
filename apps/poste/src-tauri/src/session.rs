@@ -9,14 +9,15 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use password_hash::phc::PasswordHash;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::document_cache::SurveillanceDocuments;
+use crate::document_cache::rouvrir_cache;
 use crate::effacement;
 use crate::jeton::{compte_du_jeton, demander_acces, EchecJeton};
 use crate::lieux::{ecrire_atomique, LieuxPoste};
 use crate::non_envoyees;
 use crate::powersync_connect::{arreter_si, EtatSynchro};
+use crate::references::empreinte;
 use crate::trousseau::{Coffre, CoffreSysteme, Compte, TAILLE_MAX_ENTREE};
 
 const VERSION: u32 = 1;
@@ -24,6 +25,10 @@ pub const ECHECS_MAX: u32 = 5;
 
 /// Chaque lecture suivie d'une écriture de l'entrée se fait sous ce verrou.
 static VERROU: Mutex<()> = Mutex::new(());
+
+/// Empreintes des jetons que l'instance a refusés et que le trousseau n'a laissé ni supprimer ni marquer : ils n'ouvrent
+/// plus rien jusqu'à l'arrêt de l'application.
+static JETONS_REFUSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Ouverture, effacement et reprise d'un effacement s'excluent : la reprise prendrait un déplacement en cours
 /// pour un effacement interrompu.
@@ -42,6 +47,9 @@ pub struct Entree {
     verificateur: String,
     echecs: u32,
     verrouille: bool,
+    /// L'instance a refusé le jeton, et le trousseau n'a pas voulu supprimer l'entrée.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    refuse: bool,
 }
 
 /// Compte auquel appartient la base de ce poste.
@@ -88,10 +96,14 @@ pub enum Etat {
 #[serde(rename_all = "snake_case")]
 pub enum Motif {
     TropDEchecs,
+    /// L'instance a refusé le jeton de cette entrée, que le trousseau n'a pas laissé supprimer.
+    JetonRefuse,
     /// L'entrée, l'identité et la base ne désignent pas le même compte.
     IdentiteDifferente,
     /// Un effacement interrompu vient d'être achevé.
     EffacementAcheve,
+    /// Les données sont effacées ; seule l'entrée du trousseau reste à supprimer.
+    EffacementResteTrousseau,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -115,6 +127,15 @@ pub enum Ouverture {
         /// `None` si le nombre n'a pas pu être lu : jamais 0 par défaut.
         non_envoyees: Option<u64>,
     },
+}
+
+/// Réponse de `ouvrir_session`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReponseOuverture {
+    #[serde(flatten)]
+    ouverture: Ouverture,
+    /// Un effacement vient d'être achevé : la page garde en mémoire les données effacées et doit être rechargée.
+    effacement_acheve: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -178,12 +199,26 @@ fn lire_identite(chemin: &Path) -> Lecture<Identite> {
     }
 }
 
+fn jetons_refuses() -> MutexGuard<'static, Vec<String>> {
+    JETONS_REFUSES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn refuse_en_memoire(jeton: &str) -> bool {
+    let refuses = jetons_refuses();
+    !refuses.is_empty() && refuses.contains(&empreinte(jeton.as_bytes()))
+}
+
 fn examiner(lieux: &LieuxPoste, coffre: &dyn Coffre) -> Examen {
     let entree = match lire_entree(coffre) {
         Lecture::Absente => return Examen::Absente,
         Lecture::Invalide | Lecture::Refusee => return Examen::Illisible,
         Lecture::Presente(entree) => entree,
     };
+    if entree.refuse || refuse_en_memoire(&entree.jeton) {
+        return Examen::Perimee(Motif::JetonRefuse);
+    }
     if entree.echecs >= ECHECS_MAX {
         return Examen::Perimee(Motif::TropDEchecs);
     }
@@ -302,7 +337,7 @@ pub async fn ouvrir(
         .await
         .map_err(|echec| match echec {
             EchecJeton::Revoque => Refus::JetonRefuse,
-            EchecJeton::Absent | EchecJeton::Transitoire => Refus::Indisponible,
+            EchecJeton::Transitoire => Refus::Indisponible,
         })?;
     // Le compte vient du jeton que l'instance vient de délivrer ; le jeton rangé doit dire la même chose.
     let compte = compte_du_jeton(&acces).ok_or(Refus::Indisponible)?;
@@ -343,6 +378,7 @@ fn ranger(
         verificateur: calculer_verificateur(mot_de_passe)?,
         echecs: 0,
         verrouille: false,
+        refuse: false,
     };
     // Avant l'entrée : le reste d'un effacement supprimerait la nouvelle session au prochain démarrage.
     effacement::oublier_reste(lieux).map_err(|_| Refus::EffacementInacheve)?;
@@ -441,18 +477,32 @@ fn session_active(lieux: &LieuxPoste, coffre: &dyn Coffre) -> Result<Entree, Ref
     }
 }
 
-/// Supprime l'entrée si elle contient encore le jeton que l'instance a refusé. Rend vrai si elle l'a été : une session
-/// rouverte entre-temps n'est pas touchée.
-pub fn oublier_jeton_refuse(coffre: &dyn Coffre, refuse: &str) -> Result<bool, Refus> {
+/// Adresse de la session active. Un refus si la session est verrouillée, fermée, ou d'un autre compte que la base :
+/// rien ne doit alors être envoyé ni reçu.
+pub async fn instance_active(lieux: LieuxPoste, coffre: Arc<dyn Coffre>) -> Result<String, Refus> {
+    bloquant(move || session_active(&lieux, coffre.as_ref()).map(|entree| entree.instance)).await?
+}
+
+/// Ferme la session si l'entrée contient encore le jeton que l'instance a refusé. Rend faux si une session a été rouverte
+/// entre-temps : elle n'est pas touchée. L'entrée est supprimée, à défaut marquée refusée, à défaut écartée en mémoire :
+/// un trousseau récalcitrant ne garde pas la session ouverte.
+pub fn oublier_jeton_refuse(coffre: &dyn Coffre, refuse: &str) -> bool {
     let _verrou = verrou();
-    match lire_entree(coffre) {
-        Lecture::Presente(entree) if entree.jeton == refuse => coffre
-            .effacer(Compte::Session)
-            .map(|()| true)
-            .map_err(|_| Refus::Trousseau),
-        Lecture::Refusee => Err(Refus::Trousseau),
-        _ => Ok(false),
+    let ferme = match lire_entree(coffre) {
+        Lecture::Presente(mut entree) if entree.jeton == refuse => {
+            coffre.effacer(Compte::Session).is_ok() || {
+                entree.refuse = true;
+                ecrire_entree(coffre, &entree).is_ok()
+            }
+        }
+        // Entrée illisible pour l'instant : si elle revient avec ce jeton, elle n'ouvrira rien.
+        Lecture::Refusee => false,
+        _ => return false,
+    };
+    if !ferme {
+        jetons_refuses().push(empreinte(refuse.as_bytes()));
     }
+    true
 }
 
 /// Nouveau jeton d'accès, demandé à la seule adresse rangée avec le jeton.
@@ -471,13 +521,13 @@ pub async fn renouveler(lieux: LieuxPoste, coffre: Arc<dyn Coffre>) -> Result<St
             }
         }
         Err(EchecJeton::Revoque) => {
-            if bloquant(move || oublier_jeton_refuse(coffre.as_ref(), &entree.jeton)).await?? {
+            if bloquant(move || oublier_jeton_refuse(coffre.as_ref(), &entree.jeton)).await? {
                 Err(Refus::JetonRefuse)
             } else {
                 Err(Refus::Indisponible)
             }
         }
-        Err(EchecJeton::Absent | EchecJeton::Transitoire) => Err(Refus::Indisponible),
+        Err(EchecJeton::Transitoire) => Err(Refus::Indisponible),
     }
 }
 
@@ -502,8 +552,52 @@ fn coffre_du_poste() -> Arc<dyn Coffre> {
     Arc::new(CoffreSysteme::du_poste())
 }
 
-fn lieux_de(app: &AppHandle) -> Result<LieuxPoste, Refus> {
+fn lieux_de<R: Runtime>(app: &AppHandle<R>) -> Result<LieuxPoste, Refus> {
     LieuxPoste::depuis_app(app).map_err(|_| Refus::Fichiers)
+}
+
+pub async fn instance_du_poste<R: Runtime>(app: &AppHandle<R>) -> Result<String, Refus> {
+    instance_active(lieux_de(app)?, coffre_du_poste()).await
+}
+
+/// Renouvellement du connecteur de la synchro. Il n'arrête pas la synchro : elle s'attendrait elle-même.
+pub async fn renouveler_du_poste<R: Runtime>(app: &AppHandle<R>) -> Result<String, Refus> {
+    renouveler(lieux_de(app)?, coffre_du_poste()).await
+}
+
+/// Dit à l'interface que la session a changé. Elle relit `etat_session`, qui décide.
+pub fn signaler_session_fermee<R: Runtime>(app: &AppHandle<R>) {
+    let _ = app.emit("session-revoquee", ());
+}
+
+/// Complète l'état lu par ce que la reprise d'un effacement a donné.
+fn etat_apres_reprise(
+    mut rendu: EtatSession,
+    reprise: &Result<bool, effacement::Reste>,
+) -> EtatSession {
+    match reprise {
+        Ok(false) => {}
+        Ok(true) => rendu.motif = Some(Motif::EffacementAcheve),
+        Err(reste) => {
+            if reste.bloquant() {
+                rendu.etat = Etat::EffacementInacheve;
+                rendu.cabinet_id = None;
+                rendu.utilisateur_id = None;
+            } else {
+                rendu.motif = Some(Motif::EffacementResteTrousseau);
+            }
+            rendu.message = Some(reste.message());
+        }
+    }
+    rendu
+}
+
+/// Un effacement a été mené à bout pendant cette reprise, au trousseau près : ce que la page a en mémoire n'existe plus.
+fn effacement_acheve(reprise: &Result<bool, effacement::Reste>) -> bool {
+    match reprise {
+        Ok(acheve) => *acheve,
+        Err(reste) => !reste.bloquant(),
+    }
 }
 
 /// Arrête la synchro, sauf si la session a été rouverte pendant l'attente du verrou de la synchro.
@@ -521,17 +615,12 @@ pub async fn etat_session(app: AppHandle) -> Result<EtatSession, Refus> {
     let _operation = OPERATION.lock().await;
     let lieux = lieux_de(&app)?;
     let reprise = effacement::reprendre(&app).await;
-    let mut rendu = bloquant(move || etat(&lieux, coffre_du_poste().as_ref())).await?;
-    match reprise {
-        Ok(false) => {}
-        Ok(true) => rendu.motif = Some(Motif::EffacementAcheve),
-        Err(reste) => {
-            if reste.bloquant() {
-                rendu.etat = Etat::EffacementInacheve;
-                rendu.cabinet_id = None;
-                rendu.utilisateur_id = None;
-            }
-            rendu.message = Some(reste.message());
+    let lu = bloquant(move || etat(&lieux, coffre_du_poste().as_ref())).await?;
+    let mut rendu = etat_apres_reprise(lu, &reprise);
+    // Un effacement refusé a pu laisser le cache suspendu, puis être remis en place par cette reprise.
+    if rendu.etat == Etat::Ouverte {
+        if let Err(message) = bloquant(move || rouvrir_cache(&app)).await? {
+            rendu.message = Some(message);
         }
     }
     Ok(rendu)
@@ -540,16 +629,13 @@ pub async fn etat_session(app: AppHandle) -> Result<EtatSession, Refus> {
 #[tauri::command]
 pub async fn ouvrir_session(
     app: AppHandle,
-    cache: State<'_, SurveillanceDocuments>,
     instance: String,
     jeton_refresh: String,
     mot_de_passe: String,
-) -> Result<Ouverture, Refus> {
+) -> Result<ReponseOuverture, Refus> {
     let _operation = OPERATION.lock().await;
-    if effacement::reprendre(&app)
-        .await
-        .is_err_and(|reste| reste.bloquant())
-    {
+    let reprise = effacement::reprendre(&app).await;
+    if reprise.as_ref().is_err_and(effacement::Reste::bloquant) {
         return Err(Refus::EffacementInacheve);
     }
     let ouverture = ouvrir(
@@ -561,9 +647,14 @@ pub async fn ouvrir_session(
     )
     .await?;
     if ouverture == Ouverture::Ouverte {
-        cache.autoriser();
+        // Une surveillance qui ne se repose pas n'empêche pas l'ouverture : le document reste compté non envoyé, et la
+        // coque le rejoue.
+        let _ = bloquant(move || rouvrir_cache(&app)).await?;
     }
-    Ok(ouverture)
+    Ok(ReponseOuverture {
+        ouverture,
+        effacement_acheve: effacement_acheve(&reprise),
+    })
 }
 
 #[tauri::command]
@@ -591,18 +682,23 @@ pub async fn fermer_session(app: AppHandle) -> Result<(), Refus> {
     let fermee = bloquant(|| fermer(coffre_du_poste().as_ref()))
         .await
         .and_then(|r| r);
-    arreter_synchro_si_fermee(&app, lieux_de(&app)?, fermee.is_err()).await;
+    // L'arrêt peut attendre un envoi figé : l'interface démonte la coque dès que l'entrée est supprimée. Si elle ne l'a
+    // pas été, la session tient et la synchro continue.
+    let lieux = lieux_de(&app)?;
+    tauri::async_runtime::spawn(async move {
+        arreter_synchro_si_fermee(&app, lieux, false).await;
+    });
     fermee
 }
 
-/// Jeton d'accès de la session rangée. À côté de `rafraichir_acces`, qui prend encore l'adresse de l'interface.
-/// L'événement dit seulement que la session a changé : l'interface relit `etat_session`.
+/// Jeton d'accès de la session rangée. L'adresse et le jeton de rafraîchissement viennent du trousseau.
 #[tauri::command]
-pub async fn renouveler_session(app: AppHandle) -> Result<String, Refus> {
-    let resultat = renouveler(lieux_de(&app)?, coffre_du_poste()).await;
+pub async fn rafraichir_acces(app: AppHandle) -> Result<String, Refus> {
+    let resultat = renouveler_du_poste(&app).await;
     if resultat == Err(Refus::JetonRefuse) {
+        // L'arrêt de la synchro peut durer : l'interface démonte la coque sans l'attendre.
+        signaler_session_fermee(&app);
         arreter_synchro_si_fermee(&app, lieux_de(&app)?, false).await;
-        let _ = app.emit("session-revoquee", ());
     }
     resultat
 }
@@ -1129,6 +1225,27 @@ mod tests {
         assert_eq!(instance.recues().len(), recues, "aucune requête");
     }
 
+    #[tokio::test]
+    async fn la_synchro_n_a_d_adresse_que_pour_la_session_du_compte_de_la_base() {
+        let (poste, instance) = Poste::connecte(ALICE).await;
+        let coffre: Arc<dyn Coffre> = poste.coffre.clone();
+        let adresse = || instance_active(poste.lieux.clone(), Arc::clone(&coffre));
+        assert_eq!(adresse().await, Ok(instance.adresse.clone()));
+
+        let identite = std::fs::read(poste.lieux.identite()).expect("identité");
+        let autre = String::from_utf8_lossy(&identite).replace(ALICE, BRUNO);
+        ecrire(&poste.lieux.identite(), autre.as_bytes());
+        assert_eq!(adresse().await, Err(Refus::SessionFermee), "autre compte");
+        std::fs::remove_file(poste.lieux.identite()).expect("suppression");
+        assert_eq!(adresse().await, Err(Refus::SessionFermee), "sans identité");
+        ecrire(&poste.lieux.identite(), &identite);
+
+        verrouiller(poste.coffre.as_ref()).expect("verrou");
+        assert_eq!(adresse().await, Err(Refus::SessionVerrouillee));
+        fermer(poste.coffre.as_ref()).expect("fermeture");
+        assert_eq!(adresse().await, Err(Refus::SessionFermee));
+    }
+
     /// Fait pointer la session du poste vers une autre instance locale.
     fn deplacer_vers(poste: &Poste, instance: &Instance) {
         let mut entree = poste.entree();
@@ -1159,6 +1276,49 @@ mod tests {
         assert_eq!(poste.renouveler().await, Err(Refus::JetonRefuse));
         assert_eq!(poste.etat().etat, Etat::Absente);
         assert!(poste.lieux.base().exists(), "la file reste");
+    }
+
+    /// Poste révoqué dont le trousseau refuse la suppression : la session se ferme quand même, et le reste au redémarrage.
+    #[tokio::test]
+    async fn un_jeton_refuse_ferme_meme_si_la_suppression_echoue() {
+        let (poste, _instance) = Poste::connecte(ALICE).await;
+        poste.coffre.effacement_refuse.store(true, Ordering::SeqCst);
+        deplacer_vers(&poste, &Instance::repondant("401 Unauthorized", "", "{}"));
+        assert_eq!(poste.renouveler().await, Err(Refus::JetonRefuse));
+        assert!(poste.entree().refuse, "marquée au trousseau");
+        let etat = poste.etat();
+        assert_eq!(etat.etat, Etat::Absente);
+        assert_eq!(etat.motif, Some(Motif::JetonRefuse));
+        assert_eq!(poste.renouveler().await, Err(Refus::SessionFermee));
+        assert_eq!(poste.deverrouiller(SECRET), Err(Refus::Trousseau));
+        assert!(poste.lieux.base().exists(), "la file reste");
+    }
+
+    #[tokio::test]
+    async fn un_jeton_refuse_ferme_meme_si_le_trousseau_refuse_tout() {
+        let (poste, _instance) = Poste::connecte(ALICE).await;
+        deplacer_vers(&poste, &Instance::repondant("401 Unauthorized", "", "{}"));
+        let mut entree = poste.entree();
+        // Jeton propre à cet essai : le refus en mémoire vaut pour tout le processus.
+        entree.jeton = jeton_de(CABINET, ALICE, "refuse-en-memoire");
+        ecrire_entree(poste.coffre.as_ref(), &entree).expect("entrée");
+        poste.coffre.effacement_refuse.store(true, Ordering::SeqCst);
+        poste.coffre.ecriture_refusee.store(true, Ordering::SeqCst);
+        assert_eq!(poste.renouveler().await, Err(Refus::JetonRefuse));
+        assert!(!poste.entree().refuse);
+        assert_eq!(poste.etat().motif, Some(Motif::JetonRefuse));
+        assert_eq!(poste.renouveler().await, Err(Refus::SessionFermee));
+    }
+
+    #[test]
+    fn une_entree_d_avant_le_refus_se_lit_et_le_refus_ne_s_ecrit_que_vrai() {
+        let ancienne = r#"{"v":1,"instance":"https://a.example","jeton":"j","verificateur":"x","echecs":0,"verrouille":false}"#;
+        let mut entree: Entree = serde_json::from_str(ancienne).expect("entrée");
+        assert!(!entree.refuse);
+        assert_eq!(serde_json::to_string(&entree).expect("json"), ancienne);
+        entree.refuse = true;
+        let relue = serde_json::to_string(&entree).expect("json");
+        assert!(relue.contains(r#""refuse":true"#));
     }
 
     /// L'utilisateur se reconnecte pendant qu'un ancien renouvellement attend son refus.
@@ -1206,6 +1366,56 @@ mod tests {
         );
         assert!(!poste.lieux.a_effacer().exists());
         assert!(poste.entree().jeton == jeton);
+    }
+
+    /// Données effacées, entrée du trousseau restée : l'état le dit, au lieu d'annoncer des données conservées.
+    #[tokio::test]
+    async fn un_effacement_retenu_par_le_trousseau_a_son_motif() {
+        let (poste, _instance) = Poste::connecte(ALICE).await;
+        poste.coffre.effacement_refuse.store(true, Ordering::SeqCst);
+        for element in poste.lieux.elements() {
+            let _ = std::fs::remove_file(element);
+        }
+        let lu = poste.etat();
+        assert_eq!(lu.motif, Some(Motif::IdentiteDifferente));
+        let retenu = Err(effacement::Reste::du_trousseau("verrouillé"));
+        let rendu = etat_apres_reprise(lu.clone(), &retenu);
+        assert_eq!(rendu.etat, Etat::Absente);
+        assert_eq!(rendu.motif, Some(Motif::EffacementResteTrousseau));
+        let message = rendu.message.expect("message");
+        assert!(message.contains("sont effacées") && message.contains("verrouillé"));
+        assert!(effacement_acheve(&retenu));
+
+        assert_eq!(etat_apres_reprise(lu.clone(), &Ok(false)), lu);
+        assert!(!effacement_acheve(&Ok(false)));
+        let acheve = etat_apres_reprise(lu, &Ok(true));
+        assert_eq!(acheve.motif, Some(Motif::EffacementAcheve));
+        assert!(effacement_acheve(&Ok(true)));
+    }
+
+    #[test]
+    fn l_ouverture_dit_si_la_page_est_a_recharger() {
+        let reponse = |ouverture, effacement_acheve| {
+            serde_json::to_value(ReponseOuverture {
+                ouverture,
+                effacement_acheve,
+            })
+            .expect("json")
+        };
+        assert_eq!(
+            reponse(Ouverture::Ouverte, true),
+            serde_json::json!({ "resultat": "ouverte", "effacement_acheve": true })
+        );
+        let autre = Ouverture::AutreCompte {
+            connu: false,
+            non_envoyees: None,
+        };
+        assert_eq!(
+            reponse(autre, false),
+            serde_json::json!({
+                "resultat": "autre_compte", "connu": false, "non_envoyees": null, "effacement_acheve": false
+            })
+        );
     }
 
     #[test]

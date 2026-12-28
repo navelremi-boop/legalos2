@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -59,9 +60,12 @@ import { lireAttente, type DepotEnAttente } from "@/modeles/attenteDepot";
 import {
   fichiersDepuisInput,
   importerDepuisDepot,
-  importerPlusieursFichiers,
   type MetaNoeudDepot,
 } from "@/documents/importerDocuments";
+import { importerPlusieursFichiers, type BilanImport } from "@/documents/importerLot";
+import { refusDuPoste } from "@/documents/refusDocuments";
+import { useCompteRendu } from "@/session/useCompteRendu";
+import { suivreOperation } from "@/sync/ecrituresEnCours";
 import { appliquerModeleArborescence } from "@/documents/modelesArborescenceApi";
 import { ouvrirDocument } from "@/documents/ouvrirDocument";
 import { fr } from "@/lib/fr";
@@ -141,6 +145,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [saisie, setSaisie] = useState("");
   const [erreurSaisie, setErreurSaisie] = useState("");
   const [message, setMessage] = useState("");
+  const rendreCompte = useCompteRendu(setMessage);
   const [versions, setVersions] = useState<VersionDocumentClasseur[]>([]);
   const [versionsOuvertes, setVersionsOuvertes] = useState(false);
   const [cibleDrop, setCibleDrop] = useState<string | null | undefined>(undefined);
@@ -148,6 +153,8 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
   const [importEnCours, setImportEnCours] = useState(false);
   const [pressePapier, setPressePapier] = useState<SourceDeplacement | null>(null);
   const [idsAttenteEnvoi, setIdsAttenteEnvoi] = useState<Set<string>>(() => new Set());
+  const refus = useSyncExternalStore(refusDuPoste.abonner, refusDuPoste.lire);
+  const causesRefus = useMemo(() => new Map(refus.map((r) => [r.documentId, r.cause])), [refus]);
   const inputRenRef = useRef<HTMLInputElement>(null);
   const inputFichierRef = useRef<HTMLInputElement>(null);
   const jeuRef = useRef(jeu);
@@ -553,44 +560,43 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     [dossierId],
   );
 
-  const executerImport = useCallback(
-    async (
-      fichiers: Awaited<ReturnType<typeof fichiersDepuisInput>>,
-      parentCible: string | null,
-      suite?: string,
-    ) => {
-      if (fichiers.length === 0) {
-        if (suite !== undefined && suite !== "") setMessage(fr(suite));
-        return;
-      }
+  /** Montre ou annonce toujours une issue : l'import peut finir après le départ de cet écran, base fermée. */
+  const conduireImport = useCallback(
+    async (parentCible: string | null, importer: (repertoireId: string | null) => Promise<BilanImport>) => {
       setImportEnCours(true);
       try {
-        const courantJeu = jeuRef.current;
-        const repertoireId = await resoudreParentImport(parentCible);
-        const bilan = await importerPlusieursFichiers({
-          dossierId,
-          repertoireId,
-          fichiers,
-          repertoires: courantJeu.repertoires,
-          documents: courantJeu.documents,
+        const { repertoireId, bilan } = await suivreOperation("import", async () => {
+          const destination = await resoudreParentImport(parentCible);
+          return { repertoireId: destination, bilan: await importer(destination) };
         });
-        const texte = suite !== undefined && suite !== "" ? `${bilan.message} ${suite}` : bilan.message;
-        setMessage(fr(texte.trim()));
-        if (bilan.reussis.length > 0) {
-          const premier = bilan.reussis[0];
-          if (premier !== undefined) {
-            setSelection({ kind: "document", id: premier.documentId });
-          }
-          if (repertoireId !== null) {
-            setOuverts((prev) => new Set(prev).add(repertoireId));
-          }
-          recharger();
+        rendreCompte(fr(bilan.message));
+        const premier = bilan.reussis[0];
+        if (premier !== undefined) {
+          setSelection({ kind: "document", id: premier.documentId });
+          if (repertoireId !== null) setOuverts((prev) => new Set(prev).add(repertoireId));
         }
+        recharger();
+      } catch {
+        rendreCompte(fr("L'import s'est arrêté avant de copier vos fichiers. Recommencez."));
       } finally {
         setImportEnCours(false);
       }
     },
-    [dossierId, recharger, resoudreParentImport],
+    [recharger, rendreCompte, resoudreParentImport],
+  );
+
+  const executerImport = useCallback(
+    (fichiers: readonly File[], parentCible: string | null) =>
+      conduireImport(parentCible, async (repertoireId) =>
+        importerPlusieursFichiers({
+          dossierId,
+          repertoireId,
+          fichiers: await fichiersDepuisInput(fichiers),
+          repertoires: jeuRef.current.repertoires,
+          documents: jeuRef.current.documents,
+        }),
+      ),
+    [conduireImport, dossierId],
   );
 
   const executerImportDepot = useCallback(
@@ -599,38 +605,22 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
       noeuds: readonly MetaNoeudDepot[],
       parentCible: string | null,
     ) => {
-      setImportEnCours(true);
-      try {
-        if (noeuds.length === 0) {
-          setMessage(fr("Aucun fichier à importer."));
-          return;
-        }
-        const courantJeu = jeuRef.current;
-        const repertoireId = await resoudreParentImport(parentCible);
-        const bilan = await importerDepuisDepot({
+      if (noeuds.length === 0) {
+        setMessage(fr("Aucun fichier à importer."));
+        return;
+      }
+      await conduireImport(parentCible, (repertoireId) =>
+        importerDepuisDepot({
           identifiant,
           noeuds,
           dossierId,
           parentId: repertoireId,
-          repertoires: courantJeu.repertoires,
-          documents: courantJeu.documents,
-        });
-        setMessage(fr(bilan.message));
-        if (bilan.reussis.length > 0 || bilan.repertoiresCrees > 0) {
-          const premier = bilan.reussis[0];
-          if (premier !== undefined) {
-            setSelection({ kind: "document", id: premier.documentId });
-          }
-          if (repertoireId !== null) {
-            setOuverts((prev) => new Set(prev).add(repertoireId));
-          }
-          recharger();
-        }
-      } finally {
-        setImportEnCours(false);
-      }
+          repertoires: jeuRef.current.repertoires,
+          documents: jeuRef.current.documents,
+        }),
+      );
     },
-    [dossierId, recharger, resoudreParentImport],
+    [conduireImport, dossierId],
   );
 
   const executerImportRef = useRef(executerImport);
@@ -681,9 +671,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
       return;
     }
     if (event.dataTransfer.files.length > 0) {
-      void fichiersDepuisInput(event.dataTransfer.files).then((fichiers) => {
-        void executerImportRef.current(fichiers, parentCible);
-      });
+      void executerImportRef.current([...event.dataTransfer.files], parentCible);
     }
   }
 
@@ -1423,7 +1411,16 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                             ) : (
                               fr(doc.nom)
                             )}
-                            {idsAttenteEnvoi.has(doc.id) ? (
+                            {causesRefus.has(doc.id) ? (
+                              <>
+                                <span className="classeur-etat-env" data-testid="document-envoi-refuse">
+                                  {fr("Pas envoyé")}
+                                </span>
+                                <small className="classeur-nomc__chemin" title={fr(causesRefus.get(doc.id) ?? "")}>
+                                  {fr(causesRefus.get(doc.id) ?? "")}
+                                </small>
+                              </>
+                            ) : idsAttenteEnvoi.has(doc.id) ? (
                               <span className="classeur-etat-env" data-testid="document-attente-envoi">
                                 {fr("En attente d'envoi")}
                               </span>
@@ -1551,12 +1548,10 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           hidden
           data-testid="documents-importer-input"
           onChange={(e) => {
-            const liste = e.target.files;
+            // Retenus avant de vider la sélection, qui les emporterait.
+            const fichiers = [...(e.target.files ?? [])];
             e.target.value = "";
-            if (liste === null || liste.length === 0) return;
-            void fichiersDepuisInput(liste).then((fichiers) => {
-              void executerImport(fichiers, parentPourContenu);
-            });
+            if (fichiers.length > 0) void executerImport(fichiers, parentPourContenu);
           }}
         />
         <button

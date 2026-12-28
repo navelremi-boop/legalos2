@@ -43,6 +43,8 @@ async function postJson<T>(
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
+      // Le corps porte le mot de passe ou un jeton : il ne suit aucune redirection.
+      redirect: "error",
     });
   } catch {
     return {

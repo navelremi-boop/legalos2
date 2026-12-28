@@ -89,23 +89,9 @@ async function main() {
   if (!tientDansLePlafond(6, 2)) fail("six opérations pour deux lignes sont refusées");
   ok("plafond : 3 opérations par ligne, essai négatif compris");
 
-  const deja = ecranDuPoste({
-    ecranPret: true,
-    authenticated: true,
-    localReady: true,
-    forceLogin: false,
-    syncDone: false,
-    aUnJeton: true,
-  });
+  const deja = ecranDuPoste({ session: "ouverte", baseSynchronisee: true, baseSuspendue: false });
   if (deja !== "coque") fail(`poste déjà synchronisé : ${deja}, coque attendue`);
-  const premier = ecranDuPoste({
-    ecranPret: true,
-    authenticated: true,
-    localReady: false,
-    forceLogin: false,
-    syncDone: false,
-    aUnJeton: true,
-  });
+  const premier = ecranDuPoste({ session: "ouverte", baseSynchronisee: false, baseSuspendue: false });
   if (premier !== "sync-initiale") fail(`premier poste : ${premier}, sync-initiale attendue`);
   ok("poste déjà synchronisé : coque sur les données locales, sans attendre le seau");
 

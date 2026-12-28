@@ -8,9 +8,11 @@ export type ConnexionRequest = {
 
 export type ConnexionResponse = {
   totp_requis: boolean;
-  access_token?: string;
+  access_token?: string | null;
+  /** Rendu avec `access_token` quand le cabinet n'exige pas la double authentification. */
+  refresh_token?: string | null;
   /** Jeton provisoire si totp_requis (à exposer côté API lors de l’implémentation S2). */
-  session_token?: string;
+  session_token?: string | null;
 };
 
 export type TotpVerifyRequest = {
