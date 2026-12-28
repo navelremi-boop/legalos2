@@ -1461,3 +1461,151 @@ async fn un_avoir_garde_les_identites_de_la_facture_et_la_fusion_laisse_les_fact
     let cii_apres = cii_depuis_base(&banc.pool, facture).await.unwrap();
     assert!(cii_apres.contains("Société Mûre"));
 }
+
+// ---------- temps saisi au formulaire, puis validé : sa diligence suit la facture ----------
+
+/// Saisie de temps du poste, par les trois routes que sa file d'envoi appelle : le temps, son brouillon sans numéro, et
+/// la diligence du même identifiant. Aucune colonne écrite en SQL : l'API seule fait le lien.
+async fn saisie_de_temps(banc: &Banc, c: &Cabinet, dossier: Uuid) -> (Uuid, Uuid) {
+    let temps = Uuid::now_v7();
+    let brouillon = Uuid::now_v7();
+    let type_temps: Uuid = sqlx::query_scalar(
+        "SELECT id FROM types_diligence WHERE cabinet_id = $1 AND code = 'temps_passe'",
+    )
+    .bind(c.id)
+    .fetch_one(&banc.pool)
+    .await
+    .expect("type temps passé");
+    for (route, corps) in [
+        (
+            "/temps",
+            json!({ "id": temps, "dossier_id": dossier, "minutes": 60, "libelle": "Étude",
+                    "taux_centimes_heure": 25_000, "idempotence_cle": format!("{temps}:temps") }),
+        ),
+        (
+            "/brouillons-facture",
+            json!({ "id": brouillon, "dossier_id": dossier, "temps_id": temps, "libelle": "Étude",
+                    "ht_centimes": 25_000, "taux_centimes_heure": 25_000,
+                    "idempotence_cle": format!("{brouillon}:brouillon") }),
+        ),
+        (
+            "/diligences",
+            json!({ "id": temps, "dossier_id": dossier, "date_diligence": "2026-10-05", "type_id": type_temps,
+                    "quantite_milli": 60_000, "prix_unitaire_centimes": 25_000, "description": "Étude",
+                    "idempotence_cle": format!("{temps}:diligence") }),
+        ),
+    ] {
+        let (statut, reponse) = appel(&banc.app, "POST", route, &c.jeton, corps).await;
+        assert!(statut.is_success(), "{route} : {statut} {reponse:?}");
+    }
+    (temps, brouillon)
+}
+
+async fn etat_diligence(banc: &Banc, id: Uuid) -> (String, Option<Uuid>) {
+    sqlx::query_as("SELECT etat, facture_id FROM diligences WHERE id = $1")
+        .bind(id)
+        .fetch_one(&banc.pool)
+        .await
+        .expect("diligence")
+}
+
+async fn facture_du_temps(banc: &Banc, c: &Cabinet, dossier: Uuid, id: Uuid) {
+    assurer_taux_tva(banc, c.id).await;
+    let (statut, reponse) = appel(
+        &banc.app,
+        "POST",
+        "/factures",
+        &c.jeton,
+        json!({ "id": id, "dossier_id": dossier, "lignes": [
+            { "libelle": "Étude", "nature": "honoraires", "montant_ht_centimes": 25_000 }
+        ] }),
+    )
+    .await;
+    assert_eq!(statut, StatusCode::OK, "{reponse:?}");
+}
+
+#[tokio::test]
+async fn valider_un_temps_saisi_facture_sa_diligence_et_ne_la_facture_pas_deux_fois() {
+    let banc = banc().await;
+    let serie = Uuid::now_v7();
+    let c = creer_cabinet(&banc, "Cabinet temps", serie).await;
+    let (statut, _) = ecrire_identite(
+        &banc,
+        &c,
+        "temps",
+        identite_complete("Temps", 50_000_001, 30),
+    )
+    .await;
+    assert_eq!(statut, StatusCode::OK);
+    let dossier = creer_dossier(&banc, &c).await;
+    let client = creer_contact(
+        &banc,
+        &c,
+        &Fiche {
+            nature: "morale",
+            nom: "Société Prune",
+            prenoms: None,
+            siren: Some(siren(50_000_002)),
+            tva: Some(tva_fr(&siren(50_000_002))),
+            type_client: "professionnel",
+            adresses: vec![("siege", "12 avenue Foch\n69006 Lyon")],
+        },
+    )
+    .await;
+    designer_client(&banc, &c, dossier, client).await;
+
+    let (temps, facture) = saisie_de_temps(&banc, &c, dossier).await;
+    facture_du_temps(&banc, &c, dossier, facture).await;
+    let (statut, corps) = valider(&banc, &c, facture).await;
+    assert_eq!(statut, StatusCode::OK, "{corps:?}");
+    assert_eq!(
+        etat_diligence(&banc, temps).await,
+        ("facturee".to_owned(), Some(facture))
+    );
+
+    // Le même temps, déjà réservé par un autre brouillon : la validation est refusée, rien ne change.
+    let (autre_temps, legs) = saisie_de_temps(&banc, &c, dossier).await;
+    let reservation = brouillon(&banc, &c, dossier, json!({})).await;
+    sqlx::query("UPDATE diligences SET etat = 'reservee', brouillon_id = $2 WHERE id = $1")
+        .bind(autre_temps)
+        .bind(reservation)
+        .execute(&banc.pool)
+        .await
+        .expect("réservation");
+    facture_du_temps(&banc, &c, dossier, legs).await;
+    let (statut, refus) = valider(&banc, &c, legs).await;
+    assert_eq!(statut, StatusCode::CONFLICT, "{refus:?}");
+    assert_eq!(
+        etat_diligence(&banc, autre_temps).await,
+        ("reservee".to_owned(), None)
+    );
+    let restee: (String, Option<i64>) =
+        sqlx::query_as("SELECT statut, numero FROM factures WHERE id = $1")
+            .bind(legs)
+            .fetch_one(&banc.pool)
+            .await
+            .expect("facture");
+    assert_eq!(restee, ("brouillon".to_owned(), None));
+
+    // Diligence corrigée, déplacée ou supprimée après la saisie : la facture ne la reprend plus, elle est refusée.
+    let ailleurs = creer_dossier(&banc, &c).await;
+    for modification in [
+        "UPDATE diligences SET montant_ht_centimes = 50000 WHERE id = $1 AND $2::uuid IS NOT NULL",
+        "UPDATE diligences SET dossier_id = $2 WHERE id = $1",
+        "UPDATE diligences SET facturable = FALSE WHERE id = $1 AND $2::uuid IS NOT NULL",
+        "DELETE FROM diligences WHERE id = $1 AND $2::uuid IS NOT NULL",
+    ] {
+        let (temps, facture) = saisie_de_temps(&banc, &c, dossier).await;
+        let touchees = sqlx::query(modification)
+            .bind(temps)
+            .bind(ailleurs)
+            .execute(&banc.pool)
+            .await
+            .expect("modification")
+            .rows_affected();
+        assert_eq!(touchees, 1, "{modification}");
+        facture_du_temps(&banc, &c, dossier, facture).await;
+        let (statut, refus) = valider(&banc, &c, facture).await;
+        assert_eq!(statut, StatusCode::CONFLICT, "{modification} : {refus:?}");
+    }
+}

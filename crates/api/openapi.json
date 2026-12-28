@@ -5274,6 +5274,16 @@
               }
             }
           },
+          "409": {
+            "description": "Temps saisi au formulaire déjà facturé ou réservé ailleurs, modifié depuis sa saisie, ou absent du registre des diligences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Erreur interne (numérotation, génération du PDF Factur-X)",
             "content": {

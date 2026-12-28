@@ -309,6 +309,7 @@ pub async fn creer_brouillon(
         (status = 200, description = "Facture validée : numéro définitif attribué par le serveur, PDF Factur-X et CII figés ; rejeu sans effet sur une facture déjà validée", body = FactureResponse),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Facture introuvable, d'un autre cabinet ou d'un dossier restreint hors accès (même réponse)", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Temps saisi au formulaire déjà facturé ou réservé ailleurs, modifié depuis sa saisie, ou absent du registre des diligences", body = crate::error::ApiErrorBody),
         (status = 500, description = "Erreur interne (numérotation, génération du PDF Factur-X)", body = crate::error::ApiErrorBody),
     )
 )]
@@ -370,6 +371,7 @@ pub async fn valider_a(
         assurer_artefacts(state, cabinet_id, utilisateur_id, id).await?;
         return charger(state, cabinet_id, id).await;
     }
+    controler_temps_de_la_facture(&mut tx, cabinet_id, actuelle.2, id).await?;
     // Les deux identités d'abord : un refus ne consomme aucun numéro.
     let vendeur = vendeur_du_cabinet(&mut tx, cabinet_id).await?;
     let contact_id = match actuelle.4 {
@@ -441,7 +443,8 @@ pub async fn valider_a(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal("numéro brouillon"))?;
-    // Diligences réservées par ce brouillon → facturées et immuables.
+    // Diligences de ce brouillon → facturées et immuables : celles qu'il réserve, et celle du temps saisi au
+    // formulaire qu'il porte, restée libre (elle a l'identifiant du temps : le poste n'envoie pas d'autre lien).
     sqlx::query(
         r#"
         UPDATE diligences
@@ -451,8 +454,12 @@ pub async fn valider_a(
             revision = revision + 1,
             modifie_le = NOW()
         WHERE cabinet_id = $2
-          AND brouillon_id = $1
-          AND etat = 'reservee'
+          AND (
+              (brouillon_id = $1 AND etat = 'reservee')
+              OR (etat = 'libre' AND id IN (
+                  SELECT temps_id FROM brouillons_facture WHERE id = $1 AND temps_id IS NOT NULL
+              ))
+          )
         "#,
     )
     .bind(id)
@@ -466,6 +473,57 @@ pub async fn valider_a(
     // PDF + Factur-X figés après attribution du numéro (cahier § 3.7).
     assurer_artefacts(state, cabinet_id, utilisateur_id, id).await?;
     charger(state, cabinet_id, id).await
+}
+
+/// Facture tirée d'un temps saisi au formulaire (`brouillons_facture.temps_id`) : sa diligence, qui a l'identifiant du
+/// temps, doit encore être celle que la facture reprend. Sinon ce temps serait facturé deux fois, ou facturé au client
+/// d'un autre dossier, ou pour un montant corrigé depuis. La diligence reste verrouillée jusqu'à la fin de la validation.
+async fn controler_temps_de_la_facture(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    cabinet_id: Uuid,
+    dossier_id: Uuid,
+    facture_id: Uuid,
+) -> Result<(), ApiError> {
+    let temps = sqlx::query_as::<_, (Uuid, i64)>(
+        "SELECT temps_id, ht_centimes FROM brouillons_facture WHERE id = $1 AND cabinet_id = $2 AND temps_id IS NOT NULL",
+    )
+    .bind(facture_id)
+    .bind(cabinet_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("temps de la facture"))?;
+    let Some((temps_id, ht_centimes)) = temps else {
+        return Ok(());
+    };
+    let diligence = sqlx::query_as::<_, (String, Option<Uuid>, Uuid, i64, bool)>(
+        r#"
+        SELECT etat, brouillon_id, dossier_id, montant_ht_centimes, facturable
+        FROM diligences WHERE id = $1 AND cabinet_id = $2 FOR UPDATE
+        "#,
+    )
+    .bind(temps_id)
+    .bind(cabinet_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| ApiError::internal("diligence du temps"))?
+    .ok_or_else(|| {
+        ApiError::conflict("Ce temps n'est pas au registre des diligences : il a été supprimé, ou n'est pas encore arrivé.")
+    })?;
+    let (etat, brouillon, dossier, montant, facturable) = diligence;
+    if etat == "reservee" && brouillon == Some(facture_id) {
+        return Ok(());
+    }
+    if etat != "libre" {
+        return Err(ApiError::conflict(
+            "Ce temps figure déjà sur une autre facture ou un autre brouillon.",
+        ));
+    }
+    if dossier != dossier_id || montant != ht_centimes || !facturable {
+        return Err(ApiError::conflict(
+            "Ce temps a été modifié depuis sa saisie. Préparez la facture depuis les diligences du dossier.",
+        ));
+    }
+    Ok(())
 }
 
 /// Enregistre la copie figée des identités (une seule fois par facture ; la base refuse toute modification).

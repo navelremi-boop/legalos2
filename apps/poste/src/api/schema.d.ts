@@ -8147,6 +8147,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Temps saisi au formulaire déjà facturé ou réservé ailleurs, modifié depuis sa saisie, ou absent du registre des diligences */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Erreur interne (numérotation, génération du PDF Factur-X) */
             500: {
                 headers: {
