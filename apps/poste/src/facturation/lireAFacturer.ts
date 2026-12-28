@@ -9,17 +9,12 @@ import {
 } from "@/conventions/stockConvention";
 import {
   lignesAFacturer,
-  type DiligenceLibreFacturable,
   type DossierAFacturerBase,
   type LigneAFacturer,
 } from "@/facturation/aFacturer";
+import { lireRegistre } from "@/facturation/lireRegistre";
 import { aujourdhuiParis } from "@/lib/jourParis";
 import { getPowerSyncDatabase } from "@/sync/database";
-
-type DiligenceLue = {
-  dossier_id: string;
-  montant_ht_centimes: number | null;
-};
 
 type DossierLu = {
   id: string;
@@ -81,10 +76,7 @@ function versConventionLocale(ligne: ConventionLue): ConventionDossier | null {
 export async function lireAFacturerLocal(): Promise<LigneAFacturer[]> {
   const database = await getPowerSyncDatabase();
   const [diligences, dossiers, parties, conventions] = await Promise.all([
-    database.getAll<DiligenceLue>(
-      `SELECT dossier_id, montant_ht_centimes FROM diligences
-       WHERE etat = 'libre' AND facturable = 1`,
-    ),
+    lireRegistre(database),
     database.getAll<DossierLu>(`SELECT id, nom, reference, chemise FROM dossiers`),
     database.getAll<PartieLue>(`SELECT dossier_id, nom, role FROM parties`),
     database.getAll<ConventionLue>(
@@ -127,10 +119,5 @@ export async function lireAFacturerLocal(): Promise<LigneAFacturer[]> {
     conventionManquante: alerteDuDossier(conventionsParDossier.get(dossier.id) ?? [], aujourdhui),
   }));
 
-  const libres: DiligenceLibreFacturable[] = diligences.map((ligne) => ({
-    dossierId: ligne.dossier_id,
-    montantHtCentimes: ligne.montant_ht_centimes ?? 0,
-  }));
-
-  return lignesAFacturer(libres, bases);
+  return lignesAFacturer(diligences, bases);
 }

@@ -1,22 +1,13 @@
 import { getPowerSyncDatabase } from "@/sync/database";
 import { lireFacturesCabinet, type FactureCabinet } from "@/facturation/lireFacturesCabinet";
+import { lireRegistre } from "@/facturation/lireRegistre";
 import { compterAClasser } from "@/messagerie/classement";
 import {
   synthetiserTableauDeBord,
-  type DiligenceTempsLibre,
   type FactureTableau,
   type PeriodeTableau,
   type SyntheseTableau,
 } from "@/facturation/tableauDeBord";
-
-type DiligenceLue = {
-  dossier_id: string;
-  quantite_milli: number | null;
-  montant_ht_centimes: number | null;
-  code: string | null;
-  dossier_nom: string | null;
-  dossier_reference: string | null;
-};
 
 type MailLue = {
   id: string;
@@ -56,34 +47,14 @@ export async function lireTableauDeBord(
   aujourdhui: string,
 ): Promise<LectureTableauDeBord> {
   const database = await getPowerSyncDatabase();
-  const [factures, diligencesLues, mails, envois] = await Promise.all([
+  const [factures, diligences, mails, envois] = await Promise.all([
     lireFacturesCabinet(),
-    database.getAll<DiligenceLue>(
-      `SELECT d.dossier_id AS dossier_id,
-              d.quantite_milli AS quantite_milli,
-              d.montant_ht_centimes AS montant_ht_centimes,
-              t.code AS code,
-              dos.nom AS dossier_nom,
-              dos.reference AS dossier_reference
-       FROM diligences d
-       LEFT JOIN types_diligence t ON t.id = d.type_id
-       LEFT JOIN dossiers dos ON dos.id = d.dossier_id
-       WHERE d.etat = 'libre' AND d.facturable = 1`,
-    ),
+    lireRegistre(database),
     database.getAll<MailLue>(`SELECT id AS id, etat_classement AS etat_classement FROM messages`),
     database.getAll<{ facture_id: string }>(
       `SELECT facture_id AS facture_id FROM envois_plateforme`,
     ),
   ]);
-
-  const diligences: DiligenceTempsLibre[] = diligencesLues.map((d) => ({
-    dossierId: d.dossier_id,
-    quantiteMilli: d.quantite_milli ?? 0,
-    montantHtCentimes: d.montant_ht_centimes ?? 0,
-    tempsPasse: (d.code ?? "") === "temps_passe",
-    dossierNom: d.dossier_nom,
-    dossierReference: d.dossier_reference,
-  }));
 
   const synthese = synthetiserTableauDeBord(
     factures.map(versFactureTableau),

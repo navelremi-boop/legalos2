@@ -149,7 +149,7 @@ describe("journal local des suites données aux mails", () => {
 });
 
 /** Base locale fictive : mémorise les écritures de temps et sert les lectures que le chemin d'écriture fait. */
-function baseFictive(options: { cabinet?: boolean; dossier?: { restreint: number } | null; taux?: number | null }) {
+function baseFictive(options: { sansType?: boolean; cabinet?: boolean; dossier?: { restreint: number } | null; taux?: number | null }) {
   const ecritures: { sql: string; valeurs: unknown[] }[] = [];
   const base: BaseTemps = {
     getAll: ((sql: string) => {
@@ -159,6 +159,8 @@ function baseFictive(options: { cabinet?: boolean; dossier?: { restreint: number
         return Promise.resolve(options.taux === null || options.taux === undefined ? [] : [{ centimes_par_heure: options.taux }]);
       }
       if (sql.includes("FROM utilisateurs")) return Promise.resolve([{ id: "utilisateur-local" }]);
+      if (sql.startsWith("SELECT id FROM types_diligence")) return Promise.resolve(options.sansType ? [] : [{ id: "type-temps" }]);
+      if (sql.includes("FROM types_diligence")) return Promise.resolve([{ code: "temps_passe", actif: 1 }]);
       return Promise.resolve([]);
     }) as BaseTemps["getAll"],
     writeTransaction: ((travail: (tx: { execute: (sql: string, valeurs: unknown[]) => Promise<void> }) => Promise<unknown>) =>
@@ -195,8 +197,25 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
       maintenant: instant,
     });
     assert.equal(resultat.ok, true);
-    assert.equal(ecritures.length, 2);
-    const [temps, brouillon] = ecritures;
+    assert.equal(ecritures.length, 3);
+    const [temps, brouillon, diligence] = ecritures;
+    // La diligence porte ce temps au registre : même identifiant, mêmes minutes, même montant, libre.
+    assert.match(diligence?.sql ?? "", /INSERT INTO diligences/u);
+    assert.match(diligence?.sql ?? "", /'libre'/u);
+    assert.equal(diligence?.valeurs[0], temps?.valeurs[0]);
+    assert.deepEqual(diligence?.valeurs.slice(2, 13), [
+      "dossier-1",
+      "2026-10-14",
+      "utilisateur-1",
+      "Réponse à un mail",
+      "type-temps",
+      12_000,
+      9_000,
+      1_800,
+      1,
+      "mail",
+      "utilisateur-1",
+    ]);
     assert.match(temps?.sql ?? "", /INSERT INTO temps_saisis/u);
     assert.match(brouillon?.sql ?? "", /INSERT INTO brouillons_facture/u);
     // id, cabinet, dossier, intervenant, minutes, libellé, taux, HT, visibilité, date
@@ -232,6 +251,13 @@ describe("saisie du temps d'un mail : le chemin d'écriture des temps du poste",
     });
     assert.equal(resultat.ok, false);
     if (!resultat.ok) assert.match(resultat.message, /Aucun taux horaire.*Taux, euros par heure/u);
+    assert.equal(ecritures.length, 0);
+  });
+
+  it("essai négatif : sans type « temps passé », rien n'est écrit : le temps serait perdu pour la facturation", async () => {
+    const { base, ecritures } = baseFictive({ taux: 9_000, sansType: true });
+    const resultat = await saisirTempsDuMail(base, { dossierId: "d", minutes: 6, actes: [], intervenantId: null });
+    assert.equal(resultat.ok, false);
     assert.equal(ecritures.length, 0);
   });
 

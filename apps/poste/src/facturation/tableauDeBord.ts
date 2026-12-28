@@ -2,6 +2,7 @@
  * Indicateurs du Tableau de bord — calculs purs hors composants (`docs/tableau-de-bord.md`).
  */
 
+import { calculerNonFacture, type LigneRegistre } from "./nonFacture.ts";
 import { encoursParAnciennete, type FactureEncours, type SyntheseEncours } from "@/facturation/encours";
 
 export type PeriodeTableau = {
@@ -46,13 +47,7 @@ export type FactureTableau = FactureEncours & {
   dossierChemise?: string | null;
 };
 
-export type DiligenceTempsLibre = {
-  dossierId: string;
-  /** Quantité en milli-unités (60_000 = 1 h pour le temps passé). */
-  quantiteMilli: number;
-  montantHtCentimes: number;
-  /** true si type temps passé. */
-  tempsPasse: boolean;
+export type DiligenceRegistre = LigneRegistre & {
   dossierNom?: string | null;
   dossierReference?: string | null;
 };
@@ -89,6 +84,33 @@ export type SyntheseTableau = {
   rentabiliteClients: RentabiliteClient[];
 };
 
+/** Une pièce validée compte dans le facturé ; un brouillon, jamais. */
+function facturesValidees<T extends { statut: string }>(factures: readonly T[]): T[] {
+  return factures.filter((f) => f.statut !== "brouillon");
+}
+
+/** Montant HT d'une pièce dans le facturé : l'instance enregistre un avoir avec les montants positifs de sa facture. */
+function htFacture(f: { type: string; montantHtCentimes: number }): number {
+  return f.type === "avoir" ? -Math.abs(f.montantHtCentimes) : f.montantHtCentimes;
+}
+
+/** Facturé HT par dossier, avoirs déduits. Partagé avec l'écran Dossiers. */
+export function factureHtParDossier(
+  factures: readonly {
+    dossierId: string | null;
+    montantHtCentimes: number;
+    type: string;
+    statut: string;
+  }[],
+): Map<string, number> {
+  const totaux = new Map<string, number>();
+  for (const f of facturesValidees(factures)) {
+    if (!f.dossierId) continue;
+    totaux.set(f.dossierId, (totaux.get(f.dossierId) ?? 0) + htFacture(f));
+  }
+  return totaux;
+}
+
 function dansPeriode(date: string | null, periode: PeriodeTableau): boolean {
   if (!date) return false;
   return date >= periode.debut && date <= periode.fin;
@@ -97,49 +119,41 @@ function dansPeriode(date: string | null, periode: PeriodeTableau): boolean {
 /**
  * Synthèse TDB. `aujourdhui` = jour civil Paris pour l'encours.
  * Les factures et diligences reçues sont déjà limitées aux dossiers accessibles.
+ * Rentabilité : facturé HT ÷ valeur de tout le temps passé, quel que soit l'état de la diligence.
  */
 export function synthetiserTableauDeBord(
   factures: readonly FactureTableau[],
-  diligences: readonly DiligenceTempsLibre[],
+  diligences: readonly DiligenceRegistre[],
   periode: PeriodeTableau,
   aujourdhui: string,
 ): SyntheseTableau {
-  const validees = factures.filter((f) => f.statut !== "brouillon");
+  const validees = facturesValidees(factures);
   const dePeriode = validees.filter((f) => dansPeriode(f.dateEmission, periode));
 
   let factureHt = 0;
   let nombreHorsAvoirs = 0;
   let encaissePeriode = 0;
   for (const f of dePeriode) {
-    factureHt += f.montantHtCentimes;
+    factureHt += htFacture(f);
     if (f.type !== "avoir") nombreHorsAvoirs += 1;
     encaissePeriode += f.encaisseCentimes;
   }
 
   const encours = encoursParAnciennete(validees, aujourdhui);
 
-  const dossiersTemps = new Set<string>();
-  let minutesTemps = 0;
-  let valeurHt = 0;
-  for (const d of diligences) {
-    if (d.tempsPasse) {
-      minutesTemps += Math.round(d.quantiteMilli / 1_000);
-      dossiersTemps.add(d.dossierId);
-    }
-    valeurHt += d.montantHtCentimes;
-  }
+  const nonFacture = calculerNonFacture(diligences);
 
   const valeurParDossier = new Map<string, { minutes: number; valeur: number; nom: string; ref: string | null }>();
   for (const d of diligences) {
-    if (!d.tempsPasse) continue;
+    if (d.minutes === 0) continue;
     const actuel = valeurParDossier.get(d.dossierId) ?? {
       minutes: 0,
       valeur: 0,
       nom: d.dossierNom ?? "",
       ref: d.dossierReference ?? null,
     };
-    actuel.minutes += Math.round(d.quantiteMilli / 1_000);
-    actuel.valeur += d.montantHtCentimes;
+    actuel.minutes += d.minutes;
+    actuel.valeur += d.htCentimes;
     if (!actuel.nom && d.dossierNom) actuel.nom = d.dossierNom;
     if (!actuel.ref && d.dossierReference) actuel.ref = d.dossierReference;
     valeurParDossier.set(d.dossierId, actuel);
@@ -152,11 +166,7 @@ export function synthetiserTableauDeBord(
     if (!meta.ref && f.dossierReference) meta.ref = f.dossierReference;
   }
 
-  const htParDossier = new Map<string, number>();
-  for (const f of validees) {
-    if (!f.dossierId) continue;
-    htParDossier.set(f.dossierId, (htParDossier.get(f.dossierId) ?? 0) + f.montantHtCentimes);
-  }
+  const htParDossier = factureHtParDossier(validees);
 
   const rentabiliteDossiers: RentabiliteDossier[] = [...valeurParDossier.entries()]
     .map(([dossierId, meta]) => {
@@ -184,7 +194,7 @@ export function synthetiserTableauDeBord(
       encaisseCentimes: 0,
       encoursCentimes: 0,
     };
-    ligne.factureHtCentimes += f.montantHtCentimes;
+    ligne.factureHtCentimes += htFacture(f);
     ligne.encaisseCentimes += f.encaisseCentimes;
     if (!f.irrecouvrable) {
       ligne.encoursCentimes += Math.max(0, f.montantTtcCentimes - f.encaisseCentimes);
@@ -201,9 +211,9 @@ export function synthetiserTableauDeBord(
     encaisseCentimes: encaissePeriode,
     encours,
     diligences: {
-      minutesTemps,
-      valeurHtCentimes: valeurHt,
-      nombreDossiers: dossiersTemps.size,
+      minutesTemps: nonFacture.total.minutes,
+      valeurHtCentimes: nonFacture.total.htCentimes,
+      nombreDossiers: [...nonFacture.parDossier.values()].filter((d) => d.minutes !== 0).length,
     },
     rentabiliteDossiers,
     rentabiliteClients,

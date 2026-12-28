@@ -10,6 +10,8 @@ import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
 import { propositionTemps } from "@/messagerie/tempsMail";
 import { isChemiseId, type ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
+import { lireRegistre } from "@/facturation/lireRegistre";
+import { calculerNonFacture } from "@/facturation/nonFacture";
 import type { DonneesJournee, LigneJournee } from "@/screens/typesJournee";
 import { formatDateLongue, formatDuree, formatMontant } from "@/lib/format";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -336,7 +338,7 @@ export function Journee({
       const aujourd = aujourdhuiParis();
       void getPowerSyncDatabase()
         .then(async (database) => {
-          const [agendas, dossiers, aClasser, classes, saisies, factures] = await Promise.all([
+          const [agendas, dossiers, aClasser, classes, registre] = await Promise.all([
             database.getAll<{
               id: string;
               titre: string;
@@ -363,12 +365,7 @@ export function Journee({
             database.getAll<{ id: string; dossier_id: string }>(
               "SELECT id, dossier_id FROM messages WHERE etat_classement = 'classe' AND dossier_id IS NOT NULL LIMIT 5",
             ),
-            database.getAll<{ id: string; minutes: number; ht_centimes: number }>(
-              "SELECT id, minutes, ht_centimes FROM temps_saisis",
-            ),
-            database.getAll<{ temps_id: string | null }>(
-              "SELECT temps_id FROM brouillons_facture WHERE numero IS NOT NULL",
-            ),
+            lireRegistre(database),
           ]);
           const parId = new Map(dossiers.map((dossier) => [dossier.id, dossier]));
           const chemiseDe = (id: string) => {
@@ -470,16 +467,7 @@ export function Journee({
                   });
                 }),
             ],
-            nonFacture: saisies.reduce(
-              (total, ligne) => {
-                if (factures.some((facture) => facture.temps_id === ligne.id)) return total;
-                return {
-                  minutes: total.minutes + ligne.minutes,
-                  htCentimes: total.htCentimes + ligne.ht_centimes,
-                };
-              },
-              { minutes: 0, htCentimes: 0 },
-            ),
+            nonFacture: calculerNonFacture(registre).total,
           } satisfies DonneesJournee;
           return {
             journee,

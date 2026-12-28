@@ -14,17 +14,20 @@ import {
   libellePhaseChrono,
   type EtatChrono,
 } from "@/facturation/chronoTemps";
-import { enregistrerTemps, tauxApplicableSansChamp } from "@/facturation/ecrireTemps";
-import { ecrireDiligenceLocale } from "@/diligences/ecrireDiligence";
+import { tauxApplicableSansChamp } from "@/facturation/ecrireTemps";
+import { enregistrerTempsRegistre } from "@/facturation/enregistrerTempsRegistre";
 import {
   filtrerSaisies,
   grouperParJour,
   resumeTemps,
   voletTemps,
+  etatSaisie,
+  libelleStatutSaisie,
   type FiltreSaisie,
   type PerimetreSaisie,
   type SaisieTemps,
 } from "@/facturation/listeTemps";
+import { minutesDeTemps } from "@/facturation/nonFacture";
 import { libelleMembre } from "@/identite/libelleMembre";
 import { isChemiseId } from "@/lib/chemise";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
@@ -54,6 +57,7 @@ type LigneSql = {
   prix_unitaire_centimes: number;
   montant_ht_centimes: number;
   etat: string;
+  facturable: number;
   type_code: string;
   type_libelle: string;
   dossier_nom: string | null;
@@ -97,7 +101,7 @@ export function EcranTemps({
           const diligences = await database.getAll<LigneSql>(
             `SELECT dil.id, dil.date_diligence, dil.quantite_milli, dil.description,
                     dil.dossier_id, dil.intervenant_id, dil.prix_unitaire_centimes,
-                    dil.montant_ht_centimes, dil.etat, td.code AS type_code, td.libelle AS type_libelle,
+                    dil.montant_ht_centimes, dil.etat, dil.facturable, td.code AS type_code, td.libelle AS type_libelle,
                     d.nom AS dossier_nom, d.chemise AS dossier_chemise, d.reference AS dossier_reference,
                     u.email AS intervenant_email, u.civilite AS intervenant_civilite,
                     u.prenom AS intervenant_prenom, u.nom AS intervenant_nom_famille,
@@ -108,10 +112,7 @@ export function EcranTemps({
              LEFT JOIN utilisateurs u ON u.id = dil.intervenant_id`,
           );
           return diligences.map((ligne) => {
-            const minutes =
-              ligne.type_code === "temps_passe"
-                ? Math.trunc(ligne.quantite_milli / 1_000)
-                : 0;
+            const minutes = minutesDeTemps(ligne.type_code, ligne.quantite_milli);
             const prefixe =
               ligne.type_code === "temps_passe" ? "" : `${ligne.type_libelle}, `;
             return {
@@ -137,7 +138,8 @@ export function EcranTemps({
                 }) || undefined,
               tauxCentimesHeure: ligne.prix_unitaire_centimes,
               htCentimes: ligne.montant_ht_centimes,
-              facturee: ligne.etat === "facturee",
+              etat: ligne.etat,
+              facturable: ligne.facturable === 1,
             };
           });
         })
@@ -183,37 +185,17 @@ export function EcranTemps({
       return;
     }
     const libelle = chrono.libelle.trim() === "" ? fr("Chronomètre") : chrono.libelle.trim();
-    const ecrit = await enregistrerTemps(database, {
+    const ecrit = await enregistrerTempsRegistre(database, {
       dossierId,
       minutes: minutesArret,
       libelle,
       tauxCentimesHeure: taux.centimes,
       intervenantId: moiId,
+      origine: "chronometre",
     });
     if (!ecrit.ok) {
       setMessage(fr(ecrit.message));
       return;
-    }
-    const types = await database.getAll<{ id: string }>(
-      `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif = 1 LIMIT 1`,
-    );
-    const typeId = types[0]?.id;
-    if (typeId) {
-      const miroir = await ecrireDiligenceLocale({
-        dossierId,
-        dateDiligence: aujourdhuiParis(),
-        typeId,
-        quantiteMilli: minutesArret * 1_000,
-        prixUnitaireCentimes: taux.centimes,
-        description: libelle,
-        diligenceId: ecrit.tempsId,
-        tempsId: ecrit.tempsId,
-        origine: "chronometre",
-      });
-      if (!miroir.ok) {
-        setMessage(fr(miroir.message));
-        return;
-      }
     }
     onChrono(chronoArrete());
     setMessage(fr(`${formatDuree(minutesArret * 60)} enregistrées.`));
@@ -397,7 +379,7 @@ export function EcranTemps({
                     </h3>
                     <ul>
                       {groupe.saisies.map((ligne) => (
-                        <li key={ligne.id} className="temps-ligne" data-facturee={ligne.facturee ? "true" : "false"}>
+                        <li key={ligne.id} className="temps-ligne" data-facturee={ligne.etat === "facturee" ? "true" : "false"}>
                           <span className="temps-ligne__ref">
                             {ligne.chemise ? (
                               <span className="mails-dos" data-testid="temps-pastille" data-chemise={ligne.chemise}>
@@ -423,8 +405,8 @@ export function EcranTemps({
                               {fr(`${formatMontant(ligne.tauxCentimesHeure)} par h`)}
                             </span>
                           </span>
-                          <span className="temps-ligne__statut" data-etat={ligne.facturee ? "facture" : "a-facturer"}>
-                            {ligne.facturee ? fr("Facturé") : fr("Non facturé")}
+                          <span className="temps-ligne__statut" data-etat={etatSaisie(ligne)}>
+                            {fr(libelleStatutSaisie(ligne))}
                           </span>
                         </li>
                       ))}

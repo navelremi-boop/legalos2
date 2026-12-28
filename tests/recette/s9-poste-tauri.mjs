@@ -579,6 +579,16 @@ try {
   if (brouillonApres.includes("null") || brouillonApres === "[]") {
     fail(`numéro local resté vide (${brouillonApres})`);
   }
+  // Reprises, point 1 : le temps validé au formulaire quitte le non facturé, à l'instance puis sur le poste.
+  const registre = await sqlServeur(
+    `SELECT d.etat || '|' || (d.facture_id = b.id) FROM diligences d JOIN brouillons_facture b ON b.temps_id = d.id WHERE b.dossier_id = '${dossierId}' AND b.libelle = 'Honoraires fictifs'`,
+  );
+  if (registre !== "facturee|true") fail(`diligence du temps validé : ${registre || "absente"}, attendu facturee`);
+  let etatLocal = "";
+  for (const debut = Date.now(); Date.now() - debut < 30_000 && !etatLocal.includes("facturee"); await sleep(500)) {
+    etatLocal = await sqliteLocal(`SELECT etat FROM diligences WHERE dossier_id = '${dossierId}' AND description = 'Honoraires fictifs'`);
+  }
+  if (!etatLocal.includes("facturee")) fail(`diligence du temps validé sur le poste : ${etatLocal}`);
   console.log(
     "s9-poste: OK — identité du cabinet saisie dans Réglages, dossier existant, taux paramétrable, brouillon sync sans numéro, puis numéro serveur",
   );

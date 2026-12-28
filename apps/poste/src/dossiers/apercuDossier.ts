@@ -50,16 +50,11 @@ export function derniersElements(
 }
 
 export function resumeFacturation(
-  lignes: readonly { minutes: number; htCentimes: number; facture: boolean }[],
+  nonFacture: { minutes: number } | undefined,
+  factureCentimes: number,
 ): { nonFactureMinutes: number; factureCentimes: number; encaiseCentimes: number | null } {
-  let nonFactureMinutes = 0;
-  let factureCentimes = 0;
-  for (const ligne of lignes) {
-    if (ligne.facture) factureCentimes += ligne.htCentimes;
-    else nonFactureMinutes += ligne.minutes;
-  }
   // Aucun règlement n'est synchronisé sur le poste : un montant inconnu n'est pas un zéro.
-  return { nonFactureMinutes, factureCentimes, encaiseCentimes: null };
+  return { nonFactureMinutes: nonFacture?.minutes ?? 0, factureCentimes, encaiseCentimes: null };
 }
 
 /** Un montant inconnu ne s'affiche jamais comme zéro. */

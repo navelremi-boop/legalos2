@@ -17,6 +17,7 @@ import {
 import { resoudreTauxHoraire } from "@/facturation/tauxHoraire";
 import { alerteDuDossier, lireConventions } from "@/conventions/stockConvention";
 import { ecrireDiligenceLocale } from "@/diligences/ecrireDiligence";
+import { attendreFileEnvoiVide } from "@/facturation/attendreEnvoi";
 import { parserDateDiligence } from "@/diligences/saisie";
 import { quantiteVersMilli } from "@/diligences/calculs";
 import { getPowerSyncDatabase } from "@/sync/database";
@@ -324,6 +325,10 @@ export function FormulaireTemps({
     const jeton = await assurerJetonAcces();
     if (!jeton) {
       setMessage(fr("Connexion requise pour valider."));
+      return;
+    }
+    if (!(await attendreFileEnvoiVide(await getPowerSyncDatabase()))) {
+      setMessage(fr("La saisie n'est pas encore arrivée à l'instance. Réessayez dans un instant."));
       return;
     }
     const entetes = {

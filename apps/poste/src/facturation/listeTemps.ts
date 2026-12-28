@@ -1,4 +1,5 @@
 import { decalerJour } from "@/agenda/navigationAgenda";
+import { calculerNonFacture, estNonFacturee } from "@/facturation/nonFacture";
 import type { ChemiseId } from "@/lib/chemise";
 
 export type FiltreSaisie = "toutes" | "non-facturees" | "facturees";
@@ -17,7 +18,8 @@ export type SaisieTemps = {
   intervenantNom?: string;
   tauxCentimesHeure: number;
   htCentimes: number;
-  facturee: boolean;
+  etat: string;
+  facturable: boolean;
 };
 
 export type GroupeJour = {
@@ -25,6 +27,26 @@ export type GroupeJour = {
   minutes: number;
   saisies: SaisieTemps[];
 };
+
+export type EtatSaisie = "facture" | "reserve" | "a-facturer" | "non-facturable";
+
+/** État affiché : la couleur d'attente ne va qu'à « a-facturer », ce que le total non facturé compte. */
+export function etatSaisie(ligne: Pick<SaisieTemps, "etat" | "facturable">): EtatSaisie {
+  if (ligne.etat === "facturee") return "facture";
+  if (ligne.etat === "reservee") return "reserve";
+  return estNonFacturee(ligne) ? "a-facturer" : "non-facturable";
+}
+
+const LIBELLES_ETAT: Record<EtatSaisie, string> = {
+  facture: "Facturé",
+  reserve: "Réservé",
+  "a-facturer": "Non facturé",
+  "non-facturable": "Non facturable",
+};
+
+export function libelleStatutSaisie(ligne: Pick<SaisieTemps, "etat" | "facturable">): string {
+  return LIBELLES_ETAT[etatSaisie(ligne)];
+}
 
 export function filtrerSaisies(
   lignes: readonly SaisieTemps[],
@@ -34,8 +56,8 @@ export function filtrerSaisies(
 ): SaisieTemps[] {
   return lignes.filter((ligne) => {
     if (perimetre === "moi" && ligne.intervenantId !== moiId) return false;
-    if (filtre === "non-facturees") return !ligne.facturee;
-    if (filtre === "facturees") return ligne.facturee;
+    if (filtre === "non-facturees") return estNonFacturee(ligne);
+    if (filtre === "facturees") return ligne.etat === "facturee";
     return true;
   });
 }
@@ -82,8 +104,7 @@ export function voletTemps(lignes: readonly SaisieTemps[], aujourdhui: string): 
     jour: decalerJour(aujourdhui, index - 6),
     minutes: 0,
   }));
-  let nonFactureMinutes = 0;
-  let nonFactureCentimes = 0;
+  const nonFacture = calculerNonFacture(lignes).total;
   const parDossier = new Map<
     string,
     { id: string; nom: string; reference: string | null; chemise?: ChemiseId; minutes: number; centimes: number }
@@ -91,9 +112,7 @@ export function voletTemps(lignes: readonly SaisieTemps[], aujourdhui: string): 
   for (const ligne of lignes) {
     const cellule = jours.find((jour) => jour.jour === ligne.jour);
     if (cellule) cellule.minutes += ligne.minutes;
-    if (ligne.facturee) continue;
-    nonFactureMinutes += ligne.minutes;
-    nonFactureCentimes += ligne.htCentimes;
+    if (!estNonFacturee(ligne)) continue;
     const deja = parDossier.get(ligne.dossierId) ?? {
       id: ligne.dossierId,
       nom: ligne.dossierNom === "" ? "Sans dossier" : ligne.dossierNom,
@@ -109,7 +128,7 @@ export function voletTemps(lignes: readonly SaisieTemps[], aujourdhui: string): 
   const dossiers = [...parDossier.values()].sort(
     (a, b) => b.minutes - a.minutes || a.nom.localeCompare(b.nom, "fr"),
   );
-  return { nonFactureMinutes, nonFactureCentimes, jours, dossiers };
+  return { nonFactureMinutes: nonFacture.minutes, nonFactureCentimes: nonFacture.htCentimes, jours, dossiers };
 }
 
 export function resumeTemps(
@@ -117,11 +136,9 @@ export function resumeTemps(
   aujourdhui: string,
 ): { nonFactureMinutes: number; septJoursMinutes: number } {
   const debut = decalerJour(aujourdhui, -6);
-  let nonFactureMinutes = 0;
   let septJoursMinutes = 0;
   for (const ligne of lignes) {
-    if (!ligne.facturee) nonFactureMinutes += ligne.minutes;
     if (ligne.jour >= debut && ligne.jour <= aujourdhui) septJoursMinutes += ligne.minutes;
   }
-  return { nonFactureMinutes, septJoursMinutes };
+  return { nonFactureMinutes: calculerNonFacture(lignes).total.minutes, septJoursMinutes };
 }

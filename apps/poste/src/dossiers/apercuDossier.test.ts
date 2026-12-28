@@ -65,10 +65,7 @@ describe("aperçu d'un dossier", () => {
 
   it("sépare le temps non facturé du montant déjà facturé", () => {
     assert.deepEqual(
-      resumeFacturation([
-        { minutes: 45, htCentimes: 10_000, facture: false },
-        { minutes: 60, htCentimes: 22_000, facture: true },
-      ]),
+      resumeFacturation({ minutes: 45 }, 22_000),
       { nonFactureMinutes: 45, factureCentimes: 22_000, encaiseCentimes: null },
     );
     assert.equal(texteEncaisses(null), "encaissés non disponibles");

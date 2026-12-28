@@ -326,7 +326,8 @@ export function GalerieDemo() {
         intervenantNom: "Me Julien Marchal",
         tauxCentimesHeure: taux,
         htCentimes: htTempsCentimes(45, taux),
-        facturee: false,
+        etat: "libre",
+        facturable: true,
       },
       {
         id: "t2",
@@ -341,7 +342,8 @@ export function GalerieDemo() {
         intervenantNom: "Me Camille Roux",
         tauxCentimesHeure: taux,
         htCentimes: htTempsCentimes(60, taux),
-        facturee: true,
+        etat: "facturee",
+        facturable: true,
       },
     ];
   }, []);

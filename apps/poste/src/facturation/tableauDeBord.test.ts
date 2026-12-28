@@ -28,7 +28,7 @@ describe("synthetiserTableauDeBord", () => {
     const synthese = synthetiserTableauDeBord(
       [
         f({ id: "1", montantHtCentimes: 10_000, encaisseCentimes: 3_000 }),
-        f({ id: "2", type: "avoir", montantHtCentimes: -2_000, montantTtcCentimes: -2_400 }),
+        f({ id: "2", type: "avoir", montantHtCentimes: 2_000, montantTtcCentimes: 2_400 }),
         f({ id: "3", dateEmission: "2026-08-01", montantHtCentimes: 50_000 }),
       ],
       [],
@@ -72,15 +72,17 @@ describe("synthetiserTableauDeBord", () => {
       [
         {
           dossierId: "d1",
-          quantiteMilli: 120_000,
-          montantHtCentimes: 56_000,
-          tempsPasse: true,
+          minutes: 120,
+          htCentimes: 56_000,
+          etat: "libre",
+          facturable: true,
         },
         {
           dossierId: "d1",
-          quantiteMilli: 1_000,
-          montantHtCentimes: 3_000,
-          tempsPasse: false,
+          minutes: 0,
+          htCentimes: 3_000,
+          etat: "libre",
+          facturable: true,
         },
       ],
       periode,

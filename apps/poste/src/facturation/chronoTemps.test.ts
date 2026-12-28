@@ -38,16 +38,17 @@ function saisie(partiel: Partial<SaisieTemps> & Pick<SaisieTemps, "id" | "jour">
     intervenantId: "moi",
     tauxCentimesHeure: 22_000,
     htCentimes: 11_000,
-    facturee: false,
+    etat: "libre",
+    facturable: true,
     ...partiel,
   };
 }
 
 describe("liste des saisies", () => {
   const lignes = [
-    saisie({ id: "a", jour: "2026-10-28", facturee: true, intervenantId: "autre" }),
-    saisie({ id: "b", jour: "2026-10-28", facturee: false }),
-    saisie({ id: "c", jour: "2026-10-20", facturee: false }),
+    saisie({ id: "a", jour: "2026-10-28", etat: "facturee", intervenantId: "autre" }),
+    saisie({ id: "b", jour: "2026-10-28" }),
+    saisie({ id: "c", jour: "2026-10-20" }),
   ];
 
   it("filtre facturées, non facturées et mes temps", () => {

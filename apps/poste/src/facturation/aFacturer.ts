@@ -1,12 +1,9 @@
 /**
- * Agrégation des diligences libres et facturables pour l'onglet « À facturer ».
+ * Agrégation du non facturé (`nonFacture.ts`) pour l'onglet « À facturer ».
  * Montants en centimes entiers ; aucun appel réseau.
  */
 
-export type DiligenceLibreFacturable = {
-  dossierId: string;
-  montantHtCentimes: number;
-};
+import { calculerNonFacture, type LigneRegistre } from "./nonFacture.ts";
 
 export type DossierAFacturerBase = {
   id: string;
@@ -28,14 +25,11 @@ export type LigneAFacturer = {
   conventionManquante: boolean;
 };
 
-/** Somme HT des diligences libres facturables, par dossier. */
-export function agregerMontantsParDossier(
-  diligences: readonly DiligenceLibreFacturable[],
-): Map<string, number> {
+/** Non facturé HT par dossier ; un dossier dont le total est nul n'a rien à facturer. */
+export function agregerMontantsParDossier(diligences: readonly LigneRegistre[]): Map<string, number> {
   const totaux = new Map<string, number>();
-  for (const ligne of diligences) {
-    if (ligne.montantHtCentimes === 0) continue;
-    totaux.set(ligne.dossierId, (totaux.get(ligne.dossierId) ?? 0) + ligne.montantHtCentimes);
+  for (const [dossierId, nonFacture] of calculerNonFacture(diligences).parDossier) {
+    if (nonFacture.htCentimes !== 0) totaux.set(dossierId, nonFacture.htCentimes);
   }
   return totaux;
 }
@@ -45,7 +39,7 @@ export function agregerMontantsParDossier(
  * Tri par référence puis nom (ordre de lecture français).
  */
 export function lignesAFacturer(
-  diligences: readonly DiligenceLibreFacturable[],
+  diligences: readonly LigneRegistre[],
   dossiers: readonly DossierAFacturerBase[],
 ): LigneAFacturer[] {
   const totaux = agregerMontantsParDossier(diligences);

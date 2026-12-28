@@ -37,10 +37,10 @@ const dossiers: DossierAFacturerBase[] = [
 describe("agregerMontantsParDossier", () => {
   it("somme les montants HT par dossier et ignore les zéros", () => {
     const totaux = agregerMontantsParDossier([
-      { dossierId: "d-a", montantHtCentimes: 10_000 },
-      { dossierId: "d-a", montantHtCentimes: 2_500 },
-      { dossierId: "d-b", montantHtCentimes: 0 },
-      { dossierId: "d-b", montantHtCentimes: 7_000 },
+      { dossierId: "d-a", minutes: 0, htCentimes: 10_000, etat: "libre", facturable: true },
+      { dossierId: "d-a", minutes: 0, htCentimes: 2_500, etat: "libre", facturable: true },
+      { dossierId: "d-b", minutes: 0, htCentimes: 0, etat: "libre", facturable: true },
+      { dossierId: "d-b", minutes: 0, htCentimes: 7_000, etat: "libre", facturable: true },
     ]);
     assert.equal(totaux.get("d-a"), 12_500);
     assert.equal(totaux.get("d-b"), 7_000);
@@ -52,8 +52,8 @@ describe("lignesAFacturer", () => {
   it("ne garde que les dossiers avec diligences et porte l'alerte convention", () => {
     const lignes = lignesAFacturer(
       [
-        { dossierId: "d-a", montantHtCentimes: 12_500 },
-        { dossierId: "d-b", montantHtCentimes: 7_000 },
+        { dossierId: "d-a", minutes: 0, htCentimes: 12_500, etat: "libre", facturable: true },
+        { dossierId: "d-b", minutes: 0, htCentimes: 7_000, etat: "libre", facturable: true },
       ],
       dossiers,
     );
@@ -68,8 +68,8 @@ describe("lignesAFacturer", () => {
   it("trie par référence numérique française", () => {
     const lignes = lignesAFacturer(
       [
-        { dossierId: "d-b", montantHtCentimes: 100 },
-        { dossierId: "d-a", montantHtCentimes: 100 },
+        { dossierId: "d-b", minutes: 0, htCentimes: 100, etat: "libre", facturable: true },
+        { dossierId: "d-a", minutes: 0, htCentimes: 100, etat: "libre", facturable: true },
       ],
       dossiers,
     );

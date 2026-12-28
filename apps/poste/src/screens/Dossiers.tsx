@@ -19,6 +19,10 @@ import {
   texteEncaisses,
   type ElementRecent,
 } from "@/dossiers/apercuDossier";
+import { lireFacturesCabinet } from "@/facturation/lireFacturesCabinet";
+import { lireRegistre } from "@/facturation/lireRegistre";
+import { calculerNonFacture } from "@/facturation/nonFacture";
+import { factureHtParDossier } from "@/facturation/tableauDeBord";
 import { libelleEtapeDossier, libelleTypeDossier } from "@/dossiers/libellesDossier";
 import {
   compteurs,
@@ -177,7 +181,7 @@ export function Dossiers({
     const tick = () => {
       void getPowerSyncDatabase()
         .then(async (database) => {
-          const [dossiers, agendas, roles, mails, pieces, temps, factures, instances] =
+          const [dossiers, agendas, roles, mails, pieces, registre, factures, instances] =
             await Promise.all([
             database.getAll<LigneDossier>(
               `SELECT id, nom, chemise, reference, type_dossier, etape, juridiction, numero_rg, restreint, cree_le
@@ -199,12 +203,8 @@ export function Dossiers({
             database.getAll<{ id: string; dossier_id: string; nom: string | null; cree_le: string | null }>(
               "SELECT id, dossier_id, nom, cree_le FROM documents WHERE dossier_id IS NOT NULL",
             ),
-            database.getAll<{ id: string; dossier_id: string; minutes: number; ht_centimes: number }>(
-              "SELECT id, dossier_id, minutes, ht_centimes FROM temps_saisis",
-            ),
-            database.getAll<{ temps_id: string | null }>(
-              "SELECT temps_id FROM brouillons_facture WHERE numero IS NOT NULL",
-            ),
+            lireRegistre(database),
+            lireFacturesCabinet(),
             database.getAll<{
               id: string;
               dossier_id: string;
@@ -226,9 +226,9 @@ export function Dossiers({
                       a_rapprocher, texte_origine_juridiction FROM dossier_instances`,
             ),
           ]);
-          return { dossiers, agendas, roles, mails, pieces, temps, factures, instances };
+          return { dossiers, agendas, roles, mails, pieces, registre, factures, instances };
         })
-        .then(({ dossiers, agendas, roles, mails, pieces, temps, factures, instances }) => {
+        .then(({ dossiers, agendas, roles, mails, pieces, registre, factures, instances }) => {
           if (stop) return;
           const prochaines = new Map<string, { debut: string; titre: string | null }>();
           for (const ligne of agendas) {
@@ -278,22 +278,15 @@ export function Dossiers({
               quand: piece.cree_le ?? "",
             });
           }
-          const facturesIds = new Set(factures.map((ligne) => ligne.temps_id).filter((id): id is string => id !== null));
-          const parFacturation = new Map<string, { minutes: number; htCentimes: number; facture: boolean }[]>();
-          for (const ligne of temps) {
-            const liste = parFacturation.get(ligne.dossier_id) ?? [];
-            liste.push({
-              minutes: ligne.minutes,
-              htCentimes: ligne.ht_centimes,
-              facture: facturesIds.has(ligne.id),
-            });
-            parFacturation.set(ligne.dossier_id, liste);
-          }
+          const nonFacture = calculerNonFacture(registre).parDossier;
+          const facture = factureHtParDossier(factures);
           const resumes = new Map<
             string,
             { nonFactureMinutes: number; factureCentimes: number; encaiseCentimes: number | null }
           >();
-          for (const [id, liste] of parFacturation) resumes.set(id, resumeFacturation(liste));
+          for (const id of new Set([...nonFacture.keys(), ...facture.keys()])) {
+            resumes.set(id, resumeFacturation(nonFacture.get(id), facture.get(id) ?? 0));
+          }
           const recentsTries = new Map<string, ElementRecent[]>();
           for (const [id, liste] of parDossier) recentsTries.set(id, derniersElements(liste));
           setLignesSync(dossiers);
