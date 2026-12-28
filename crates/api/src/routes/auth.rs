@@ -25,6 +25,9 @@ pub struct ConnexionResponse {
     /// Jeton d'accès court (JWT) si la 2FA n'est pas requise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
+    /// Jeton de rafraîchissement lié au poste, si le cabinet n'exige pas la 2FA ; absent sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
     /// Jeton provisoire pour l'étape TOTP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_token: Option<String>,
@@ -63,6 +66,7 @@ pub async fn connexion(
     Ok(Json(ConnexionResponse {
         totp_requis: result.totp_requis,
         access_token: result.access_token,
+        refresh_token: result.refresh_token,
         session_token: result.session_token,
     }))
 }
@@ -160,7 +164,7 @@ pub async fn jwks(State(state): State<Arc<AppState>>) -> Json<serde_json::Value>
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RafraichirRequest {
-    /// Jeton de rafraîchissement émis après la double authentification.
+    /// Jeton de rafraîchissement émis après la double authentification, ou à la connexion si le cabinet ne l'exige pas.
     pub refresh_token: String,
 }
 

@@ -13,6 +13,7 @@ use crate::state::AppState;
 pub struct ConnexionResult {
     pub totp_requis: bool,
     pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
     pub session_token: Option<String>,
 }
 
@@ -97,25 +98,20 @@ pub async fn connexion(
         return Ok(ConnexionResult {
             totp_requis: true,
             access_token: None,
+            refresh_token: None,
             session_token: Some(session_token),
         });
     }
 
-    let access_token = state
-        .jwt
-        .sign_access(
-            &state.jwt_issuer,
-            &state.jwt_audience,
-            user.id,
-            user.cabinet_id,
-            poste_id,
-            state.access_token_ttl_secs,
-        )
-        .map_err(|_| ApiError::internal("Émission du jeton d'accès"))?;
+    // Cabinet sans second facteur : mêmes jetons qu'après la vérification du code. S'il l'exige et que le compte n'a
+    // pas de secret, sa politique n'est pas satisfaite : accès court seul, aucun jeton durable.
+    let jetons = emettre_jetons(state, user.cabinet_id, user.id, poste_id).await?;
+    let refresh_token = (!user.totp_obligatoire).then_some(jetons.refresh_token);
 
     Ok(ConnexionResult {
         totp_requis: false,
-        access_token: Some(access_token),
+        access_token: Some(jetons.access_token),
+        refresh_token,
         session_token: None,
     })
 }

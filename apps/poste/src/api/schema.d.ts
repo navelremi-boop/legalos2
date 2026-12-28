@@ -2511,6 +2511,8 @@ export interface components {
         ConnexionResponse: {
             /** @description Jeton d'accès court (JWT) si la 2FA n'est pas requise. */
             access_token?: string | null;
+            /** @description Jeton de rafraîchissement lié au poste, si le cabinet n'exige pas la 2FA ; absent sinon. */
+            refresh_token?: string | null;
             /** @description Jeton provisoire pour l'étape TOTP. */
             session_token?: string | null;
             /** @description Indique si une seconde étape TOTP est requise. */
@@ -4042,7 +4044,7 @@ export interface components {
             remise_a_zero: components["schemas"]["RemiseAZeroApi"];
         };
         RafraichirRequest: {
-            /** @description Jeton de rafraîchissement émis après la double authentification. */
+            /** @description Jeton de rafraîchissement émis après la double authentification, ou à la connexion si le cabinet ne l'exige pas. */
             refresh_token: string;
         };
         RafraichirResponse: {

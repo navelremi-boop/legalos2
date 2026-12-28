@@ -10453,6 +10453,13 @@
             ],
             "description": "Jeton d'accès court (JWT) si la 2FA n'est pas requise."
           },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Jeton de rafraîchissement lié au poste, si le cabinet n'exige pas la 2FA ; absent sinon."
+          },
           "session_token": {
             "type": [
               "string",
@@ -15822,7 +15829,7 @@
         "properties": {
           "refresh_token": {
             "type": "string",
-            "description": "Jeton de rafraîchissement émis après la double authentification."
+            "description": "Jeton de rafraîchissement émis après la double authentification, ou à la connexion si le cabinet ne l'exige pas."
           }
         }
       },
