@@ -1,0 +1,433 @@
+//! Empreintes de référence des documents du cache : elles disent si un document du poste a été renvoyé à l'instance.
+//! Elles vivent hors du répertoire du document, une par document, et survivent au redémarrage.
+//! La référence dit aussi quels fichiers du répertoire sont le document. Les autres (PDF exporté, sauvegarde de
+//! l'éditeur, « Enregistrer sous ») sont des fichiers annexes : jamais ouverts, surveillés, renvoyés ni remplacés.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::document_cache::uuid_document;
+use crate::effacement;
+use crate::lieux::{ecrire_atomique, LieuxPoste};
+use crate::non_envoyees::{BaseLue, Scellement};
+
+const VERSION: u32 = 1;
+
+/// Contenu connu de l'instance, et la version dont le fichier est issu si elle est connue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scellee {
+    pub empreinte: String,
+    pub numero: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reference {
+    pub v: u32,
+    /// Fichier courant du document.
+    pub nom: String,
+    /// Contenu connu de l'instance, par nom de fichier : un ancien nom encore ouvert dans un éditeur reste suivi.
+    pub scellees: BTreeMap<String, Scellee>,
+    /// Contenus écrits par l'application et pas encore scellés : aucune saisie n'y est perdue si on les remplace.
+    pub posees: Vec<String>,
+}
+
+impl Reference {
+    pub fn scellee(&self, nom: &str) -> Option<&Scellee> {
+        self.scellees
+            .iter()
+            .find(|(connu, _)| meme_nom(connu, nom))
+            .map(|(_, scellee)| scellee)
+    }
+
+    pub fn sceller(&mut self, nom: &str, empreinte: String, numero: Option<i64>) {
+        self.scellees.retain(|connu, _| !meme_nom(connu, nom));
+        self.scellees
+            .insert(nom.to_owned(), Scellee { empreinte, numero });
+    }
+
+    /// Ce nom de fichier est celui du document, ou l'un de ses anciens noms.
+    pub fn connait(&self, nom: &str) -> bool {
+        meme_nom(&self.nom, nom) || self.scellee(nom).is_some()
+    }
+
+    /// Noms de fichier du document.
+    pub fn noms(&self) -> Vec<String> {
+        let mut noms = vec![self.nom.clone()];
+        noms.extend(self.scellees.keys().cloned());
+        noms
+    }
+}
+
+/// Windows et macOS ne distinguent pas la casse des noms de fichier.
+pub fn meme_nom(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Document du poste dont l'instance n'a pas le contenu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DocumentNonRenvoye {
+    pub document_id: String,
+    pub nom: String,
+    /// Version sur laquelle repose la modification, si elle est connue.
+    pub base_numero: Option<i64>,
+}
+
+/// Fichier que l'utilisateur a mis à côté d'un document du cache : il n'est envoyé nulle part.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FichierAnnexe {
+    pub document_id: String,
+    pub nom: String,
+}
+
+/// Du plus urgent au moins urgent à renvoyer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Contenu {
+    Modifie,
+    /// Écrit par l'application, pas encore scellé.
+    Pose,
+    Renvoye,
+}
+
+struct Juge {
+    chemin: PathBuf,
+    contenu: Contenu,
+    empreinte: String,
+}
+
+/// État des fichiers d'un document avant son remplacement.
+pub struct Examen {
+    /// Modification pas encore renvoyée : le document ne doit pas être remplacé.
+    pub a_garder: Option<PathBuf>,
+    /// Fichiers du document, avec l'empreinte sur laquelle porte ce jugement.
+    pub juges: Vec<(PathBuf, String)>,
+}
+
+pub fn empreinte(octets: &[u8]) -> String {
+    Sha256::digest(octets)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn empreinte_fichier(chemin: &Path) -> Result<String, String> {
+    let mut fichier = std::fs::File::open(chemin).map_err(|err| err.to_string())?;
+    let mut calcul = Sha256::new();
+    std::io::copy(&mut fichier, &mut calcul).map_err(|err| err.to_string())?;
+    Ok(calcul
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Fichiers de travail des éditeurs : jamais un document. Même règle que `filtreTemporaire.ts`, plus LibreOffice et macOS.
+pub fn est_fichier_temporaire(nom: &str) -> bool {
+    let bas = nom.to_lowercase();
+    nom.starts_with("~$")
+        || nom.starts_with(".~lock.")
+        || nom == ".DS_Store"
+        || bas.ends_with(".tmp")
+        || bas.ends_with(".asd")
+        || nom.contains("AutoRecovery")
+}
+
+fn chemin_reference(lieux: &LieuxPoste, document_id: &str) -> Result<PathBuf, String> {
+    let id = uuid_document(document_id)?;
+    Ok(lieux.references().join(format!("{id}.json")))
+}
+
+/// Référence absente, illisible ou d'un autre format : `None`, donc un document tenu pour non renvoyé.
+pub fn lire(lieux: &LieuxPoste, document_id: &str) -> Option<Reference> {
+    let octets = std::fs::read(chemin_reference(lieux, document_id).ok()?).ok()?;
+    serde_json::from_slice::<Reference>(&octets)
+        .ok()
+        .filter(|r| r.v == VERSION)
+}
+
+pub fn ecrire(
+    lieux: &LieuxPoste,
+    document_id: &str,
+    mut reference: Reference,
+) -> Result<(), String> {
+    reference.v = VERSION;
+    let octets = serde_json::to_vec(&reference).map_err(|err| err.to_string())?;
+    ecrire_atomique(&chemin_reference(lieux, document_id)?, &octets)
+}
+
+/// Fichiers présents dans le répertoire du document, annexes comprises, sans les fichiers de travail des éditeurs.
+fn fichiers(lieux: &LieuxPoste, document_id: &str) -> Result<Vec<PathBuf>, String> {
+    let dossier = lieux.cache_documents().join(uuid_document(document_id)?);
+    let entrees = match std::fs::read_dir(&dossier) {
+        Ok(entrees) => entrees,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
+    let mut trouves = Vec::new();
+    for entree in entrees {
+        let chemin = entree.map_err(|err| err.to_string())?.path();
+        if chemin.is_file() && !est_fichier_temporaire(&nom(&chemin)) {
+            trouves.push(chemin);
+        }
+    }
+    trouves.sort();
+    Ok(trouves)
+}
+
+pub fn nom(chemin: &Path) -> String {
+    chemin
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Fichiers qui sont le document : les noms tenus par la référence ; sans référence, le nom `attendu`.
+/// Sans l'un ni l'autre (cache d'avant les références), le doute les garde tous.
+fn fichiers_du_document(
+    lieux: &LieuxPoste,
+    document_id: &str,
+    reference: Option<&Reference>,
+    attendu: Option<&str>,
+) -> Result<Vec<PathBuf>, String> {
+    let mut presents = fichiers(lieux, document_id)?;
+    presents.retain(|chemin| match (reference, attendu) {
+        (Some(r), _) => r.connait(&nom(chemin)),
+        (None, Some(attendu)) => meme_nom(attendu, &nom(chemin)),
+        (None, None) => true,
+    });
+    Ok(presents)
+}
+
+fn juger(
+    base: Option<&BaseLue>,
+    reference: Option<&Reference>,
+    document_id: &str,
+    chemin: PathBuf,
+) -> Result<Juge, String> {
+    let empreinte = empreinte_fichier(&chemin)?;
+    let scellee = reference.and_then(|r| r.scellee(&nom(&chemin)));
+    let contenu = if scellee.is_some_and(|s| s.empreinte == empreinte)
+        || scelle_depuis(base, scellee, document_id, &empreinte)?
+    {
+        Contenu::Renvoye
+    } else if reference.is_some_and(|r| r.posees.contains(&empreinte)) {
+        Contenu::Pose
+    } else {
+        Contenu::Modifie
+    };
+    Ok(Juge {
+        chemin,
+        contenu,
+        empreinte,
+    })
+}
+
+/// La base synchronisée connaît ce contenu, scellé après la version dont le fichier est issu. Une version plus ancienne
+/// ne compte pas : revenir à un texte antérieur est une modification à renvoyer.
+fn scelle_depuis(
+    base: Option<&BaseLue>,
+    scellee: Option<&Scellee>,
+    document_id: &str,
+    empreinte: &str,
+) -> Result<bool, String> {
+    let Some(base) = base else { return Ok(false) };
+    let Scellement::Version(numero) = base.scellement(document_id, empreinte)? else {
+        return Ok(false);
+    };
+    Ok(scellee.is_none_or(|s| s.numero.is_some_and(|connu| numero > connu)))
+}
+
+/// Une base illisible ne prouve aucun renvoi : le fichier est alors jugé sans elle, donc tenu pour modifié.
+fn juger_sans_faute_de_base(
+    base: Option<&BaseLue>,
+    reference: Option<&Reference>,
+    document_id: &str,
+    chemin: PathBuf,
+) -> Result<Juge, String> {
+    juger(base, reference, document_id, chemin.clone())
+        .or_else(|_| juger(None, reference, document_id, chemin))
+}
+
+/// Le fichier du document dont il faut s'occuper : modifié, sinon jamais scellé, sinon le courant de la référence.
+/// Seule règle de choix : le nom annoncé, les octets lus, la surveillance et le scellement désignent le même fichier.
+fn choisir<'a>(juges: &'a [Juge], reference: Option<&Reference>) -> Option<&'a Juge> {
+    juges.iter().min_by_key(|j| {
+        let courant = reference.is_some_and(|r| meme_nom(&r.nom, &nom(&j.chemin)));
+        (j.contenu, !courant)
+    })
+}
+
+/// Juge les fichiers du document avant de les remplacer par `nom_attendu`.
+pub fn examiner(
+    lieux: &LieuxPoste,
+    document_id: &str,
+    nom_attendu: &str,
+) -> Result<Examen, String> {
+    let reference = lire(lieux, document_id);
+    let base = BaseLue::ouvrir(&lieux.base()).ok().flatten();
+    let juges = fichiers_du_document(lieux, document_id, reference.as_ref(), Some(nom_attendu))?
+        .into_iter()
+        .map(|c| juger_sans_faute_de_base(base.as_ref(), reference.as_ref(), document_id, c))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Copie de travail au contenu inconnu d'un objet que la base ne connaît pas comme document (modèle du cabinet) :
+    // elle n'est jamais éditée sur place.
+    let hors_documents = reference
+        .as_ref()
+        .is_none_or(|r| r.scellees.is_empty() && r.posees.is_empty())
+        && base.as_ref().is_some_and(|b| {
+            b.scellement(document_id, "").ok() == Some(Scellement::DocumentInconnu)
+        });
+    let a_garder = choisir(&juges, reference.as_ref())
+        .filter(|j| j.contenu == Contenu::Modifie && !hors_documents)
+        .map(|j| j.chemin.clone());
+    Ok(Examen {
+        a_garder,
+        juges: juges.into_iter().map(|j| (j.chemin, j.empreinte)).collect(),
+    })
+}
+
+/// Fichier du document dont le contenu n'est pas dans `reference.posees` : il a été enregistré depuis son examen.
+pub fn enregistre_depuis(
+    lieux: &LieuxPoste,
+    document_id: &str,
+    reference: &Reference,
+) -> Result<Option<PathBuf>, String> {
+    for chemin in fichiers_du_document(lieux, document_id, Some(reference), None)? {
+        if !reference.posees.contains(&empreinte_fichier(&chemin)?) {
+            return Ok(Some(chemin));
+        }
+    }
+    Ok(None)
+}
+
+/// Dernière version connue de la base qui a ce contenu.
+pub fn numero_connu(lieux: &LieuxPoste, document_id: &str, empreinte: &str) -> Option<i64> {
+    let base = BaseLue::ouvrir(&lieux.base()).ok().flatten()?;
+    match base.scellement(document_id, empreinte) {
+        Ok(Scellement::Version(numero)) => Some(numero),
+        _ => None,
+    }
+}
+
+/// L'instance a scellé ce contenu : il devient la référence du fichier qui l'a, à défaut du fichier courant.
+/// Un fichier modifié depuis reste non renvoyé.
+pub fn marquer_scelle(
+    lieux: &LieuxPoste,
+    document_id: &str,
+    empreinte_scellee: &str,
+    numero: Option<i64>,
+) -> Result<(), String> {
+    let empreinte_scellee = empreinte_scellee.trim().to_ascii_lowercase();
+    if empreinte_scellee.len() != 64 || !empreinte_scellee.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("empreinte invalide".to_owned());
+    }
+    let mut courant = fichier_courant(lieux, document_id)?
+        .ok_or_else(|| "document absent du cache".to_owned())?;
+    let reference = lire(lieux, document_id);
+    let a_ce_contenu = |c: &PathBuf| empreinte_fichier(c).is_ok_and(|e| e == empreinte_scellee);
+    if !a_ce_contenu(&courant) {
+        // La base a pu annoncer cette version avant l'appel : le fichier scellé n'est alors plus le courant.
+        let presents = fichiers_du_document(lieux, document_id, reference.as_ref(), None)?;
+        if let Some(scelle) = presents.into_iter().find(a_ce_contenu) {
+            courant = scelle;
+        }
+    }
+    let mut reference = reference.unwrap_or_default();
+    reference.nom = nom(&courant);
+    reference.sceller(&nom(&courant), empreinte_scellee, numero);
+    reference.posees.clear();
+    ecrire(lieux, document_id, reference)
+}
+
+/// Fichier courant du document, choisi par `choisir` s'il y en a plusieurs. Une annexe ne l'est jamais.
+pub fn fichier_courant(lieux: &LieuxPoste, document_id: &str) -> Result<Option<PathBuf>, String> {
+    let reference = lire(lieux, document_id);
+    let mut presents = fichiers_du_document(lieux, document_id, reference.as_ref(), None)?;
+    if presents.len() < 2 {
+        return Ok(presents.pop());
+    }
+    let id = uuid_document(document_id)?;
+    let base = BaseLue::ouvrir(&lieux.base()).ok().flatten();
+    let juges = presents
+        .into_iter()
+        .map(|c| juger_sans_faute_de_base(base.as_ref(), reference.as_ref(), &id, c))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(choisir(&juges, reference.as_ref()).map(|j| j.chemin.clone()))
+}
+
+/// Documents qui ont un répertoire dans le cache. Un effacement inachevé a pu en déplacer : c'est une erreur, jamais
+/// une liste vide.
+fn documents_du_cache(lieux: &LieuxPoste) -> Result<Vec<String>, String> {
+    if effacement::inacheve(lieux) {
+        return Err(effacement::MESSAGE_INACHEVE.to_owned());
+    }
+    let entrees = match std::fs::read_dir(lieux.cache_documents()) {
+        Ok(entrees) => entrees,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
+    let mut documents = Vec::new();
+    for entree in entrees {
+        let entree = entree.map_err(|err| err.to_string())?;
+        if let Ok(document_id) = uuid_document(&entree.file_name().to_string_lossy()) {
+            documents.push(document_id);
+        }
+    }
+    documents.sort();
+    Ok(documents)
+}
+
+/// Documents du cache dont l'instance n'a pas le contenu : modifiés, ou jamais scellés. Le nom est celui du fichier
+/// que `fichier_courant` rend.
+pub fn non_renvoyes(lieux: &LieuxPoste) -> Result<Vec<DocumentNonRenvoye>, String> {
+    let documents = documents_du_cache(lieux)?;
+    if documents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = BaseLue::ouvrir(&lieux.base())?;
+    let mut trouves = Vec::new();
+    for document_id in documents {
+        let reference = lire(lieux, &document_id);
+        let juges = fichiers_du_document(lieux, &document_id, reference.as_ref(), None)?
+            .into_iter()
+            .map(|c| juger(base.as_ref(), reference.as_ref(), &document_id, c))
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(choisi) = choisir(&juges, reference.as_ref()) else {
+            continue;
+        };
+        if choisi.contenu != Contenu::Renvoye {
+            let nom = nom(&choisi.chemin);
+            trouves.push(DocumentNonRenvoye {
+                base_numero: reference
+                    .as_ref()
+                    .and_then(|r| r.scellee(&nom))
+                    .and_then(|s| s.numero),
+                document_id,
+                nom,
+            });
+        }
+    }
+    Ok(trouves)
+}
+
+/// Fichiers annexes du cache : l'effacement les emporte alors que `non_renvoyes` ne les compte pas.
+pub fn annexes(lieux: &LieuxPoste) -> Result<Vec<FichierAnnexe>, String> {
+    let mut trouvees = Vec::new();
+    for document_id in documents_du_cache(lieux)? {
+        let Some(reference) = lire(lieux, &document_id) else {
+            continue;
+        };
+        for chemin in fichiers(lieux, &document_id)? {
+            let nom = nom(&chemin);
+            if !reference.connait(&nom) {
+                trouvees.push(FichierAnnexe {
+                    document_id: document_id.clone(),
+                    nom,
+                });
+            }
+        }
+    }
+    Ok(trouvees)
+}

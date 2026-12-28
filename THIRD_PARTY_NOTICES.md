@@ -16,6 +16,8 @@ Aucun. `tauri-plugin-wdio-webdriver` est consommé depuis crates.io (2.0.0), san
 | io-imap | 0.6.1 | MIT OR Apache-2.0 | https://crates.io/crates/io-imap/0.6.1 |
 | imap-codec | 2.0.0-alpha.8 | MIT OR Apache-2.0 | https://crates.io/crates/imap-codec/2.0.0-alpha.8 |
 | notify | 8.2.0 | CC0-1.0 | https://crates.io/crates/notify/8.2.0 |
+| argon2 | 0.6.0 | MIT OR Apache-2.0 | https://crates.io/crates/argon2/0.6.0 |
+| password-hash | 0.6.1 | MIT OR Apache-2.0 | https://crates.io/crates/password-hash/0.6.1 |
 | quick-xml | 0.42.0 | MIT | https://crates.io/crates/quick-xml/0.42.0 |
 | zip | 8.6.0 | MIT | https://crates.io/crates/zip/8.6.0 |
 | pdf-extract | 0.12.1 | MIT | https://crates.io/crates/pdf-extract/0.12.1 |

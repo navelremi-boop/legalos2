@@ -154,6 +154,18 @@ pub async fn arreter_synchro(etat: State<'_, EtatSynchro>) -> Result<(), String>
     Ok(())
 }
 
+/// Arrête la synchro si `condition` est vraie une fois le verrou de la synchro pris : une connexion en cours se
+/// termine d'abord, puis est arrêtée.
+pub(crate) async fn arreter_si<F: std::future::Future<Output = bool>>(
+    etat: &EtatSynchro,
+    condition: impl FnOnce() -> F,
+) {
+    let mut inner = etat.inner.lock().await;
+    if condition().await {
+        arreter_interne(&mut inner).await;
+    }
+}
+
 #[tauri::command]
 pub async fn recette_compteurs_synchro(
     etat: State<'_, EtatSynchro>,

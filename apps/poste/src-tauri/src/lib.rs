@@ -1,11 +1,16 @@
 // Feature `test-webdriver` : WebDriver embarqué réservé aux builds CI (§ 22-tauri).
 
 mod document_cache;
+mod effacement;
 mod import_depot;
 mod jeton;
 mod journal_erreurs;
+mod lieux;
+mod non_envoyees;
 mod oauth_boucle;
 mod powersync_connect;
+mod references;
+mod session;
 mod trousseau;
 
 /// Commande de recette (feature `test-webdriver` seulement) : lève `STATUS_HEAP_CORRUPTION`
@@ -53,6 +58,7 @@ pub fn run() {
         .plugin(tauri_plugin_powersync::init())
         .manage(document_cache::SurveillanceDocuments::default())
         .manage(document_cache::OrigineStockage::default())
+        .manage(effacement::FermetureBase::default())
         .manage(import_depot::EtatDepots::default())
         .manage(oauth_boucle::EtatBouclage::default())
         .manage(powersync_connect::EtatSynchro::default())
@@ -70,8 +76,20 @@ pub fn run() {
             trousseau::keyring_has_refresh,
             trousseau::keyring_clear_refresh,
             jeton::rafraichir_acces,
+            session::etat_session,
+            session::ouvrir_session,
+            session::verrouiller_session,
+            session::deverrouiller_session,
+            session::fermer_session,
+            session::renouveler_session,
+            session::compter_non_envoyees,
+            effacement::effacer_poste,
+            effacement::accuser_base_fermee,
             document_cache::ecrire_cache_document,
             document_cache::telecharger_vers_cache,
+            document_cache::marquer_document_scelle,
+            document_cache::documents_non_renvoyes,
+            document_cache::fichiers_annexes,
             document_cache::chemin_cache_document,
             document_cache::lire_octets_cache,
             document_cache::ecrire_octets_cache,

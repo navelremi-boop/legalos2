@@ -4,24 +4,77 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::lieux::{ecrire_provisoire, LieuxPoste};
+use crate::references::{self, DocumentNonRenvoye, FichierAnnexe, Reference};
+use crate::session::hors_effacement;
+
+const CACHE_SUSPENDU: &str = "cache des documents suspendu : effacement des données de ce poste";
+
+#[derive(Default)]
 pub struct SurveillanceDocuments {
     watchers: Mutex<HashMap<String, RecommendedWatcher>>,
-    chemins: Mutex<HashMap<String, PathBuf>>,
+    /// Vrai pendant et après un effacement : plus aucune écriture dans le cache jusqu'à la prochaine session.
+    suspendu: Mutex<bool>,
 }
 
-impl Default for SurveillanceDocuments {
-    fn default() -> Self {
-        Self {
-            watchers: Mutex::new(HashMap::new()),
-            chemins: Mutex::new(HashMap::new()),
+impl SurveillanceDocuments {
+    /// Garde d'une écriture dans le cache : une seule à la fois, aucune pendant un effacement.
+    fn ecriture(&self) -> Result<MutexGuard<'_, bool>, String> {
+        let garde = self.suspendu.lock().unwrap_or_else(PoisonError::into_inner);
+        if *garde {
+            return Err(CACHE_SUSPENDU.to_owned());
+        }
+        Ok(garde)
+    }
+
+    /// Attend l'écriture en cours, refuse les suivantes et lâche les fichiers. Rend les documents surveillés.
+    pub fn suspendre(&self) -> Vec<String> {
+        *self.suspendu.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        let mut watchers = self.watchers.lock().unwrap_or_else(PoisonError::into_inner);
+        watchers.drain().map(|(id, _)| id).collect()
+    }
+
+    pub fn autoriser(&self) {
+        *self.suspendu.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+}
+
+/// Après un effacement refusé : repose les surveillances et signale les documents enregistrés entre-temps.
+pub fn reprendre_surveillances(app: &AppHandle, documents: &[String]) -> Result<(), String> {
+    let state = app.state::<SurveillanceDocuments>();
+    state.autoriser();
+    let lieux = LieuxPoste::depuis_app(app)?;
+    let mut echec = Ok(());
+    for id in documents {
+        if let Err(err) = surveiller(app, state.inner(), id) {
+            echec = Err(err);
         }
     }
+    for document in references::non_renvoyes(&lieux)? {
+        if !documents.contains(&document.document_id) {
+            continue;
+        }
+        if let Some(chemin) = references::fichier_courant(&lieux, &document.document_id)? {
+            signaler_modification(app, &document.document_id, &chemin);
+        }
+    }
+    echec
+}
+
+fn signaler_modification(app: &AppHandle, document_id: &str, chemin: &Path) {
+    let _ = app.emit(
+        "document-cache-modifie",
+        CacheModifie {
+            document_id: document_id.to_owned(),
+            chemin: chemin.to_string_lossy().into_owned(),
+        },
+    );
 }
 
 /// Origine du stockage de l'instance connectée, lue par le Rust (jamais crue depuis l'URL seule).
@@ -108,10 +161,6 @@ pub fn nom_fichier_cache(nom_fichier: &str) -> Result<String, String> {
     Ok(nom)
 }
 
-pub fn racine_cache_documents(app_data: &Path) -> PathBuf {
-    app_data.join("cache").join("documents")
-}
-
 fn est_sous_racine(racine: &Path, candidat: &Path) -> bool {
     candidat.starts_with(racine)
 }
@@ -160,22 +209,190 @@ pub fn chemin_document_calcule(
     verifier_sous_cache(racine, &candidat)
 }
 
-fn fichier_existant_du_document(racine: &Path, document_id: &str) -> Result<PathBuf, String> {
-    let id = uuid_document(document_id)?;
-    let dir = racine.join(&id);
-    let dir = verifier_sous_cache(racine, &dir)?;
-    let mut fichiers = Vec::new();
-    for entree in std::fs::read_dir(&dir).map_err(|err| err.to_string())? {
-        let entree = entree.map_err(|err| err.to_string())?;
-        let path = entree.path();
-        if path.is_file() {
-            fichiers.push(verifier_sous_cache(racine, &path)?);
+fn fichier_existant_du_document(lieux: &LieuxPoste, document_id: &str) -> Result<PathBuf, String> {
+    let racine = lieux.cache_documents();
+    verifier_sous_cache(&racine, &racine.join(uuid_document(document_id)?))?;
+    let chemin = references::fichier_courant(lieux, document_id)?
+        .ok_or_else(|| "document absent du cache".to_owned())?;
+    verifier_sous_cache(&racine, &chemin)
+}
+
+/// D'où viennent les octets à ranger dans le cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    /// Fichier importé ou produit sur ce poste, pas encore scellé.
+    Poste,
+    /// Version lue sur l'instance.
+    Instance,
+}
+
+/// Range un document dans le cache et tient sa référence. Une modification pas encore renvoyée n'est jamais
+/// remplacée : un téléchargement rend alors le chemin de la copie locale, une écriture du poste est refusée.
+pub fn ranger_document(
+    lieux: &LieuxPoste,
+    state: &SurveillanceDocuments,
+    document_id: &str,
+    nom_fichier: &str,
+    octets: &[u8],
+    provenance: Provenance,
+) -> Result<PathBuf, String> {
+    let _garde = state.ecriture()?;
+    ranger(
+        lieux,
+        &uuid_document(document_id)?,
+        nom_fichier,
+        octets,
+        provenance,
+        || {},
+    )
+}
+
+/// `avant_remplacement` s'exécute entre l'examen des fichiers et leur remplacement : les tests y enregistrent.
+fn ranger(
+    lieux: &LieuxPoste,
+    id: &str,
+    nom_fichier: &str,
+    octets: &[u8],
+    provenance: Provenance,
+    avant_remplacement: impl FnOnce(),
+) -> Result<PathBuf, String> {
+    let racine = lieux.cache_documents();
+    let chemin = chemin_document_calcule(&racine, id, nom_fichier)?;
+    let connue = references::lire(lieux, id);
+    let nom_voulu = references::nom(&chemin);
+    let examen = references::examiner(lieux, id, &nom_voulu)?;
+    if let Some(local) = examen.a_garder {
+        return garder_copie_locale(lieux, id, &local, provenance);
+    }
+
+    let empreinte = references::empreinte(octets);
+    // Avant le fichier : si l'application s'arrête entre les deux, l'ancien et le nouveau contenu restent reconnus.
+    // L'ancien nom reste le courant jusqu'au remplacement.
+    let mut attendue = connue.clone().unwrap_or_else(|| Reference {
+        nom: nom_voulu,
+        ..Reference::default()
+    });
+    attendue
+        .posees
+        .extend(examen.juges.iter().map(|(_, jugee)| jugee.clone()));
+    attendue.posees.push(empreinte.clone());
+    references::ecrire(lieux, id, attendue.clone())?;
+
+    if let Some(local) = remplacer(
+        lieux,
+        id,
+        &attendue,
+        &chemin,
+        octets,
+        &empreinte,
+        avant_remplacement,
+    )? {
+        return garder_copie_locale(lieux, id, &local, provenance);
+    }
+    let chemin = verifier_sous_cache(&racine, &chemin)?;
+
+    let mut reference = Reference {
+        nom: references::nom(&chemin),
+        ..Reference::default()
+    };
+    // Le document a changé de nom : un ancien fichier encore ouvert ou réenregistré garde sa référence, les autres
+    // partent.
+    for (ancien, jugee) in examen.juges {
+        let meme_fichier = ancien.canonicalize().is_ok_and(|c| c == chemin);
+        if !meme_fichier && !retirer_si_intact(&ancien, &jugee) {
+            let nom = references::nom(&ancien);
+            let numero = connue
+                .as_ref()
+                .and_then(|r| r.scellee(&nom))
+                .and_then(|s| s.numero);
+            reference.sceller(&nom, jugee, numero);
         }
     }
-    fichiers
-        .into_iter()
-        .next()
-        .ok_or_else(|| "document absent du cache".to_owned())
+    match provenance {
+        Provenance::Poste => reference.posees.push(empreinte),
+        Provenance::Instance => {
+            let numero = references::numero_connu(lieux, id, &empreinte);
+            let nom = reference.nom.clone();
+            reference.sceller(&nom, empreinte, numero);
+        }
+    }
+    references::ecrire(lieux, id, reference)?;
+    fichier_existant_du_document(lieux, id)
+}
+
+fn garder_copie_locale(
+    lieux: &LieuxPoste,
+    id: &str,
+    local: &Path,
+    provenance: Provenance,
+) -> Result<PathBuf, String> {
+    if provenance == Provenance::Poste {
+        return Err("document modifié sur ce poste et pas encore renvoyé".to_owned());
+    }
+    let local = verifier_sous_cache(&lieux.cache_documents(), local)?;
+    let mut reference = references::lire(lieux, id).unwrap_or_default();
+    reference.nom = references::nom(&local);
+    references::ecrire(lieux, id, reference)?;
+    Ok(local)
+}
+
+/// Pose le nouveau contenu à `chemin`. Les fichiers du document sont relus juste avant : si l'un a été enregistré
+/// depuis son examen, rien n'est remplacé et son chemin est rendu.
+fn remplacer(
+    lieux: &LieuxPoste,
+    id: &str,
+    attendue: &Reference,
+    chemin: &Path,
+    octets: &[u8],
+    empreinte: &str,
+    avant_remplacement: impl FnOnce(),
+) -> Result<Option<PathBuf>, String> {
+    let provisoire = lieux.references().join(format!("{id}.part"));
+    let deja_la = chemin.exists() && references::empreinte_fichier(chemin)? == empreinte;
+    if !deja_la {
+        ecrire_provisoire(&provisoire, octets)?;
+    }
+    avant_remplacement();
+    let resultat = references::enregistre_depuis(lieux, id, attendue).and_then(|local| {
+        if local.is_none() && !deja_la {
+            ecarter_annexe(attendue, chemin)?;
+            std::fs::rename(&provisoire, chemin).map_err(|err| err.to_string())?;
+        }
+        Ok(local)
+    });
+    if !deja_la {
+        let _ = std::fs::remove_file(&provisoire);
+    }
+    resultat
+}
+
+/// Un fichier annexe porte déjà le nouveau nom du document : il est gardé sous un nom voisin, jamais écrasé.
+fn ecarter_annexe(attendue: &Reference, chemin: &Path) -> Result<(), String> {
+    const ESSAIS: u32 = 1_000;
+    if !chemin.exists()
+        || attendue.connait(&references::nom(chemin))
+        || attendue
+            .posees
+            .contains(&references::empreinte_fichier(chemin)?)
+    {
+        return Ok(());
+    }
+    let radical = chemin.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = chemin
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let libre = (1..=ESSAIS)
+        .map(|n| chemin.with_file_name(format!("{radical} (fichier annexe {n}){extension}")))
+        .find(|voisin| !voisin.exists())
+        .ok_or_else(|| "aucun nom libre pour le fichier annexe".to_owned())?;
+    std::fs::rename(chemin, libre).map_err(|err| err.to_string())
+}
+
+/// Supprime un ancien fichier du document s'il a encore le contenu examiné. Faux s'il reste sur le disque.
+fn retirer_si_intact(ancien: &Path, jugee: &str) -> bool {
+    references::empreinte_fichier(ancien).is_ok_and(|actuelle| actuelle == jugee)
+        && std::fs::remove_file(ancien).is_ok()
 }
 
 pub fn origine_url(url: &str) -> Result<String, String> {
@@ -237,11 +454,6 @@ pub fn verifier_entetes(entetes: &HashMap<String, String>) -> Result<(), String>
     Ok(())
 }
 
-fn racine_depuis_app(app: &AppHandle) -> Result<PathBuf, String> {
-    let base = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    Ok(racine_cache_documents(&base))
-}
-
 async fn origine_stockage_connectee(app: &AppHandle) -> Result<String, String> {
     let etat = app.state::<OrigineStockage>();
     if let Some(origine) = etat.stockage() {
@@ -278,13 +490,15 @@ pub fn ecrire_cache_document_interne(
     nom_fichier: String,
     octets: &[u8],
 ) -> Result<String, String> {
-    let racine = racine_depuis_app(app)?;
-    let chemin = chemin_document_calcule(&racine, &document_id, &nom_fichier)?;
-    std::fs::write(&chemin, octets).map_err(|err| err.to_string())?;
-    let chemin = verifier_sous_cache(&racine, &chemin)?;
-    if let Ok(mut chemins) = state.chemins.lock() {
-        chemins.insert(uuid_document(&document_id)?, chemin.clone());
-    }
+    let lieux = LieuxPoste::depuis_app(app)?;
+    let chemin = ranger_document(
+        &lieux,
+        state,
+        &document_id,
+        &nom_fichier,
+        octets,
+        Provenance::Poste,
+    )?;
     Ok(chemin.to_string_lossy().into_owned())
 }
 
@@ -300,10 +514,10 @@ pub fn ecrire_cache_document(
 }
 
 /// Télécharge l'URL (lien présigné Garage) hors webview pour éviter le CORS.
+/// Rend le chemin du fichier à ouvrir : la copie locale si elle porte une modification pas encore renvoyée.
 #[tauri::command]
 pub async fn telecharger_vers_cache(
     app: AppHandle,
-    state: State<'_, SurveillanceDocuments>,
     document_id: String,
     nom_fichier: String,
     url: String,
@@ -325,23 +539,63 @@ pub async fn telecharger_vers_cache(
         .await
         .map_err(|err| format!("lecture corps : {err}"))?
         .to_vec();
-    ecrire_cache_document_interne(&app, state.inner(), document_id, nom_fichier, &octets)
+    tauri::async_runtime::spawn_blocking(move || {
+        let chemin = ranger_document(
+            &LieuxPoste::depuis_app(&app)?,
+            app.state::<SurveillanceDocuments>().inner(),
+            &document_id,
+            &nom_fichier,
+            &octets,
+            Provenance::Instance,
+        )?;
+        Ok(chemin.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// À appeler après chaque scellement réussi : l'instance a ce contenu.
+#[tauri::command]
+pub async fn marquer_document_scelle(
+    app: AppHandle,
+    document_id: String,
+    empreinte: String,
+    numero: Option<i64>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<SurveillanceDocuments>();
+        let _garde = state.ecriture()?;
+        let lieux = LieuxPoste::depuis_app(&app)?;
+        references::marquer_scelle(&lieux, &document_id, &empreinte, numero)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Documents du cache dont l'instance n'a pas le contenu, pour les renvoyer à l'ouverture de la coque.
+#[tauri::command]
+pub async fn documents_non_renvoyes(app: AppHandle) -> Result<Vec<DocumentNonRenvoye>, String> {
+    hors_effacement(move || references::non_renvoyes(&LieuxPoste::depuis_app(&app)?))
+        .await
+        .map_err(|_| "lecture du cache interrompue".to_owned())?
+}
+
+/// Fichiers mis par l'utilisateur à côté des documents du cache. `compter_non_envoyees` ne les compte pas, mais
+/// l'effacement les emporte : à annoncer avant.
+#[tauri::command]
+pub async fn fichiers_annexes(app: AppHandle) -> Result<Vec<FichierAnnexe>, String> {
+    hors_effacement(move || references::annexes(&LieuxPoste::depuis_app(&app)?))
+        .await
+        .map_err(|_| "lecture du cache interrompue".to_owned())?
 }
 
 #[tauri::command]
 pub fn chemin_cache_document(
     app: AppHandle,
-    state: State<'_, SurveillanceDocuments>,
     document_id: String,
 ) -> Result<Option<String>, String> {
     let id = uuid_document(&document_id)?;
-    if let Ok(chemins) = state.chemins.lock() {
-        if let Some(chemin) = chemins.get(&id) {
-            return Ok(Some(chemin.to_string_lossy().into_owned()));
-        }
-    }
-    let racine = racine_depuis_app(&app)?;
-    match fichier_existant_du_document(&racine, &id) {
+    match fichier_existant_du_document(&LieuxPoste::depuis_app(&app)?, &id) {
         Ok(chemin) => Ok(Some(chemin.to_string_lossy().into_owned())),
         Err(_) => Ok(None),
     }
@@ -349,19 +603,19 @@ pub fn chemin_cache_document(
 
 #[tauri::command]
 pub fn lire_octets_cache(app: AppHandle, document_id: String) -> Result<Vec<u8>, String> {
-    let racine = racine_depuis_app(&app)?;
-    let chemin = fichier_existant_du_document(&racine, &document_id)?;
+    let chemin = fichier_existant_du_document(&LieuxPoste::depuis_app(&app)?, &document_id)?;
     std::fs::read(&chemin).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 pub fn ecrire_octets_cache(
     app: AppHandle,
+    state: State<'_, SurveillanceDocuments>,
     document_id: String,
     octets: Vec<u8>,
 ) -> Result<(), String> {
-    let racine = racine_depuis_app(&app)?;
-    let chemin = fichier_existant_du_document(&racine, &document_id)?;
+    let _garde = state.ecriture()?;
+    let chemin = fichier_existant_du_document(&LieuxPoste::depuis_app(&app)?, &document_id)?;
     std::fs::write(&chemin, octets).map_err(|err| err.to_string())
 }
 
@@ -398,9 +652,39 @@ pub fn surveiller_cache_document(
     state: State<'_, SurveillanceDocuments>,
     document_id: String,
 ) -> Result<(), String> {
-    let id = uuid_document(&document_id)?;
-    let racine = racine_depuis_app(&app)?;
-    let path = fichier_existant_du_document(&racine, &id)?;
+    surveiller(&app, state.inner(), &document_id)
+}
+
+/// Fichier du document visé par un événement ; `cible` si le système ne dit pas lequel.
+fn fichier_touche<'a>(
+    touches: &'a [PathBuf],
+    noms: &[String],
+    cible: &'a Path,
+) -> Option<&'a Path> {
+    if touches.is_empty() {
+        return Some(cible);
+    }
+    touches
+        .iter()
+        .find(|t| {
+            let nom = references::nom(t);
+            noms.iter().any(|connu| references::meme_nom(connu, &nom))
+        })
+        .map(PathBuf::as_path)
+}
+
+fn surveiller(
+    app: &AppHandle,
+    state: &SurveillanceDocuments,
+    document_id: &str,
+) -> Result<(), String> {
+    let _garde = state.ecriture()?;
+    let id = uuid_document(document_id)?;
+    let lieux = LieuxPoste::depuis_app(app)?;
+    let path = fichier_existant_du_document(&lieux, &id)?;
+    // Un ancien nom du document peut rester ouvert dans un éditeur : ses enregistrements comptent aussi.
+    let noms =
+        references::lire(&lieux, &id).map_or_else(|| vec![references::nom(&path)], |r| r.noms());
     let parent = path
         .parent()
         .ok_or_else(|| "répertoire parent absent".to_owned())?
@@ -421,21 +705,9 @@ pub fn surveiller_cache_document(
             if !pertinent {
                 return;
             }
-            let touche = event.paths.iter().any(|p| {
-                p == &cible
-                    || p.file_name()
-                        .is_some_and(|n| cible.file_name().is_some_and(|c| n == c))
-            });
-            if !touche && !event.paths.is_empty() {
-                return;
+            if let Some(touche) = fichier_touche(&event.paths, &noms, &cible) {
+                signaler_modification(&app_emit, &doc_id, touche);
             }
-            let _ = app_emit.emit(
-                "document-cache-modifie",
-                CacheModifie {
-                    document_id: doc_id.clone(),
-                    chemin: cible.to_string_lossy().into_owned(),
-                },
-            );
         },
         notify::Config::default(),
     )
@@ -445,9 +717,6 @@ pub fn surveiller_cache_document(
         .watch(&parent, RecursiveMode::NonRecursive)
         .map_err(|err| err.to_string())?;
 
-    if let Ok(mut chemins) = state.chemins.lock() {
-        chemins.insert(id.clone(), path);
-    }
     let mut watchers = state.watchers.lock().map_err(|err| err.to_string())?;
     watchers.insert(id, watcher);
     Ok(())
@@ -467,22 +736,10 @@ pub fn arreter_surveillance_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lieux::essais::{ecrire, Dossier};
+    use crate::non_envoyees::essais::base_du_sdk;
+    use crate::references::{empreinte, non_renvoyes};
     use std::fs;
-
-    fn dossier_temp(nom: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!(
-            "legalos-cache-{}-{}-{}",
-            nom,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).expect("temp");
-        base
-    }
 
     const UUID_OK: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
@@ -511,7 +768,8 @@ mod tests {
 
     #[test]
     fn ecriture_reste_sous_le_cache() {
-        let racine = racine_cache_documents(&dossier_temp("sous"));
+        let dossier = Dossier::nouveau();
+        let racine = dossier.lieux("").cache_documents();
         let chemin = chemin_document_calcule(&racine, UUID_OK, "note.txt").expect("chemin");
         fs::write(&chemin, b"ok").expect("write");
         let canon = verifier_sous_cache(&racine, &chemin).expect("sous cache");
@@ -521,10 +779,10 @@ mod tests {
 
     #[test]
     fn lien_symbolique_hors_cache_refuse() {
-        let base = dossier_temp("symlink");
-        let racine = racine_cache_documents(&base);
+        let dossier = Dossier::nouveau();
+        let racine = dossier.lieux("").cache_documents();
         fs::create_dir_all(&racine).expect("racine");
-        let hors = base.join("hors");
+        let hors = dossier.0.join("hors");
         fs::create_dir_all(&hors).expect("hors");
         fs::write(hors.join("fuite.txt"), b"x").expect("fuite");
         let lien = racine.join(UUID_OK);
@@ -538,6 +796,476 @@ mod tests {
             err.contains("hors") || err.contains("symbolique"),
             "message: {err}"
         );
+    }
+
+    fn contenu(chemin: &Path) -> Vec<u8> {
+        fs::read(chemin).expect("lecture")
+    }
+
+    fn ranger(lieux: &LieuxPoste, octets: &[u8], provenance: Provenance) -> PathBuf {
+        let etat = SurveillanceDocuments::default();
+        ranger_document(lieux, &etat, UUID_OK, "note.docx", octets, provenance).expect("rangement")
+    }
+
+    fn nombre_non_renvoyes(lieux: &LieuxPoste) -> usize {
+        non_renvoyes(lieux).expect("comptage").len()
+    }
+
+    #[test]
+    fn un_document_telecharge_est_a_jour_et_se_remplace() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("a");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert_eq!(ranger(&lieux, b"v2", Provenance::Instance), chemin);
+        assert_eq!(contenu(&chemin), b"v2");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert!(!dossier.lieux("b").donnees_presentes(), "autre poste");
+        assert!(!dossier.lieux("").donnees_presentes(), "poste commun");
+    }
+
+    #[test]
+    fn une_modification_non_renvoyee_n_est_jamais_ecrasee() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        // Enregistrement fait application fermée : aucun événement, seul le fichier a changé.
+        ecrire(&chemin, b"v1 et ma modification");
+        assert_eq!(nombre_non_renvoyes(&lieux), 1);
+        assert_eq!(ranger(&lieux, b"v2", Provenance::Instance), chemin);
+        assert_eq!(contenu(&chemin), b"v1 et ma modification");
+        let refus = ranger_document(
+            &lieux,
+            &SurveillanceDocuments::default(),
+            UUID_OK,
+            "note.docx",
+            b"autre",
+            Provenance::Poste,
+        );
+        assert!(refus.is_err());
+        assert_eq!(contenu(&chemin), b"v1 et ma modification");
+    }
+
+    #[test]
+    fn un_document_scelle_redevient_remplacable_puis_modifiable() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        ecrire(&chemin, b"v2");
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v2"), Some(2)).expect("marque");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        ecrire(&chemin, b"v3 locale");
+        let attente = non_renvoyes(&lieux).expect("comptage");
+        assert_eq!(attente.len(), 1);
+        assert_eq!(attente[0].nom, "note.docx");
+        assert_eq!(attente[0].base_numero, Some(2));
+        assert!(references::marquer_scelle(&lieux, UUID_OK, "pas-une-empreinte", None).is_err());
+    }
+
+    #[test]
+    fn enregistrer_pendant_le_scellement_reste_a_renvoyer() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        ecrire(&chemin, b"v3");
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v2"), Some(2)).expect("marque");
+        assert_eq!(nombre_non_renvoyes(&lieux), 1);
+    }
+
+    /// Interface actuelle : elle ne marque pas le scellement, la base synchronisée le prouve.
+    #[tokio::test]
+    async fn une_version_connue_de_la_base_vaut_renvoi() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let (v1, v2) = (empreinte(b"v1"), empreinte(b"v2"));
+        let base = base_du_sdk(&lieux.base(), &[(UUID_OK, 1, &v1)]);
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        ecrire(&chemin, b"v2");
+        assert_eq!(nombre_non_renvoyes(&lieux), 1);
+        drop(base);
+        drop(base_du_sdk(&lieux.base(), &[(UUID_OK, 2, &v2)]));
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        ranger(&lieux, b"v3 d'un confrere", Provenance::Instance);
+        assert_eq!(contenu(&chemin), b"v3 d'un confrere");
+    }
+
+    #[tokio::test]
+    async fn revenir_a_une_version_anterieure_est_une_modification() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let (v1, v2) = (empreinte(b"v1"), empreinte(b"v2"));
+        drop(base_du_sdk(
+            &lieux.base(),
+            &[(UUID_OK, 1, &v1), (UUID_OK, 2, &v2)],
+        ));
+        let chemin = ranger(&lieux, b"v2", Provenance::Instance);
+        ecrire(&chemin, b"v1");
+        assert_eq!(nombre_non_renvoyes(&lieux), 1);
+        ranger(&lieux, b"v2", Provenance::Instance);
+        assert_eq!(contenu(&chemin), b"v1");
+    }
+
+    #[test]
+    fn un_document_du_poste_compte_jusqu_a_son_scellement() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"import", Provenance::Poste);
+        assert_eq!(nombre_non_renvoyes(&lieux), 1);
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"import"), Some(1))
+            .expect("marque");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        // Sans marque, l'ouverture par l'interface actuelle remplace bien un import intact.
+        let lieux = dossier.lieux("autre");
+        let intact = ranger(&lieux, b"import", Provenance::Poste);
+        assert_ne!(intact, chemin);
+        ranger(&lieux, b"v2", Provenance::Instance);
+        assert_eq!(contenu(&intact), b"v2");
+    }
+
+    #[test]
+    fn un_document_renomme_ne_garde_qu_un_fichier() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let etat = SurveillanceDocuments::default();
+        let ancien = ranger(&lieux, b"v1", Provenance::Instance);
+        let nouveau = ranger_document(
+            &lieux,
+            &etat,
+            UUID_OK,
+            "Note.docx",
+            b"v2",
+            Provenance::Instance,
+        )
+        .expect("casse du nom");
+        assert_eq!(contenu(&nouveau), b"v2", "la casse seule ne supprime rien");
+        let renomme = ranger_document(
+            &lieux,
+            &etat,
+            UUID_OK,
+            "autre.docx",
+            b"v2",
+            Provenance::Instance,
+        )
+        .expect("renommage");
+        assert!(!ancien.exists());
+        assert_eq!(contenu(&renomme), b"v2");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert_eq!(fichier_existant_du_document(&lieux, UUID_OK), Ok(renomme));
+    }
+
+    #[test]
+    fn les_fichiers_de_travail_des_editeurs_ne_sont_pas_des_documents() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        for nom in ["~$note.docx", "~WRD0001.tmp", ".~lock.note.docx#", "a.asd"] {
+            ecrire(&chemin.with_file_name(nom), b"x");
+        }
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert_eq!(fichier_existant_du_document(&lieux, UUID_OK), Ok(chemin));
+    }
+
+    /// PDF exporté et sauvegarde de Word à côté du document : le document seul s'ouvre, se remplace et se renvoie.
+    #[test]
+    fn un_fichier_annexe_n_est_jamais_pris_pour_le_document() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        // « Annexe » passe avant « note » dans l'ordre des noms, les deux autres après ou autour.
+        let annexes = ["Annexe.pdf", "Sauvegarde de note.wbk", "note.pdf"];
+        for nom in annexes {
+            ecrire(&chemin.with_file_name(nom), b"annexe");
+        }
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert_eq!(ranger(&lieux, b"v2", Provenance::Instance), chemin);
+        assert_eq!(contenu(&chemin), b"v2");
+        let lu = fichier_existant_du_document(&lieux, UUID_OK).expect("courant");
+        assert_eq!(contenu(&lu), b"v2");
+
+        // Le document modifié reste celui qui part.
+        ecrire(&chemin, b"v2 modifiee");
+        let attente = non_renvoyes(&lieux).expect("comptage");
+        assert_eq!(attente.len(), 1);
+        assert_eq!(attente[0].nom, "note.docx");
+        assert_eq!(ranger(&lieux, b"v3", Provenance::Instance), chemin);
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v2 modifiee"), Some(3))
+            .expect("marque");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+
+        // Document absent : une annexe ne le remplace pas.
+        fs::remove_file(&chemin).expect("retrait");
+        assert!(fichier_existant_du_document(&lieux, UUID_OK).is_err());
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        let mut trouvees: Vec<_> = references::annexes(&lieux)
+            .expect("annexes")
+            .into_iter()
+            .map(|a| a.nom)
+            .collect();
+        trouvees.sort();
+        assert_eq!(trouvees, annexes);
+        for nom in annexes {
+            assert_eq!(contenu(&chemin.with_file_name(nom)), b"annexe", "{nom}");
+        }
+    }
+
+    /// Cache d'avant les références : le nom attendu désigne le document, puis la référence le retient.
+    #[test]
+    fn sans_reference_le_nom_attendu_designe_le_document() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let repertoire = lieux.cache_documents().join(UUID_OK);
+        ecrire(&repertoire.join("Annexe.pdf"), b"annexe");
+        ecrire(&repertoire.join("note.docx"), b"origine inconnue");
+        let rendu = ranger(&lieux, b"v2", Provenance::Instance);
+        assert_eq!(contenu(&rendu), b"origine inconnue");
+        assert_eq!(fichier_existant_du_document(&lieux, UUID_OK), Ok(rendu));
+        assert_eq!(non_renvoyes(&lieux).expect("comptage")[0].nom, "note.docx");
+    }
+
+    #[test]
+    fn un_document_renomme_comme_une_annexe_ne_l_ecrase_pas() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let etat = SurveillanceDocuments::default();
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        ecrire(&chemin.with_file_name("autre.docx"), b"copie de travail");
+        let rendu = ranger_document(
+            &lieux,
+            &etat,
+            UUID_OK,
+            "autre.docx",
+            b"v2",
+            Provenance::Instance,
+        )
+        .expect("renommage");
+        assert_eq!(references::nom(&rendu), "autre.docx");
+        assert_eq!(contenu(&rendu), b"v2");
+        let ecartee = chemin.with_file_name("autre (fichier annexe 1).docx");
+        assert_eq!(contenu(&ecartee), b"copie de travail");
+    }
+
+    /// Document renommé sur l'instance alors que l'ancien fichier est resté ouvert dans l'éditeur.
+    fn renomme_avec_ancien_ouvert(lieux: &LieuxPoste) -> (PathBuf, PathBuf) {
+        let ancien = ranger(lieux, b"v1", Provenance::Instance);
+        let nouveau = ancien.with_file_name("autre.docx");
+        ecrire(&nouveau, b"v2");
+        let mut reference = references::lire(lieux, UUID_OK).expect("référence");
+        reference.nom = "autre.docx".to_owned();
+        reference.sceller("note.docx", empreinte(b"v1"), Some(1));
+        reference.sceller("autre.docx", empreinte(b"v2"), Some(2));
+        references::ecrire(lieux, UUID_OK, reference).expect("écriture");
+        (ancien, nouveau)
+    }
+
+    #[test]
+    fn le_fichier_annonce_est_celui_qui_est_lu_et_scelle() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let (ancien, nouveau) = renomme_avec_ancien_ouvert(&lieux);
+        let courant = || fichier_existant_du_document(&lieux, UUID_OK).expect("courant");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert_eq!(courant(), nouveau);
+
+        ecrire(&ancien, b"v1 modifiee");
+        let attente = non_renvoyes(&lieux).expect("comptage");
+        assert_eq!(attente.len(), 1);
+        assert_eq!(attente[0].nom, "note.docx");
+        assert_eq!(attente[0].base_numero, Some(1), "issue de la version 1");
+        assert_eq!(contenu(&courant()), b"v1 modifiee");
+
+        references::marquer_scelle(&lieux, UUID_OK, &empreinte(b"v1 modifiee"), Some(3))
+            .expect("marque");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+
+        // Les deux modifiés : chacun est annoncé puis scellé à son tour.
+        ecrire(&ancien, b"a");
+        ecrire(&nouveau, b"b");
+        for numero in [4, 5] {
+            let attente = non_renvoyes(&lieux).expect("comptage");
+            assert_eq!(attente.len(), 1);
+            assert_eq!(attente[0].nom, references::nom(&courant()));
+            let lue = empreinte(&contenu(&courant()));
+            references::marquer_scelle(&lieux, UUID_OK, &lue, Some(numero)).expect("marque");
+        }
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+    }
+
+    /// La synchro peut annoncer la version scellée avant que l'interface marque le scellement.
+    #[tokio::test]
+    async fn le_scellement_marque_le_fichier_qui_a_ce_contenu() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let (ancien, nouveau) = renomme_avec_ancien_ouvert(&lieux);
+        ecrire(&ancien, b"v3");
+        let v3 = empreinte(b"v3");
+        drop(base_du_sdk(&lieux.base(), &[(UUID_OK, 3, &v3)]));
+        assert_eq!(
+            fichier_existant_du_document(&lieux, UUID_OK),
+            Ok(nouveau.clone())
+        );
+        references::marquer_scelle(&lieux, UUID_OK, &v3, Some(3)).expect("marque");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert_eq!(contenu(&nouveau), b"v2");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn un_ancien_fichier_tenu_par_l_editeur_reste_suivi() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SANS_SUPPRESSION: u32 = 1 | 2;
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let etat = SurveillanceDocuments::default();
+        let ancien = ranger(&lieux, b"v1", Provenance::Instance);
+        let editeur = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(SANS_SUPPRESSION)
+            .open(&ancien)
+            .expect("ouverture");
+        let nouveau = ranger_document(
+            &lieux,
+            &etat,
+            UUID_OK,
+            "autre.docx",
+            b"v2",
+            Provenance::Instance,
+        )
+        .expect("renommage");
+        assert_eq!(references::nom(&nouveau), "autre.docx");
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        ecrire(&ancien, b"v1 modifiee");
+        drop(editeur);
+        assert_eq!(
+            non_renvoyes(&lieux).expect("comptage")[0].nom,
+            references::nom(&ancien)
+        );
+        assert_eq!(fichier_existant_du_document(&lieux, UUID_OK), Ok(ancien));
+    }
+
+    #[test]
+    fn la_surveillance_suit_tous_les_noms_du_document_et_aucune_annexe() {
+        let noms = ["autre.docx".to_owned(), "note.docx".to_owned()];
+        let cible = Path::new("c/autre.docx");
+        for (touche, attendu) in [
+            ("c/autre.docx", Some("c/autre.docx")),
+            ("c/Note.docx", Some("c/Note.docx")),
+            ("c/note.pdf", None),
+            ("c/~$note.docx", None),
+        ] {
+            let touches = [PathBuf::from(touche)];
+            assert_eq!(
+                fichier_touche(&touches, &noms, cible),
+                attendu.map(Path::new),
+                "{touche}"
+            );
+        }
+        assert_eq!(fichier_touche(&[], &noms, cible), Some(cible));
+    }
+
+    /// Enregistrement fait pendant le téléchargement, après l'examen du document.
+    #[test]
+    fn un_enregistrement_pendant_le_remplacement_est_garde() {
+        for nom in ["note.docx", "autre.docx"] {
+            let dossier = Dossier::nouveau();
+            let lieux = dossier.lieux("");
+            let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+            let enregistrer = || ecrire(&chemin, b"v1 enregistree a l'instant");
+            let rendu = super::ranger(
+                &lieux,
+                UUID_OK,
+                nom,
+                b"v2",
+                Provenance::Instance,
+                enregistrer,
+            )
+            .expect("copie locale");
+            assert_eq!(rendu, chemin, "{nom}");
+            assert_eq!(contenu(&chemin), b"v1 enregistree a l'instant");
+            let attente = non_renvoyes(&lieux).expect("comptage");
+            assert_eq!(attente.len(), 1, "{nom}");
+            assert_eq!(attente[0].nom, "note.docx");
+            assert!(!lieux.references().join(format!("{UUID_OK}.part")).exists());
+            // Rien n'est oublié : le téléchargement suivant garde encore la copie locale.
+            assert_eq!(ranger(&lieux, b"v2", Provenance::Instance), chemin);
+            assert_eq!(contenu(&chemin), b"v1 enregistree a l'instant");
+        }
+    }
+
+    /// Word déplace le document le temps d'un enregistrement : absent à l'examen, revenu avant le remplacement.
+    #[test]
+    fn un_document_absent_a_l_examen_puis_enregistre_est_garde() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        fs::remove_file(&chemin).expect("retrait");
+        let enregistrer = || ecrire(&chemin, b"revenu");
+        let rendu = super::ranger(
+            &lieux,
+            UUID_OK,
+            "note.docx",
+            b"v2",
+            Provenance::Instance,
+            enregistrer,
+        );
+        assert_eq!(rendu, Ok(chemin.clone()));
+        assert_eq!(contenu(&chemin), b"revenu");
+    }
+
+    #[test]
+    fn un_ancien_fichier_modifie_depuis_l_examen_n_est_pas_supprime() {
+        let dossier = Dossier::nouveau();
+        let chemin = dossier.0.join("note.docx");
+        ecrire(&chemin, b"enregistre depuis");
+        assert!(!retirer_si_intact(&chemin, &empreinte(b"examine")));
+        assert_eq!(contenu(&chemin), b"enregistre depuis");
+        assert!(retirer_si_intact(&chemin, &empreinte(b"enregistre depuis")));
+        assert!(!chemin.exists());
+    }
+
+    #[test]
+    fn un_arret_entre_la_reference_et_le_fichier_ne_bloque_pas_le_document() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        let mut reference = references::lire(&lieux, UUID_OK).expect("référence");
+        reference.posees = vec![empreinte(b"v1"), empreinte(b"v2")];
+        references::ecrire(&lieux, UUID_OK, reference).expect("écriture");
+        for etat_du_disque in [&b"v1"[..], b"v2"] {
+            ecrire(&chemin, etat_du_disque);
+            let examen = references::examiner(&lieux, UUID_OK, "note.docx").expect("examen");
+            assert_eq!(examen.a_garder, None);
+        }
+    }
+
+    /// Cache d'avant les références.
+    #[tokio::test]
+    async fn sans_reference_le_doute_garde_la_copie_locale() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = lieux.cache_documents().join(UUID_OK).join("note.docx");
+        ecrire(&chemin, b"origine inconnue");
+        ranger(&lieux, b"v2", Provenance::Instance);
+        assert_eq!(contenu(&chemin), b"origine inconnue");
+        // Le modèle du cabinet n'est pas un document de la base : il se remplace toujours.
+        drop(base_du_sdk(&lieux.base(), &[]));
+        ranger(&lieux, b"v2", Provenance::Instance);
+        assert_eq!(contenu(&chemin), b"v2");
+    }
+
+    #[test]
+    fn un_cache_suspendu_refuse_toute_ecriture() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let etat = SurveillanceDocuments::default();
+        etat.suspendre();
+        for provenance in [Provenance::Poste, Provenance::Instance] {
+            let refus = ranger_document(&lieux, &etat, UUID_OK, "n.txt", b"x", provenance);
+            assert_eq!(refus, Err(CACHE_SUSPENDU.to_owned()));
+        }
+        assert!(!lieux.donnees_presentes());
+        etat.autoriser();
+        ranger_document(&lieux, &etat, UUID_OK, "n.txt", b"x", Provenance::Poste).expect("rétabli");
     }
 
     #[test]

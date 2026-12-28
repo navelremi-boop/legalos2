@@ -67,7 +67,8 @@ Vérifiées le **2026-09-26** (mise à jour Node / Rust image) et le **2026-09-2
 | Tokio | **1.44.2** (borne basse du manifeste ; le verrou est à **1.54.1** depuis le 24/10/2026, avis RUSTSEC-2026-0386) | https://crates.io/crates/tokio |
 | utoipa | **6.0.0** | https://crates.io/crates/utoipa — vérifié le 2026-10-20 (`cargo info`) ; exigé par `utoipa-swagger-ui` 10, qui utilise `zip` 9 (avis RUSTSEC-2026-0367 à 0369 sur `zip` < 9). `cargo check` du crate API sans autre changement de code |
 | utoipa-swagger-ui | **10.0.2** | https://crates.io/crates/utoipa-swagger-ui — vérifié le 2026-10-20 ; feature `axum` |
-| argon2 | **0.6.0** | https://crates.io/crates/argon2 |
+| argon2 (API et poste) | **0.6.0** | https://crates.io/crates/argon2 — licence MIT OR Apache-2.0 (`cargo info argon2@0.6.0`, 2026-12-28). Depuis le 2026-12-28, aussi dans `apps/poste/src-tauri/Cargo.toml`, à la version du workspace racine : vérificateur Argon2id du mot de passe, contrôlé hors ligne. Entrent avec elle au `Cargo.lock` du poste : `password-hash` 0.6.1, `phc` 0.6.1, `blake2` 0.11.0, `base64ct` 1.8.3, `ctutils` 0.4.9, `cmov` 0.5.4. |
+| password-hash (API et poste) | **0.6.1** | https://crates.io/crates/password-hash — licence MIT OR Apache-2.0 (`cargo info password-hash@0.6.1`, 2026-12-28) ; lecture du format PHC. |
 | jsonwebtoken | **11.1.0** | https://crates.io/crates/jsonwebtoken — vérifié le 2026-09-25 ; `default-features = false` ; fournisseur cryptographique **`aws_lc_rs`** depuis le 2026-10-20 (retire la crate `rsa`, RUSTSEC-2023-0071) ; PEM via feature explicite `use_pem` |
 | totp-rs | **6.0.0** | https://crates.io/crates/totp-rs |
 | aws-lc-rs (clé RS256 des jetons) | **1.18.1** | https://crates.io/crates/aws-lc-rs — vérifié le 2026-10-20 ; déjà dans le graphe par rustls ; génération de la clé RSA 2048 bits, lecture PKCS#8, composantes publiques du JWKS. Remplace la crate `rsa` (RUSTSEC-2023-0071, retirée) |
