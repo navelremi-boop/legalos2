@@ -14,9 +14,9 @@ const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8188";
 process.env.LEGALOS_INSTANCE_URL = instance;
 const api = `${instance.replace(/\/$/, "")}/api`;
 
+/** Lève, sans arrêter Node : l'application lancée est toujours arrêtée. */
 function fail(message) {
-  console.error(`diligences: FAIL — ${message}`);
-  process.exit(1);
+  throw new Error(message);
 }
 
 function ok(etape) {
@@ -454,6 +454,44 @@ async function main() {
     if (!pieces.preparer) fail("bouton Préparer une facture absent");
     ok("intercalaire Diligences (dock, récap, filtre, saisie)");
 
+    // Une diligence modifiée à l'écran part à l'instance : elle n'y est ni refusée ni perdue.
+    const { cliquer, presser, taperDans } = await import("./lib/cliquer.mjs");
+    const ligneLibre = "[data-testid=diligences-ligne][data-etat=libre]";
+    await attendre("diligence libre affichée", `Boolean(document.querySelector("${ligneLibre}"))`, 60_000);
+    const idLibre = await evaluate(`document.querySelector("${ligneLibre}").getAttribute("data-diligence-id")`);
+    const lireDescription = () => sqlDemo(`SELECT description FROM diligences WHERE id = '${idLibre}'`).trim();
+    const nouvelle = `Description corrigee ${suffixe}`;
+    await taperDans(page.send, `[data-testid=diligences-ligne][data-diligence-id="${idLibre}"] input[aria-label=Description]`, nouvelle);
+    await presser(page.send, "Tab", 9);
+    const debutModification = Date.now();
+    while (lireDescription() !== nouvelle) {
+      if (Date.now() - debutModification > 30_000) {
+        const refus = await evaluate(`window.__legalosRecette.readRefus().then((r) => r?.message ?? "aucun")`);
+        fail(`description corrigée à l'écran, absente de l'instance (refus : ${refus})`);
+      }
+      await sleep(500);
+    }
+    ok("description d'une diligence corrigée à l'écran : enregistrée à l'instance");
+
+    // La barre de l'intercalaire reçoit les clics : celle du dossier la recouvrait.
+    const facturable = () => sqlDemo(`SELECT facturable FROM diligences WHERE id = '${idLibre}'`).trim();
+    // « À facturer » ne montre plus une diligence non facturable.
+    await cliquer(page.send, "[data-testid=diligences-filtre][data-filtre=toutes]");
+    const avant = facturable();
+    for (const [bouton, attendu] of [
+      ["diligences-non-facturable", "f"],
+      ["diligences-rendre-facturable", "t"],
+    ]) {
+      await cliquer(page.send, `[data-testid="diligences-coche-${idLibre}"]`);
+      await cliquer(page.send, `[data-testid=${bouton}]`);
+      const debut = Date.now();
+      while (facturable() !== attendu) {
+        if (Date.now() - debut > 30_000) fail(`${bouton} : l'instance garde « ${facturable()} » (avant : ${avant})`);
+        await sleep(500);
+      }
+    }
+    ok("« Non facturable » puis « Rendre facturable » à la souris : enregistrés à l'instance");
+
     await evaluate(`document.querySelector("[data-testid=menu-compte]")?.click()`);
     await evaluate(`document.querySelector("[data-testid=menu-compte-temps]")?.click()`);
     await attendre("écran Temps", `Boolean(document.querySelector("[data-testid=ecran-temps]"))`, 60_000);
@@ -468,6 +506,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err);
-  fail(String(err?.message ?? err));
+  console.error(`diligences: FAIL — ${String(err?.message ?? err)}`);
+  process.exitCode = 1;
 });

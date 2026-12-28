@@ -625,11 +625,15 @@ try {
     await sleep(500);
   }
   if (creee !== `${sirenCreation}|${tvaCalculee}|5710|5000000`) fail(`société créée depuis le formulaire : ${creee}`);
-  const siegeCree = (
-    await sqlServeur(
-      `SELECT valeur FROM contact_coordonnees WHERE contact_id = (SELECT id FROM contacts WHERE nom = '${nomCreation}') AND usage = 'siege'`,
-    )
-  ).trim();
+  // Le siège est une autre écriture de la file : il arrive après la fiche.
+  let siegeCree = "";
+  for (const debutSiege = Date.now(); siegeCree === "" && Date.now() - debutSiege < 20_000; await sleep(500)) {
+    siegeCree = (
+      await sqlServeur(
+        `SELECT valeur FROM contact_coordonnees WHERE contact_id = (SELECT id FROM contacts WHERE nom = '${nomCreation}') AND usage = 'siege'`,
+      )
+    ).trim();
+  }
   if (!siegeCree.startsWith("14 rue de la Forge, 69007")) fail(`siège créé : ${siegeCree}`);
   await attendre(cdp.send, "[data-testid=contacts-fiche] [data-testid=contacts-onglet-general]");
   if ((await evaluate(cdp.send, `document.querySelector("[data-testid=contacts-nouveau-contact]") !== null`)) === true) {

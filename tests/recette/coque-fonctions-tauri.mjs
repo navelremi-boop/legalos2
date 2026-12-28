@@ -4,284 +4,24 @@
  * Instance : http://127.0.0.1:8088. Si le worktree n'a pas de `.env`, compose utilise
  * le checkout principal (deux niveaux au-dessus) sans afficher le fichier.
  */
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { demoAccessToken, demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { spawn } from "node:child_process";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instanceUrl}/api`;
+const session = creerSession("coque-fonctions");
+const { fail, ok, api, stopApp, waitCdp, connectCdp, evaluate, setField, assurerInstance } = session;
 const posteId = "coque";
 const marque = String(Date.now()).slice(-6);
 const cdpPort = "9242";
 
-/** Checkout avec `.env` : worktree si présent, sinon principal. */
-function envRoot() {
-  if (existsSync(join(root, ".env"))) return root;
-  const principal = join(root, "..", "..");
-  if (existsSync(join(principal, ".env"))) return principal;
-  return root;
-}
-
-function fail(message) {
-  console.error(`coque-fonctions: FAIL — ${message}`);
-  process.exit(1);
-}
-function ok(message) {
-  console.log(`coque-fonctions: ${message}`);
-}
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function composeArgs(args) {
-  const base = envRoot();
-  return {
-    cmd: "docker",
-    args: [
-      "compose",
-      "-f",
-      join(base, "instance", "docker-compose.yml"),
-      "--env-file",
-      join(base, ".env"),
-      ...args,
-    ],
-    cwd: base,
-  };
-}
-
 function compose(args) {
-  const { cmd, args: a, cwd } = composeArgs(args);
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, a, { cwd, stdio: "ignore", shell: false });
+    const child = spawn("docker", ["compose", "-f", "instance/docker-compose.yml", "--env-file", ".env", ...args], {
+      cwd: racineInstance(),
+      stdio: "ignore",
+    });
     child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`compose ${args.join(" ")}`))));
   });
-}
-
-async function ensureInstance() {
-  const sante = await fetch(`${instanceUrl}/health`).catch(() => null);
-  if (sante?.ok) return;
-  ok("instance absente — démarrage docker compose (checkout avec .env)");
-  const { cmd, args, cwd } = composeArgs(["up", "-d", "--wait"]);
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: false });
-  if (r.status !== 0) fail(`docker compose up exit ${r.status ?? 1}`);
-  const debut = Date.now();
-  while (Date.now() - debut < 120_000) {
-    const h = await fetch(`${instanceUrl}/health`).catch(() => null);
-    if (h?.ok) return;
-    await sleep(2_000);
-  }
-  fail("instance toujours injoignable après compose up");
-}
-
-function resetBase() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  for (const ext of ["", "-shm", "-wal"]) {
-    rmSync(join(dataDir, `legalos-powersync-${posteId}.db${ext}`), { force: true });
-  }
-}
-
-function startApp() {
-  const dir = join(tmpdir(), `legalos-webview-coque-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-coque-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            width: 1280,
-            height: 900,
-            additionalBrowserArgs: `--remote-debugging-port=${cdpPort} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: posteId,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "2",
-      VITE_LEGALOS_RECETTE_HOOKS: "1",
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 14_000) log = log.slice(-14_000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.logTail = () => log.slice(-2_000);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-      stdio: "ignore",
-      windowsHide: true,
-    }).on("exit", resolve);
-  });
-  await sleep(800);
-}
-
-async function connectCdp() {
-  const list = await fetch(`http://127.0.0.1:${cdpPort}/json`).then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(20_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 240));
-  }
-  return msg.result?.result?.value;
-}
-
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 420_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode}) : ${child.logTail()}`);
-    try {
-      const list = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (list.ok) {
-        const pages = await list.json();
-        if (pages.some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-      }
-    } catch {
-      /* pas encore */
-    }
-    await sleep(400);
-  }
-  throw new Error(`webview ${cdpPort} — ${child.logTail()}`);
-}
-
-async function setField(send, id, value) {
-  const okField = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(
-        el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype,
-        "value",
-      );
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!okField) throw new Error(`champ ${id}`);
-}
-
-async function ecranAuth(send) {
-  return String(
-    (await evaluate(
-      send,
-      `document.getElementById("instance-url")
-        ? "login"
-        : document.getElementById("email")
-          ? "creds"
-          : document.getElementById("code-totp")
-            ? "totp"
-            : document.getElementById("cabinet-nom")
-              ? "local"
-              : ""`,
-    )) ?? "",
-  );
-}
-
-async function login(send) {
-  const pret = Date.now();
-  let ecran = "";
-  while (Date.now() - pret < 90_000) {
-    ecran = await ecranAuth(send);
-    if (ecran === "login" || ecran === "creds" || ecran === "totp" || ecran === "local") break;
-    const coque = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("instance-url")`,
-    );
-    if (coque) return;
-    await sleep(250);
-  }
-  if (!ecran) throw new Error("écran auth absent");
-  if (ecran === "login") {
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-  }
-  if (ecran === "login" || ecran === "creds") {
-    const debut = Date.now();
-    while (Date.now() - debut < 45_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-      await sleep(200);
-    }
-    await setField(send, "email", demoEmail);
-    await setField(send, "password", demoPassword);
-    await setField(send, "nom-appareil", `coque-${marque}`);
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  let totpSoumis = ecran === "totp";
-  const totpStart = Date.now();
-  while (Date.now() - totpStart < 180_000) {
-    if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow());
-      await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-      totpSoumis = true;
-    }
-    const coque = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("instance-url") && !document.getElementById("code-totp")`,
-    );
-    if (totpSoumis && coque) return;
-    if (ecran === "local" && coque) return;
-    await sleep(250);
-  }
-  throw new Error("coque absente après auth");
 }
 
 async function attendreCoque(send) {
@@ -340,6 +80,8 @@ async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie }) {
   await setField(send, "dossier-juridiction", juridiction);
   await setField(send, "dossier-rg", rg);
   await setField(send, "dossier-partie", partie);
+  // L'identifiant de la création précédente reste affiché : effacé, il ne passe pas pour celui-ci.
+  await evaluate(send, `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`);
   await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
   const debut = Date.now();
   while (Date.now() - debut < 30_000) {
@@ -359,16 +101,16 @@ async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie }) {
 }
 
 async function main() {
-  await ensureInstance();
+  await assurerInstance();
   const jeton = await demoAccessToken(api, `coque-api-${marque}`);
   if (!jeton) fail("jeton démo absent");
 
-  resetBase();
-  const app = startApp();
+  session.resetPostes([posteId]);
+  const app = session.startApp(posteId, cdpPort, "dev");
   try {
     await waitCdp(app);
-    const { send, ws } = await connectCdp();
-    await login(send);
+    const { send, ws } = await connectCdp(cdpPort);
+    await session.login(send, demoEmail, demoPassword, totpSecretB32, `coque-${marque}`);
     await attendreCoque(send);
 
     // Aucun onglet de démonstration au démarrage.
@@ -394,6 +136,8 @@ async function main() {
       partie: "Client Alpha",
     });
     ok(`dossier créé depuis Dossiers (${id1.slice(0, 8)})`);
+    // La liste reste affichée après une création : le dossier s'ouvre depuis sa ligne.
+    await session.ouvrirDossier(send, id1);
 
     // Contenu réel, pas Ferrand Métal / Conclusions adverses.
     const ecran = await evaluate(
@@ -417,45 +161,8 @@ async function main() {
     if (ecran.id !== id1) fail(`dossier ouvert ${ecran.id} ≠ ${id1}`);
     ok("vue dossier réelle (sans démo)");
 
-    // Nouveau dossier depuis la palette (Ctrl K → panneau).
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /rechercher/i.test(b.textContent || "")) || null)?.click()`,
-    );
-    await sleep(300);
-    const paletteOuverte = await evaluate(
-      send,
-      `Boolean(document.getElementById("palette-recherche") || document.getElementById("ouvrir-palette"))`,
-    );
-    if (!paletteOuverte) {
-      // Ouvrir via Ctrl K simulé
-      await evaluate(
-        send,
-        `document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))`,
-      );
-      await sleep(400);
-    }
-    // Créer un second dossier via formulaire (palette sert surtout à ouvrir) —
-    // preuve palette : ouvrir le premier par recherche.
-    if (await evaluate(send, `Boolean(document.getElementById("ouvrir-palette"))`)) {
-      await evaluate(send, `document.getElementById("ouvrir-palette")?.click()`);
-      await sleep(300);
-    }
-    if (!(await evaluate(send, `Boolean(document.getElementById("palette-recherche"))`))) {
-      // Fermer éventuel panneau et rouvrir palette depuis Dossiers
-      await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
-      await sleep(200);
-      await evaluate(
-        send,
-        `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-      );
-      await sleep(300);
-      await evaluate(send, `document.getElementById("ouvrir-palette")?.click()`);
-      await sleep(300);
-    }
-    if (!(await evaluate(send, `Boolean(document.getElementById("palette-recherche"))`))) {
-      fail("palette absente");
-    }
+    // Ouvrir le premier dossier par la palette de commandes (barre du haut).
+    await session.ouvrirPalette(send);
     await setField(send, "palette-recherche", `RG${marque}A`);
     const debutPal = Date.now();
     let choisi = false;
@@ -499,9 +206,7 @@ async function main() {
       rg: `RG${marque}D`,
       partie: "Client Delta",
     });
-    void id2;
-    void id3;
-    void id4;
+    for (const id of [id2, id3, id4]) await session.ouvrirDossier(send, id);
 
     // Réduire la barre à ~800 px : menu des dossiers ouverts.
     const overflow = await evaluate(
@@ -581,7 +286,8 @@ async function main() {
     await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
     await sleep(200);
 
-    // Calcul de délai depuis la barre d'actions.
+    // Calcul de délai depuis la barre d'actions du dossier (la saisie de temps a quitté l'écran du dossier).
+    await session.ouvrirDossier(send, id4);
     await evaluate(
       send,
       `([...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => /calculer un d[eé]lai/i.test(b.textContent || "")) || null)?.click()`,
@@ -617,15 +323,7 @@ async function main() {
     await sleep(200);
 
     // Réglages : nom du cabinet + thème.
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /^Compte$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    await sleep(200);
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("[role=menuitem]")].find((b) => /r[eé]glages/i.test(b.textContent || "")) || null)?.click()`,
-    );
+    await session.ouvrirReglages(send);
     const debutReg = Date.now();
     while (Date.now() - debutReg < 15_000) {
       if (await evaluate(send, `Boolean(document.getElementById("cabinet-nom") && document.getElementById("theme"))`)) break;
@@ -745,10 +443,12 @@ async function main() {
     } catch {
       /* ignore */
     }
-    fail(error instanceof Error ? error.message : String(error));
+    throw error;
   } finally {
     await stopApp(app);
+    session.fermer();
   }
+  session.resetPostes([posteId]);
 }
 
 await main();

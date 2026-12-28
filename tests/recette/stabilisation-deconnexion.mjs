@@ -3,31 +3,36 @@
  * Stabilisation du poste — acceptation (contrôleur) : « réinitialisation de session ».
  *
  * Complète `poste-synchro-unique.mjs`, qui ne joue la déconnexion que sur un poste redémarré et sans file :
- * - poste fraîchement connecté (non redémarré), « Se déconnecter » du menu puis bouton des Réglages ;
+ * - poste fraîchement connecté (non redémarré), « Se déconnecter » du menu, confirmation comprise, deux fois ; la
+ *   seconde après « Se reconnecter » des Réglages, qui relance la synchro sans fermer la session ;
  * - après chaque déconnexion, plus aucun accès au fichier de la base, et il n'est pas rouvert ensuite ;
  * - une modification restée dans la file avant la déconnexion n'est ni perdue ni envoyée deux fois : elle part
  *   une seule fois après la reconnexion (invariant 2) ;
- * - « 401 est une erreur transitoire : la file reste intacte » : un faux serveur d'instance répond 401 à chaque
- *   écriture (et 200 au renouvellement), la file reste entière, aucun refus n'est consigné, puis la modification
- *   part vers la vraie instance.
+ * - « 401 est une erreur transitoire : la file reste intacte » : un relais devant l'instance répond 401 à chaque
+ *   écriture et transmet le reste ; la file reste entière, aucun refus n'est consigné, puis la modification part vers
+ *   la vraie instance ;
+ * - une adresse donnée par l'interface à `connect_powersync` ne reçoit rien : le jeton ne part que vers l'adresse
+ *   rangée avec lui.
  *
  * Usage : node tests/recette/stabilisation-deconnexion.mjs   (après un `--build` d'une recette du poste)
  * Ne journalise aucun secret.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync } from "node:fs";
-import { createServer } from "node:http";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { effacerPosteLocal, entreePresente, lieuxPoste } from "./lib/effacer-poste.mjs";
+import { renommageAccepte } from "./lib/poste-essai.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
+import { creerFauxServeur, creerRelais, estEnvoi, estRenouvellement } from "./lib/relais-instance.mjs";
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cible = join(racine, "target-recette");
 const exe = join(cible, "debug", "legal-os-poste.exe");
 const session = creerSession("stab-deconnexion");
-const { fail, ok, ouvrirPoste, stopApp, evaluate, ecranAuth, login, apiJson, assurerInstance, fermer, marque } = session;
+const { fail, ok, ouvrirPoste, stopApp, evaluate, ecranAuth, deconnecter, login, apiJson, assurerInstance, fermer, marque } = session;
 const posteId = `ctldeco${marque}`;
 
 async function attendre(description, delaiMs, condition) {
@@ -37,43 +42,6 @@ async function attendre(description, delaiMs, condition) {
     await sleep(300);
   }
   fail(description);
-}
-
-function renommageAccepte(fichier) {
-  const essai = `${fichier}.essai`;
-  try {
-    renameSync(fichier, essai);
-  } catch (err) {
-    if (["EPERM", "EBUSY", "EACCES"].includes(err.code)) return false;
-    throw err;
-  }
-  renameSync(essai, fichier);
-  return true;
-}
-
-async function cliquer(send, selecteur) {
-  const fait = await evaluate(
-    send,
-    `(() => { const e = document.querySelector(${JSON.stringify(selecteur)}); e?.click(); return Boolean(e); })()`,
-  );
-  if (!fait) fail(`commande absente : ${selecteur}`);
-  await sleep(500);
-}
-
-async function deconnecter(send, voie) {
-  if (voie === "menu") {
-    await cliquer(send, "[data-testid=menu-compte]");
-    await cliquer(send, "[data-testid=menu-compte-deconnexion]");
-    return;
-  }
-  await cliquer(send, "[data-testid=menu-compte]");
-  await cliquer(send, "[data-testid=menu-reglages]");
-  await attendre("bouton « Se déconnecter (test) » absent des Réglages", 15_000, () =>
-    evaluate(
-      send,
-      `(() => { const b = [...document.querySelectorAll("button")].find((e) => e.textContent.trim().startsWith("Se déconnecter (test)")); b?.click(); return Boolean(b); })()`,
-    ),
-  );
 }
 
 async function verifierBaseLiberee(send, fichierBase, voie) {
@@ -89,42 +57,6 @@ async function verifierBaseLiberee(send, fichierBase, voie) {
     if (!renommageAccepte(fichierBase)) fail(`${voie} : la base a été rouverte après la déconnexion`);
   }
   ok(`${voie} : base libérée (${ms} ms), non rouverte pendant 5 s`);
-}
-
-/** Jeton de forme JWT, non expiré et sans valeur : le connecteur l'envoie sans le renouveler d'avance. */
-function faussetJeton() {
-  const charge = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
-  return `e30.${charge}.sig`;
-}
-
-/** Faux serveur d'instance : 401 à toute écriture, 200 au renouvellement. Ne conserve aucun corps ni jeton. */
-async function faussetInstance() {
-  const vus = { ecritures401: 0, renouvellements: 0, renouvellementAvecJeton: false };
-  const serveur = createServer((requete, reponse) => {
-    let corps = "";
-    requete.on("data", (bloc) => {
-      corps += bloc;
-    });
-    requete.on("end", () => {
-      if (requete.url === "/api/auth/rafraichir") {
-        vus.renouvellements += 1;
-        try {
-          const lu = JSON.parse(corps);
-          vus.renouvellementAvecJeton ||= typeof lu.refresh_token === "string" && lu.refresh_token.length > 0;
-        } catch {
-          /* corps non JSON */
-        }
-        reponse.writeHead(200, { "content-type": "application/json" });
-        reponse.end(JSON.stringify({ access_token: faussetJeton() }));
-        return;
-      }
-      if (requete.method !== "GET" && requete.url.startsWith("/api/")) vus.ecritures401 += 1;
-      reponse.writeHead(401);
-      reponse.end();
-    });
-  });
-  await new Promise((resolve) => serveur.listen(0, "127.0.0.1", resolve));
-  return { vus, url: `http://127.0.0.1:${serveur.address().port}`, fermer: () => serveur.close() };
 }
 
 /** Identifiant de base côté Rust, lu dans l'appel IPC réel de `connect_powersync`. */
@@ -177,17 +109,22 @@ async function main() {
   if (creation.status !== 200 && creation.status !== 201) fail(`création dossier → ${creation.status}`);
 
   const appareil = `Controle deconnexion ${marque}`;
-  const { child, page } = await ouvrirPoste(posteId, 9385, {
-    email: demoEmail,
-    password: demoPassword,
-    secret: totpSecretB32,
-    nomAppareil: appareil,
-    mode: "copie",
-  });
+  const relais = await creerRelais(session.instanceUrl);
+  const faux = await creerFauxServeur();
+  effacerPosteLocal(posteId);
+  let child = null;
+  let page = null;
   try {
+    ({ child, page } = await ouvrirPoste(posteId, 9385, {
+      email: demoEmail,
+      password: demoPassword,
+      secret: totpSecretB32,
+      nomAppareil: appareil,
+      mode: "copie",
+      instance: relais.url,
+    }));
     const { send } = page;
-    const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-    const fichierBase = join(roaming, "fr.legalos.poste", `legalos-powersync-${posteId}.db`);
+    const fichierBase = lieuxPoste(posteId).base;
     const dossierLocal = async () => {
       const rows = await evaluate(
         send,
@@ -205,33 +142,28 @@ async function main() {
       send,
       `window.__legalosRecette.patchChamp("dossiers", ${JSON.stringify(dossierId)}, "nom", ${JSON.stringify(nom401)})`,
     );
-    const faux = await faussetInstance();
-    try {
-      await evaluate(
-        send,
-        `window.__TAURI_INTERNALS__.invoke("connect_powersync", ${JSON.stringify({
-          handle,
-          instanceUrl: faux.url,
-          accessToken: faussetJeton(),
-        })}).then(() => true)`,
-      );
-      await attendre("le faux serveur n'a reçu aucune écriture", 60_000, async () => faux.vus.ecritures401 >= 2);
-      await sleep(8_000);
-      const etat = await fileEtRefus(send, dossierId);
-      if (etat.file < 1) fail("401 : la file a été vidée");
-      if (etat.refus !== 0) fail("401 : refus consigné");
-      if (faux.vus.renouvellements < 1) fail("401 : aucun renouvellement tenté");
-      ok(
-        `401 transitoire : ${faux.vus.ecritures401} envois refusés, file conservée (${etat.file}), aucun refus consigné`,
-      );
-      // Constat, sans valeur journalisée : le renouvellement part vers l'adresse donnée par l'interface.
-      ok(
-        `constat : jeton de rafraîchissement reçu par une adresse choisie par l'interface = ${faux.vus.renouvellementAvecJeton}`,
-      );
-    } finally {
-      await evaluate(send, `window.__legalosRecette.disconnectSync()`);
-      faux.fermer();
-    }
+    // L'adresse et le jeton donnés par l'interface ne comptent pas : la synchro part vers l'adresse du trousseau.
+    const repere = relais.repere();
+    relais.passer("ecritures401");
+    await evaluate(
+      send,
+      `window.__TAURI_INTERNALS__.invoke("connect_powersync", ${JSON.stringify({ handle, instanceUrl: faux.url, accessToken: "e30.e30.sig" })}).then(() => true)`,
+    );
+    const refusees = () => relais.depuis(repere, (t) => estEnvoi(t) && t.statut === 401).length;
+    await attendre("le relais n'a reçu aucune écriture", 60_000, async () => refusees() >= 2);
+    await sleep(8_000);
+    const etat = await fileEtRefus(send, dossierId);
+    if (etat.file < 1) fail("401 : la file a été vidée");
+    if (etat.refus !== 0) fail("401 : refus consigné");
+    if (relais.depuis(repere, estRenouvellement).length < 1) fail("401 : aucun renouvellement tenté");
+    if ((await ecranAuth(send)) !== "local" || !entreePresente("session", posteId)) fail("401 à l'écriture : la session s'est fermée");
+    ok(`401 transitoire : ${refusees()} envois refusés, file conservée (${etat.file}), aucun refus consigné, session ouverte`);
+    if (faux.vu.requetes !== 0) fail(`l'adresse donnée par l'interface a reçu ${faux.vu.requetes} requête(s)`);
+    await fetch(`${faux.url}/temoin`);
+    if (faux.vu.requetes !== 1) fail("témoin : le serveur étranger ne compte pas les requêtes");
+    ok("adresse donnée par l'interface : aucune requête reçue, les envois passent par l'adresse du trousseau");
+    await evaluate(send, `window.__legalosRecette.disconnectSync()`);
+    relais.passer("normal");
     await evaluate(send, `window.__legalosRecette.reconnectSync()`);
     await attendre("modification refusée en 401 jamais arrivée", 90_000, async () =>
       String(await sqlServeur(`SELECT nom FROM dossiers WHERE id = '${dossierId}'`)).includes(nom401),
@@ -246,13 +178,13 @@ async function main() {
       `window.__legalosRecette.patchChamp("dossiers", ${JSON.stringify(dossierId)}, "nom", ${JSON.stringify(nomFile)})`,
     );
 
-    await deconnecter(send, "menu");
+    await deconnecter(send);
     await verifierBaseLiberee(send, fichierBase, "menu, poste non redémarré");
     if (String(await sqlServeur(`SELECT nom FROM dossiers WHERE id = '${dossierId}'`)).includes(nomFile)) {
       fail("la modification est partie avant la reconnexion : l'essai ne prouve rien sur la file");
     }
 
-    await login(send, demoEmail, demoPassword, totpSecretB32, appareil, { forcer: true });
+    await login(send, demoEmail, demoPassword, totpSecretB32, appareil, { instance: relais.url });
     await attendre("modification en file absente du serveur après reconnexion", 90_000, async () =>
       String(await sqlServeur(`SELECT nom FROM dossiers WHERE id = '${dossierId}'`)).includes(nomFile),
     );
@@ -269,17 +201,29 @@ async function main() {
     await attendre("coque absente après reconnexion", 60_000, () =>
       evaluate(send, `Boolean(document.querySelector("[data-testid=menu-compte]"))`),
     );
-    await deconnecter(send, "reglages");
-    await verifierBaseLiberee(send, fichierBase, "bouton des Réglages, deuxième déconnexion");
+    // « Se reconnecter » relance la synchro : ni la session ni la base ne se ferment.
+    await cliquer(send, "[data-testid=menu-compte]");
+    await cliquer(send, "[data-testid=menu-reglages]");
+    await cliquer(send, "[data-testid=se-reconnecter]", { delaiMs: 15_000 });
+    await attendre("« Se reconnecter » : aucun résultat affiché", 30_000, () => evaluate(send, `Boolean(document.querySelector("[data-testid=synchro-relancee]"))`));
+    if ((await ecranAuth(send)) !== "local" || !entreePresente("session", posteId)) fail("« Se reconnecter » a fermé la session");
+    if (renommageAccepte(fichierBase)) fail("« Se reconnecter » a fermé la base");
+    if (await evaluate(send, `[...document.querySelectorAll("button")].some((b) => b.textContent.includes("(test)"))`)) fail("un bouton de test reste dans les Réglages");
+    ok("« Se reconnecter » : synchro relancée, session et base ouvertes, aucun bouton de test dans les Réglages");
+    await deconnecter(send);
+    await verifierBaseLiberee(send, fichierBase, "menu, après « Se reconnecter »");
 
-    await login(send, demoEmail, demoPassword, totpSecretB32, appareil, { forcer: true });
+    await login(send, demoEmail, demoPassword, totpSecretB32, appareil, { instance: relais.url });
     await attendre("dossier absent après la seconde reconnexion", 60_000, dossierLocal);
     ok("seconde reconnexion : base rouverte, données présentes");
   } finally {
-    page.ws.close();
-    await stopApp(child);
+    page?.ws.close();
+    if (child) await stopApp(child);
     fermer();
+    relais.fermer();
+    faux.fermer();
   }
+  effacerPosteLocal(posteId);
   console.log("stab-deconnexion: OK");
 }
 

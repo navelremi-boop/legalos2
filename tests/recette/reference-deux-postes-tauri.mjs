@@ -6,279 +6,18 @@
  * Usage : node tests/recette/reference-deux-postes-tauri.mjs
  */
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { DEMO_CABINET_ID } from "../../apps/poste/src/sync/demoCabinet.ts";
-import { demoAccessToken, demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { lieuxPoste } from "./lib/effacer-poste.mjs";
+import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instanceUrl}/api`;
+const session = creerSession("reference-deux-postes");
+const { fail, instanceUrl, api, stopApp, waitCdp, connectCdp, evaluate, setField } = session;
 const marque = String(Date.now()).slice(-6);
 
-function fail(message) {
-  console.error(`reference-deux-postes: FAIL — ${message}`);
-  process.exit(1);
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function resetPostesLocaux() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  for (const id of ["p", "q"]) {
-    for (const ext of ["", "-shm", "-wal"]) {
-      rmSync(join(dataDir, `legalos-powersync-${id}.db${ext}`), { force: true });
-    }
-  }
-}
-
-function cheminBinairePoste() {
-  const target = process.env.CARGO_TARGET_DIR ?? join(root, "target");
-  return join(target, "debug", "legal-os-poste.exe");
-}
-
-/** Premier poste : `tauri dev` (Vite + compilation). */
-function startAppDev(id) {
-  const port = id === "p" ? "9246" : "9247";
-  const dir = join(tmpdir(), `legalos-webview-ref2-${id}-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-ref2-${id}-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            additionalBrowserArgs: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: id,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 12000) log = log.slice(-12000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.port = port;
-  child.logTail = () => log.slice(-1500);
-  return child;
-}
-
-/**
- * Second poste : copie du binaire déjà lancé (évite le verrou Windows sur legal-os-poste.exe)
- * et même Vite (devUrl 1420). CDP via WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
- */
-function startAppCopie(id) {
-  const port = id === "p" ? "9246" : "9247";
-  const src = cheminBinairePoste();
-  if (!existsSync(src)) throw new Error(`binaire absent (${src})`);
-  const dest = join(tmpdir(), `legal-os-poste-${id}-${marque}.exe`);
-  copyFileSync(src, dest);
-  const dir = join(tmpdir(), `legalos-webview-ref2-${id}-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const child = spawn(dest, [], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: id,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 12000) log = log.slice(-12000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.port = port;
-  child.exeCopie = dest;
-  child.logTail = () => log.slice(-1500);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on(
-      "exit",
-      resolve,
-    );
-  });
-  await sleep(800);
-  if (child.exeCopie) {
-    for (let i = 0; i < 8; i += 1) {
-      try {
-        rmSync(child.exeCopie, { force: true });
-        break;
-      } catch {
-        await sleep(400);
-      }
-    }
-  }
-}
-
-async function connectCdp(port) {
-  const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(15_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 200));
-  }
-  return msg.result?.result?.value;
-}
-
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 360_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode})`);
-    try {
-      const list = await fetch(`http://127.0.0.1:${child.port}/json`);
-      if (list.ok) {
-        const pages = await list.json();
-        if (pages.some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-      }
-    } catch {
-      /* pas encore */
-    }
-    await sleep(300);
-  }
-  throw new Error(`webview ${child.port}`);
-}
-
-async function setField(send, id, value) {
-  const ok = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!ok) throw new Error(`champ ${id}`);
-}
-
-async function ecranAuth(send) {
-  return String(
-    (await evaluate(
-      send,
-      `document.getElementById("instance-url")
-        ? "login"
-        : document.getElementById("email")
-          ? "creds"
-          : document.getElementById("code-totp")
-            ? "totp"
-            : document.getElementById("cabinet-nom")
-              ? "local"
-              : ""`,
-    )) ?? "",
-  );
-}
-
 async function login(send, nomAppareil) {
-  const pret = Date.now();
-  let ecran = "";
-  while (Date.now() - pret < 60_000) {
-    ecran = await ecranAuth(send);
-    if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-    await sleep(200);
-  }
-  if (!ecran) throw new Error("écran auth absent");
-  if (ecran === "login") {
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-  }
-  if (ecran === "login" || ecran === "creds") {
-    const debut = Date.now();
-    while (Date.now() - debut < 45_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-      await sleep(200);
-    }
-    await setField(send, "email", demoEmail);
-    await setField(send, "password", demoPassword);
-    await setField(send, "nom-appareil", nomAppareil);
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  let totpSoumis = ecran === "totp";
-  const totpStart = Date.now();
-  while (Date.now() - totpStart < 180_000) {
-    if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow());
-      await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-      totpSoumis = true;
-    }
-    const coque = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("code-totp")`,
-    );
-    if (totpSoumis && coque) {
-      await ouvrirFormulaireDossier(send);
-      return;
-    }
-    await sleep(250);
-  }
-  throw new Error("coque absente");
+  await session.login(send, demoEmail, demoPassword, totpSecretB32, nomAppareil);
+  await ouvrirFormulaireDossier(send);
 }
 
 async function ouvrirFormulaireDossier(send) {
@@ -304,7 +43,7 @@ async function ouvrirFormulaireDossier(send) {
 function compose(args) {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", ["compose", "-f", "instance/docker-compose.yml", "--env-file", ".env", ...args], {
-      cwd: root,
+      cwd: racineInstance(),
       stdio: "ignore",
     });
     child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`compose ${args[0]}`))));
@@ -312,8 +51,7 @@ function compose(args) {
 }
 
 function sqliteLocal(id, requete) {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const fichier = join(roaming, "fr.legalos.poste", `legalos-powersync-${id}.db`);
+  const fichier = lieuxPoste(id).base;
   return new Promise((resolve, reject) => {
     const child = spawn(
       "python",
@@ -391,14 +129,14 @@ if (sonde.status === 404) {
   fail("API personnalisée absente (GET /cabinets/{id}/reference → 404)");
 }
 
-resetPostesLocaux();
+session.resetPostes(["p", "q"]);
 /** P via tauri dev ; Q = copie du binaire (un seul cargo, pas de conflit d'exe Windows). */
-const posteP = startAppDev("p");
+const posteP = session.startApp("p", "9272", "dev");
 let posteQ;
 let enPause = false;
 try {
   await waitCdp(posteP);
-  posteQ = startAppCopie("q");
+  posteQ = session.startApp("q", "9273", "copie");
   await waitCdp(posteQ);
   const a = await connectCdp(posteP.port);
   const b = await connectCdp(posteQ.port);
@@ -465,3 +203,5 @@ try {
   await stopApp(posteP);
   await stopApp(posteQ);
 }
+session.fermer();
+session.resetPostes(["p", "q"]);

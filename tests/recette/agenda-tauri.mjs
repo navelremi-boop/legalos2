@@ -5,9 +5,6 @@
  * (fichier legalos-powersync-b.db). Les invitations mail restent au jalon J11.
  */
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal } from "./lib/poste-session.mjs";
 
@@ -382,7 +379,7 @@ try {
   }
   ok("rappel futur non notifié");
   await session.evaluate(a.send, `window.__legalosRecette.suspendreRappels()`);
-  await session.evaluate(a.send, `window.__legalosRecette.disconnectSync()`);
+  await session.couperSynchro(a.send);
   await session.evaluate(
     a.send,
     `window.__legalosRecette.patchChamp("agenda_elements", ${JSON.stringify(idRappel)}, "rappel_le", "2020-01-01T00:00:00.000Z")`,
@@ -458,12 +455,7 @@ try {
   if (!audienceId) fail("audience publique absente du serveur");
   const titreA = `ConflitA-${session.marque}`;
   const titreB = `ConflitB-${session.marque}`;
-  const dataDir = join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "fr.legalos.poste");
-  for (const idPoste of ["agc", "agd"]) {
-    for (const ext of ["", "-shm", "-wal"]) {
-      rmSync(join(dataDir, `legalos-powersync-${idPoste}.db${ext}`), { force: true });
-    }
-  }
+  session.resetPostes(["agc", "agd"]);
 
   async function attendreAudience(send) {
     const debut = Date.now();
@@ -514,8 +506,8 @@ try {
     await session.login(cd.send, demoEmail, demoPassword, totpSecretB32, `Agenda CD ${session.marque}`);
     await attendreAudience(ca.send);
     await attendreAudience(cd.send);
-    await session.evaluate(ca.send, `window.__legalosRecette.disconnectSync()`);
-    await session.evaluate(cd.send, `window.__legalosRecette.disconnectSync()`);
+    await session.couperSynchro(ca.send);
+    await session.couperSynchro(cd.send);
     await sleep(400);
     await session.evaluate(
       ca.send,
@@ -606,5 +598,6 @@ try {
   await session.stopApp(posteB);
   session.fermer();
 }
+session.resetPostes(["aga", "b", "agc", "agd"]);
 
 ok("tous les critères");

@@ -288,7 +288,8 @@ try {
   const adv = await session.texte(a.send, "dossier-adversaire");
   const conf = await session.texte(a.send, "dossier-confrere");
   if (!adv.includes("Adverse UI 1") || !adv.includes("Adverse UI 2")) fail(`adversaires écran (${adv})`);
-  if (!conf.includes("Confrere UI") || !conf.includes("etranger")) fail(`confrères écran (${conf})`);
+  // L'application met les noms saisis en casse de titre (« Confrere Etranger »).
+  if (!conf.includes("Confrere UI") || !/etranger/iu.test(conf)) fail(`confrères écran (${conf})`);
 
   const contactLocal = await session.evaluate(
     a.send,

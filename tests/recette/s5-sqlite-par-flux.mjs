@@ -26,7 +26,9 @@ function preuveSqliteS5(table) {
   return fichiers.filter((f) => {
     const posteDb =
       /legalos-powersync-[ab]\.db/i.test(f.texte) ||
-      (/function sqliteLocal/i.test(f.texte) && /LEGALOS_POSTE_ID|poste B|startApp\(/i.test(f.texte));
+      // Lecture du fichier du poste : fonction de la recette, ou celle de `lib/poste-session.mjs`.
+      (/function sqliteLocal|import \{[^}]*\bsqliteLocal\b[^}]*\} from "\.\/lib\/poste-session\.mjs"/i.test(f.texte) &&
+        /LEGALOS_POSTE_ID|poste B|startApp\(/i.test(f.texte));
     if (!posteDb) return false;
     if (!new RegExp(`SELECT[\\s\\S]{0,240}\\bFROM\\s+${table}\\b`, "i").test(f.texte)) return false;
     return /non autoris|poste B|collab|interdit|restreint présentes chez|absents du SQLite/i.test(

@@ -189,7 +189,6 @@ const creds = {
   secret: totpSecretB32,
   nomAppareil: `Captures tenue ${session.marque}`,
   mode: "dev",
-  forcer: true,
 };
 
 // Registre fictif et API de démonstration relancée vers lui. Les volumes de la pile de démonstration restent intacts.

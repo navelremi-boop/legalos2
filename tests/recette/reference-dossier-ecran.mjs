@@ -9,15 +9,16 @@
  * dans l'étiquette (« Dossier AAAA-NNN ») et l'onglet. Captures dans target/controle-reference/.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { lieuxPoste } from "./lib/effacer-poste.mjs";
+import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
+const session = creerSession("reference-dossier-ecran");
+const { fail, instanceUrl, stopApp, waitCdp, connectCdp, evaluate, setField } = session;
 const marque = String(Date.now()).slice(-6);
 const posteId = "r";
 const port = "9242";
@@ -26,150 +27,10 @@ const EN_ATTENTE = "Référence en attente";
 /** Année-numéro historique, ou forme cabinet actuelle (un « / », ex. RN/26/20260983). */
 const MOTIF = /^(?:\d{4}-\d{3,}|[^/\s]+\/\d{2}\/\d+)$/;
 
-function fail(message) {
-  console.error(`reference-dossier-ecran: FAIL — ${message}`);
-  process.exitCode = 1;
-  throw new Error(message);
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function normaliser(texte) {
   return String(texte ?? "")
     .replace(/[\u00a0\u202f]/g, " ")
     .trim();
-}
-
-function fichierSqlite() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  return join(roaming, "fr.legalos.poste", `legalos-powersync-${posteId}.db`);
-}
-
-function resetPosteLocal() {
-  for (const ext of ["", "-shm", "-wal"]) rmSync(`${fichierSqlite()}${ext}`, { force: true });
-}
-
-function startApp() {
-  const dir = join(tmpdir(), `legalos-webview-ref-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-ref-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            additionalBrowserArgs: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: posteId,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (morceau) => {
-    log += morceau.toString();
-    if (log.length > 12000) log = log.slice(-12000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.logTail = () => log.slice(-1500);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on(
-      "exit",
-      resolve,
-    );
-  });
-  await sleep(800);
-}
-
-async function waitCdp(child) {
-  const debut = Date.now();
-  while (Date.now() - debut < 360_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode})`);
-    try {
-      const liste = await fetch(`http://127.0.0.1:${port}/json`);
-      if (liste.ok && (await liste.json()).some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-    } catch {
-      /* webview pas encore prête */
-    }
-    await sleep(300);
-  }
-  throw new Error("webview absente");
-}
-
-async function connectCdp() {
-  const liste = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json());
-  const page = liste.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const enAttente = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const fin = enAttente.get(msg.id);
-    if (fin) {
-      enAttente.delete(msg.id);
-      fin(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      enAttente.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(15_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 200));
-  }
-  return msg.result?.result?.value;
-}
-
-async function setField(send, id, value) {
-  const ok = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!ok) throw new Error(`champ ${id}`);
 }
 
 async function attendre(send, expression, delai, libelle) {
@@ -179,35 +40,6 @@ async function attendre(send, expression, delai, libelle) {
     await sleep(250);
   }
   throw new Error(`délai dépassé : ${libelle}`);
-}
-
-async function connexion(send) {
-  await attendre(
-    send,
-    `Boolean(document.getElementById("instance-url") || document.getElementById("email") || document.getElementById("code-totp"))`,
-    60_000,
-    "écran de connexion",
-  );
-  if (await evaluate(send, `Boolean(document.getElementById("instance-url"))`)) {
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-    await attendre(send, `Boolean(document.getElementById("email"))`, 45_000, "formulaire d'identifiants");
-  }
-  if (await evaluate(send, `Boolean(document.getElementById("email"))`)) {
-    await setField(send, "email", demoEmail);
-    await setField(send, "password", demoPassword);
-    await setField(send, "nom-appareil", "Poste contrôle référence");
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  await attendre(send, `Boolean(document.getElementById("code-totp"))`, 45_000, "écran TOTP");
-  await setField(send, "code-totp", totpNow());
-  await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-  await attendre(
-    send,
-    `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("code-totp")`,
-    180_000,
-    "coque après connexion",
-  );
 }
 
 async function ecranDossiers(send) {
@@ -229,7 +61,7 @@ async function ecranDossiers(send) {
 function compose(args) {
   return new Promise((resolve, reject) => {
     const enfant = spawn("docker", ["compose", "-f", "instance/docker-compose.yml", "--env-file", ".env", ...args], {
-      cwd: root,
+      cwd: racineInstance(),
       stdio: "ignore",
     });
     enfant.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`compose ${args[0]}`))));
@@ -240,7 +72,7 @@ function sqliteLocal(requete) {
   return new Promise((resolve, reject) => {
     const enfant = spawn(
       "python",
-      ["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute(sys.argv[2]).fetchall())", fichierSqlite(), requete],
+      ["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute(sys.argv[2]).fetchall())", lieuxPoste(posteId).base, requete],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     let out = "";
@@ -313,13 +145,13 @@ if (!sante?.ok) {
   process.exit(1);
 }
 
-resetPosteLocal();
-const app = startApp();
+session.resetPostes([posteId]);
+const app = session.startApp(posteId, port, "dev");
 let enPause = false;
 try {
   await waitCdp(app);
-  const { send, ws } = await connectCdp();
-  await connexion(send);
+  const { send, ws } = await connectCdp(port);
+  await session.login(send, demoEmail, demoPassword, totpSecretB32, "Poste contrôle référence");
   await ecranDossiers(send);
   console.log("reference-dossier-ecran: connecté, écran Dossiers");
 
@@ -397,12 +229,12 @@ try {
   ws.close();
   console.log("reference-dossier-ecran: OK");
 } catch (err) {
-  if (process.exitCode !== 1) {
-    console.error(`reference-dossier-ecran: FAIL — ${err instanceof Error ? err.message : err}`);
-    console.error(app.logTail());
-    process.exitCode = 1;
-  }
+  console.error(`reference-dossier-ecran: FAIL — ${err instanceof Error ? err.message : err}`);
+  console.error(app.logTail());
+  process.exitCode = 1;
 } finally {
   if (enPause) await compose(["unpause", "api", "powersync"]).catch(() => undefined);
   await stopApp(app);
+  session.fermer();
 }
+session.resetPostes([posteId]);

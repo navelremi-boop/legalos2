@@ -134,6 +134,9 @@ async function ouvrirReglages(poste) {
   await cliquer("[data-testid=menu-compte]");
   await cliquer("[data-testid=menu-reglages]");
   await attendre("rubrique Messagerie", () => present("[data-testid=reglages-messagerie]"), Boolean, 30_000);
+  // Les rubriques non ouvertes restent dans la page, masquées.
+  await cliquer("[data-testid=reglages-section-messagerie]");
+  await attendre("rubrique Messagerie visible", () => js(`(document.querySelector("[data-testid=reglages-messagerie]")?.offsetHeight ?? 0) > 0`), Boolean, 10_000);
 }
 
 async function main() {
@@ -180,7 +183,6 @@ async function main() {
             secret: totpSecretB32,
             nomAppareil: `Revocation ${marque}`,
             mode: "copie",
-            forcer: true,
           });
           await ouvrirReglages(poste);
           await js(

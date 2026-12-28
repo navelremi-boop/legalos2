@@ -10,7 +10,7 @@
  *   2. termine sa synchronisation initiale et reçoit le cabinet aléatoire (≠ identifiant de démonstration) ;
  *   3. lit ses Réglages (nom du cabinet, modèle de référence des dossiers) et les écrit ;
  *   4. voit le serveur confirmer les deux écritures ;
- *   5. rouvert sans jeton en mémoire, retrouve son cabinet (identifiant conservé avec la session) et ses Réglages.
+ *   5. rouvert sans jeton en mémoire, retrouve son cabinet (identifiant rangé avec la session) et ses Réglages.
  *
  * Prérequis : Docker, Cargo, pnpm ; poste Windows (app Tauri en `tauri dev`). Un seul poste Tauri à la fois (port 9222).
  * Aucun secret réel : tout est généré par l'installation, dans la durée de la recette, puis détruit (`down -v`).
@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEMO_CABINET_ID } from "../../apps/poste/src/sync/demoCabinet.ts";
+import { cliquer } from "./lib/cliquer.mjs";
+import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { accessToken } from "./lib/demo-auth.mjs";
 
 const ETIQUETTE = "instance-installee";
@@ -163,16 +165,11 @@ const evaluer = (expression, delai) => session.evaluate(page.send, expression, d
 
 async function ouvrirReglages() {
   await attendre("menu du compte", () => evaluer(`Boolean(document.querySelector("[data-testid=menu-compte]"))`), Boolean, 30_000);
-  if (!(await evaluer(`Boolean(document.querySelector("[data-testid=ecran-reglages]"))`))) {
-    await evaluer(`document.querySelector("[data-testid=menu-compte]")?.click()`);
-    await sleep(300);
-    await evaluer(`document.querySelector("[data-testid=menu-reglages]")?.click()`);
-  }
-  await attendre("écran Réglages", () => evaluer(`Boolean(document.querySelector("[data-testid=ecran-reglages]"))`), Boolean, 20_000);
+  await session.ouvrirReglages(page.send);
 }
 
 async function ouvrirSection(id) {
-  await evaluer(`document.querySelector("[data-testid=reglages-section-${id}]")?.click()`);
+  await cliquer(page.send, `[data-testid=reglages-section-${id}]`);
   await sleep(300);
 }
 
@@ -201,51 +198,15 @@ async function arreterPoste() {
   app = null;
 }
 
-function arreterOrphelins() {
-  spawnSync("taskkill", ["/F", "/IM", "legal-os-poste.exe", "/T"], { stdio: "ignore" });
-}
-
-/**
- * Une instance installée tourne en production : son API n'accepte que les origines de l'application installée
- * (`tauri://localhost`, `http://tauri.localhost`), pas le serveur Vite du poste de développement. Le poste de cette
- * recette est donc le binaire à interface embarquée (même construction que `conflits-poste-tauri.mjs --build`, dossier
- * cible à part), avec les crochets de recette.
- */
-function construirePoste() {
-  const configPath = join(tmpdir(), `legalos-${ETIQUETTE}-build-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      build: {
-        frontendDist: "../dist-recette",
-        beforeBuildCommand: "pnpm exec vite build --outDir dist-recette --emptyOutDir",
-      },
-    }),
-  );
-  console.log(`${ETIQUETTE}: construction du poste à interface embarquée`);
-  const r = spawnSync("cmd.exe", ["/d", "/s", "/c", `pnpm tauri build --debug --no-bundle --config ${configPath}`], {
-    cwd: join(racine, "apps/poste"),
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      CARGO_TARGET_DIR: cibleBuild,
-      VITE_LEGALOS_RECETTE_HOOKS: "1",
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: "inherit",
-    windowsHide: true,
-  });
-  if (r.status !== 0) fail(`construction du poste exit ${r.status ?? 1}`);
-  if (!existsSync(join(cibleBuild, "debug", "legal-os-poste.exe"))) fail("binaire du poste absent après construction");
-}
-
 async function main() {
   for (const [nom, port] of Object.entries(PORTS)) {
     if (await portOccupe(port)) fail(`port ${port} (${nom}) déjà occupé : une instance de ce projet traîne ? (docker compose -p ${PROJET} down -v)`);
   }
   if (await portOccupe(Number(PORT_WEBVIEW))) fail(`port ${PORT_WEBVIEW} occupé : un poste Tauri tourne déjà (un seul à la fois)`);
 
-  construirePoste();
+  // Une instance installée tourne en production : son API n'accepte que les origines de l'application installée, pas le
+  // serveur Vite. Le poste est donc le binaire à interface embarquée, avec les crochets de recette.
+  preparerPosteRecette({ construire: true, etiquette: ETIQUETTE });
   preparerExemple();
   const compte = installer();
   await attendreSante();
@@ -260,7 +221,6 @@ async function main() {
   // Les deux installations (cargo xtask) sont faites : la session cherche le binaire dans le dossier cible du poste.
   process.env.CARGO_TARGET_DIR = cibleBuild;
   session = creerSession(ETIQUETTE);
-  arreterOrphelins();
   session.resetPostes([POSTE_ID]);
 
   // 1 et 2. Connexion et synchronisation initiale depuis une base locale vide.
@@ -269,7 +229,6 @@ async function main() {
     password: compte.motDePasse,
     secret: compte.totp,
     nomAppareil: "Poste recette instance installée",
-    forcer: true,
     mode: "copie",
   });
   app = ouvert.child;
@@ -281,15 +240,12 @@ async function main() {
     120_000,
   );
   if (locaux[0].id !== cabinetId) fail(`le poste a reçu un autre cabinet (${locaux[0].id})`);
-  await attendre(
-    "fin de la synchronisation initiale",
-    () => evaluer(`localStorage.getItem("legalos.initial_sync_done")`),
-    (v) => v === "1",
-    60_000,
-  );
-  const conserve = await evaluer(`localStorage.getItem("legalos.cabinet_id")`);
-  if (conserve !== cabinetId) fail(`l'identifiant conservé avec la session ne vient pas du jeton (${conserve})`);
-  ok("connexion, synchronisation initiale terminée, cabinet reçu = cabinet du jeton conservé avec la session");
+  // La coque ne s'ouvre qu'une fois le cabinet dans la base.
+  await attendre("coque ouverte", () => session.coquePrete(page.send), Boolean, 60_000);
+  const etatPoste = await evaluer(`window.__TAURI_INTERNALS__.invoke("etat_session")`);
+  if (etatPoste.etat !== "ouverte") fail(`session non ouverte après la connexion (${etatPoste.etat})`);
+  if (etatPoste.cabinet_id !== cabinetId) fail(`l'identifiant rangé avec la session ne vient pas du jeton (${etatPoste.cabinet_id})`);
+  ok("connexion, synchronisation initiale terminée, cabinet reçu = cabinet du jeton rangé avec la session");
 
   // 3. Lecture des Réglages.
   await ouvrirReglages();
@@ -330,7 +286,6 @@ async function main() {
 
   // 5. Réouverture sans jeton en mémoire : identifiant conservé, base locale, Réglages.
   await arreterPoste();
-  arreterOrphelins();
   app = session.startApp(POSTE_ID, PORT_WEBVIEW, "copie");
   await session.waitCdp(app);
   page = await session.connectCdp(PORT_WEBVIEW, { diagnostic: true });
@@ -355,8 +310,8 @@ try {
   if (app?.logTail) console.error(app.logTail());
 } finally {
   await arreterPoste().catch(() => undefined);
-  arreterOrphelins();
   session?.fermer();
+  session?.resetPostes([POSTE_ID]);
   if (stackCreee) lancer("docker", composeArgs("down", "-v", "--remove-orphans"));
   rmSync(dossierInstall, { recursive: true, force: true });
 }

@@ -20,88 +20,28 @@
  * Ne journalise aucun secret.
  */
 import { randomUUID } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 import {
   CHAMP_SEUL_PAR_TABLE,
   TABLES_MODIFIABLES,
 } from "../../apps/poste/src/sync/uploadContrat.ts";
+import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import {
-  activerDiagnostic,
-  creerCollecteur,
-  creerRelanceUnique,
-  diagnosticLancement,
-  EchecLancement,
-} from "./lib/lancement.mjs";
-import {
-  accessToken,
   demoAccessToken,
   demoEmail,
   demoPassword,
-  totpNow,
   totpSecretB32,
 } from "./lib/demo-auth.mjs";
+import { lieuxPoste } from "./lib/effacer-poste.mjs";
+import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-
-/** `.env` est ignoré par git : un worktree n'en a pas. Compose cible le dépôt qui le détient. */
-function racineInstance() {
-  if (existsSync(join(root, ".env"))) return root;
-  const principal = join(root, "..", "..");
-  if (existsSync(join(principal, ".env"))) return principal;
-  return root;
-}
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instanceUrl}/api`;
+const session = creerSession("conflits-poste");
+const { fail, instanceUrl, api, evaluate, ouvrirReglages } = session;
 const marque = String(Date.now()).slice(-6);
 
 const collabEmail = "collab-j5@cabinet-fictif.example";
 const collabPassword = "MotDePasseCollab123!";
 const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
-
-function fail(message) {
-  console.error(`conflits-poste: FAIL — ${message}`);
-  process.exit(1);
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function sqlServeur(requete) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "docker",
-      [
-        "compose",
-        "-f",
-        "instance/docker-compose.yml",
-        "--env-file",
-        ".env",
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "legalos",
-        "-d",
-        "legalos",
-        "-tAc",
-        requete,
-      ],
-      { cwd: racineInstance(), stdio: ["ignore", "pipe", "ignore"] },
-    );
-    let out = "";
-    child.stdout.on("data", (chunk) => {
-      out += chunk.toString();
-    });
-    child.on("exit", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error("sql"))));
-  });
-}
 
 async function apiConflitsPrete() {
   try {
@@ -115,23 +55,6 @@ async function apiConflitsPrete() {
   }
 }
 
-function resetPostesLocaux() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  // « c » = poste collab S5 (base neuve : ne pas réutiliser b, pollué par le titulaire).
-  for (const id of ["a", "b", "c"]) {
-    resetPosteLocal(id, dataDir);
-  }
-}
-
-function resetPosteLocal(id, dataDir) {
-  const base =
-    dataDir ?? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "fr.legalos.poste");
-  for (const ext of ["", "-shm", "-wal"]) {
-    rmSync(join(base, `legalos-powersync-${id}.db${ext}`), { force: true });
-  }
-}
-
 function portPoste(id) {
   if (id === "a") return "9252";
   if (id === "b") return "9253";
@@ -141,357 +64,6 @@ function portPoste(id) {
 
 /** Mode build : binaire à interface embarquée, sans serveur Vite (voir l'en-tête). */
 const modeBuild = process.argv.includes("--build");
-const cibleBuild = join(root, "target-recette");
-const exeBuild = join(cibleBuild, "debug", "legal-os-poste.exe");
-const optionsNavigateur = (port) =>
-  `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`;
-
-/**
- * Construit le binaire du mode build : interface compilée par Vite dans `dist-recette` (avec les hooks
- * de recette, `VITE_LEGALOS_RECETTE_HOOKS=1`) et embarquée par Tauri. Dossier cible à part pour ne pas
- * écraser le binaire de développement. Incrémental : sans changement, la construction est rapide.
- */
-function construireModeBuild() {
-  const configPath = join(tmpdir(), `legalos-conflits-build-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      build: {
-        frontendDist: "../dist-recette",
-        beforeBuildCommand: "pnpm exec vite build --outDir dist-recette --emptyOutDir",
-      },
-    }),
-  );
-  console.log("conflits-poste: mode build — construction du binaire à interface embarquée (sans serveur Vite)");
-  const r = spawnSync("cmd.exe", ["/d", "/s", "/c", `pnpm tauri build --debug --no-bundle --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      CARGO_TARGET_DIR: cibleBuild,
-      VITE_LEGALOS_RECETTE_HOOKS: "1",
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: "inherit",
-    windowsHide: true,
-  });
-  if (r.status !== 0) fail(`construction du mode build exit ${r.status ?? 1}`);
-  if (!existsSync(exeBuild)) fail(`binaire du mode build absent (${exeBuild})`);
-}
-
-/**
- * Hypothèse « course au démarrage de Vite » (dette conflits-poste-tauri) : avec
- * LEGALOS_VITE_PRECHAUFFE=1, Vite est chauffé (page, graphe de modules, optimisation des
- * dépendances) avant que le port 1420 s'ouvre, donc avant que Tauri lance l'application.
- */
-const viteChaud = process.env.LEGALOS_VITE_PRECHAUFFE === "1";
-
-function startApp(id) {
-  const port = portPoste(id);
-  const dir = join(tmpdir(), `legalos-webview-conflits-${id}-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-conflits-${id}-${marque}.json`);
-  const configTauri = {
-    app: {
-      windows: [
-        {
-          additionalBrowserArgs: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-        },
-      ],
-    },
-  };
-  if (viteChaud && !modeBuild) {
-    configTauri.build = {
-      // Sans guillemets : Tauri les transmet tels quels au shell et node ne trouve plus le fichier.
-      beforeDevCommand: `node ${join(root, "tests/recette/lib/vite-prechauffe.mjs")}`,
-    };
-  }
-  writeFileSync(configPath, JSON.stringify(configTauri));
-  const envApp = {
-    ...process.env,
-    RUST_BACKTRACE: "1",
-    LEGALOS_POSTE_ID: id,
-    WEBVIEW2_USER_DATA_FOLDER: dir,
-    LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    VITE_LEGALOS_RECETTE_HOOKS: "1",
-  };
-  const child = modeBuild
-    ? spawn(exeBuild, [], {
-        cwd: poste,
-        env: { ...envApp, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: optionsNavigateur(port) },
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      })
-    : spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-        cwd: poste,
-        env: envApp,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 40000) log = log.slice(-40000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.port = port;
-  child.logTail = (n = 1500) => log.slice(-n);
-  /** Journal de Vite et de Tauri sans séquences ANSI, tel quel (début de journal compris). */
-  child.logVite = (n = 3000) =>
-    log
-      .replace(/\x1b\[[0-9;]*m/g, "")
-      .split(/\r?\n/)
-      .filter((l) => l.trim() !== "" && !/Building \[|Compiling/.test(l))
-      .join(" ⏎ ")
-      .slice(-n);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-      stdio: "ignore",
-      windowsHide: true,
-    }).on("exit", resolve);
-  });
-  // Laisse Windows libérer le verrou SQLite PowerSync avant un redémarrage.
-  await sleep(2_500);
-}
-
-async function connectCdp(port) {
-  const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  /** Erreurs JS, du journal du navigateur et du réseau, pour le diagnostic d'un écran absent. */
-  const collecteur = creerCollecteur();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    } else {
-      collecteur.traiter(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  send.collecteur = collecteur;
-  await activerDiagnostic(send);
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(30_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 200));
-  }
-  return msg.result?.result?.value;
-}
-
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 360_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode})`);
-    try {
-      const list = await fetch(`http://127.0.0.1:${child.port}/json`);
-      if (list.ok) {
-        const pages = await list.json();
-        if (pages.some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-      }
-    } catch {
-      /* pas encore */
-    }
-    await sleep(300);
-  }
-  throw new Error(`webview ${child.port}`);
-}
-
-async function setField(send, id, value) {
-  const ok = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!ok) throw new Error(`champ ${id}`);
-}
-
-/** Diagnostic d'un écran absent et signature de l'instabilité connue (lib/lancement.mjs). */
-function diagnostiquer(send, child) {
-  return diagnosticLancement({
-    send,
-    evaluer: evaluate,
-    child,
-    collecteur: send.collecteur,
-    dossierCaptures: tmpdir(),
-    marque,
-    modeBuild,
-  });
-}
-
-/** Relance unique d'un lancement portant la signature « #root vide » ; la deuxième de l'exécution échoue. */
-const relance = creerRelanceUnique({ etiquette: "conflits-poste" });
-process.on("exit", () => {
-  console.log(`conflits-poste: relances de lancement : ${relance.relances}`);
-});
-
-async function ecranAuth(send) {
-  // Priorité aux formulaires d'auth : après sync l'app ouvre La journée, pas Réglages
-  // (cabinet-nom n'est monté que sur l'écran Réglages).
-  return String(
-    (await evaluate(
-      send,
-      `document.getElementById("instance-url")
-        ? "login"
-        : document.getElementById("email")
-          ? "creds"
-          : document.getElementById("code-totp")
-            ? "totp"
-            : document.querySelector("[data-testid=ecran-journee],[data-testid=barre-haut],[data-testid=ecran-reglages]")
-              ? "local"
-              : ""`,
-    )) ?? "",
-  );
-}
-
-/**
- * @param {{ horsLigne?: boolean }} [opts]
- * - horsLigne: true → rester sur la coque locale (écritures → ps_crud) sans reconnecter.
- * - défaut → forcer « Se reconnecter » + sync (upload de la file), sinon la coque hors ligne
- *   court-circuite connect_powersync et les PATCH ne partent jamais.
- */
-async function login(send, email, password, secret, nomAppareil, opts = {}) {
-  const horsLigne = opts.horsLigne === true;
-  const child = opts.child;
-  const pret = Date.now();
-  let ecran = "";
-  while (Date.now() - pret < 60_000) {
-    ecran = await ecranAuth(send);
-    if (ecran === "local") {
-      const hooksDeja = await evaluate(
-        send,
-        `typeof window.__legalosRecette?.patchChampSeul === "function"`,
-      );
-      if (horsLigne && hooksDeja) return;
-      // Bouton sur l'écran Réglages uniquement (pas sur La journée).
-      await ouvrirReglages(send);
-      const clique = await evaluate(
-        send,
-        `(() => {
-          const b = document.querySelector("[data-testid=se-reconnecter]");
-          if (!b) return false;
-          b.click();
-          return true;
-        })()`,
-      );
-      if (!clique) {
-        await evaluate(
-          send,
-          `[...document.querySelectorAll("button")].find((b) =>
-            /reconnecter/i.test(b.innerText || ""))?.click()`,
-        );
-      }
-      const jusqua = Date.now() + 20_000;
-      while (Date.now() < jusqua) {
-        ecran = await ecranAuth(send);
-        if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-        await sleep(200);
-      }
-    }
-    if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-    await sleep(200);
-  }
-  if (!ecran) {
-    const texte = await evaluate(send, "document.body?.innerText ?? ''");
-    const diag = await diagnostiquer(send, child);
-    throw new EchecLancement(
-      `écran auth absent — ${String(texte).replace(/\s+/g, " ").slice(-240)} — ${diag.texte}`,
-      { signatureRootVide: diag.signature },
-    );
-  }
-  if (ecran === "local" && !horsLigne) {
-    const texte = await evaluate(send, "document.body?.innerText ?? ''");
-    const diag = await diagnostiquer(send, child);
-    throw new EchecLancement(
-      `reconnexion absente (toujours hors ligne) — ${String(texte).replace(/\s+/g, " ").slice(-240)} — ${diag.texte}`,
-      { signatureRootVide: diag.signature },
-    );
-  }
-  if (ecran === "login") {
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-  }
-  if (ecran === "login" || ecran === "creds") {
-    const debut = Date.now();
-    while (Date.now() - debut < 45_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-      await sleep(200);
-    }
-    await setField(send, "email", email);
-    await setField(send, "password", password);
-    await setField(send, "nom-appareil", nomAppareil);
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  let totpSoumis = ecran === "totp";
-  const totpStart = Date.now();
-  while (Date.now() - totpStart < 180_000) {
-    if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow(secret));
-      await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-      totpSoumis = true;
-    }
-    // Hooks dès le boot : attendre sync réelle (cabinet + coque). Ignorer les champs
-    // d'auth encore présents mais masqués après démontage du flux (offsetParent null).
-    const syncOk = await evaluate(
-      send,
-      `(async () => {
-        if (typeof window.__legalosRecette?.lireSqlite !== "function") return false;
-        const rows = await window.__legalosRecette.lireSqlite("SELECT id FROM cabinets LIMIT 1");
-        if (!Array.isArray(rows) || rows.length === 0) return false;
-        const coque = document.querySelector(
-          "[data-testid=ecran-journee],[data-testid=barre-haut],[data-testid=ecran-reglages]",
-        );
-        if (!coque) return false;
-        const visible = (id) => {
-          const el = document.getElementById(id);
-          return Boolean(el && el.offsetParent !== null);
-        };
-        return !visible("code-totp") && !visible("instance-url") && !visible("email");
-      })()`,
-    );
-    if (totpSoumis && syncOk) return;
-    await sleep(250);
-  }
-  const texte = await evaluate(send, "document.body?.innerText ?? ''");
-  throw new Error(
-    `journée absente — ${String(texte).replace(/\s+/g, " ").slice(-240)}`,
-  );
-}
 
 function compose(args) {
   return new Promise((resolve, reject) => {
@@ -515,85 +87,39 @@ async function attendreSql(requete, attendu, ms = 90_000) {
   throw new Error(`sql ${vu || "vide"} ≠ ${attendu}`);
 }
 
+/** Lance le poste (relance unique sur la signature « #root vide »), exécute `fn`, puis l'arrête. */
 async function avecPoste(id, email, password, secret, nom, fn) {
-  return relance.lancer(`poste ${id}`, async () => {
-    const child = startApp(id);
-    try {
-      await waitCdp(child);
-      const page = await connectCdp(child.port);
-      await login(page.send, email, password, secret, nom, { child });
-      const result = await fn(page.send, child);
-      page.ws.close();
-      return result;
-    } catch (err) {
-      console.error(child.logTail());
-      throw err;
-    } finally {
-      await stopApp(child);
-    }
+  const { child, page } = await session.ouvrirPoste(id, portPoste(id), {
+    email,
+    password,
+    secret,
+    nomAppareil: nom,
+    mode: modeBuild ? "copie" : "dev",
   });
+  try {
+    return await fn(page.send, child);
+  } catch (err) {
+    console.error(child.logTail());
+    throw err;
+  } finally {
+    page.ws.close();
+    await session.stopApp(child);
+  }
 }
 
 /**
- * Sync en ligne, déconnexion PowerSync, écritures locales (file CRUD), arrêt.
- * L'upload n'a lieu qu'au prochain login (connect_powersync).
+ * Poste synchronisé, synchro coupée, écritures locales (file d'envoi), arrêt. La synchro repart seule au lancement
+ * suivant : c'est alors que la file part.
  */
 async function ecrireApresDeconnexion(id, email, password, secret, nom, idsJeu, fn) {
-  return relance.lancer(`poste ${id} hors ligne`, async () => {
-    const child = startApp(id);
-    try {
-      await waitCdp(child);
-      const page = await connectCdp(child.port);
-      // Pas de reconnexion : on écrit hors ligne dans la file locale.
-      await login(page.send, email, password, secret, nom, { horsLigne: true, child });
-      await attendreJeuLocal(page.send, idsJeu);
-      await hook(page.send, `window.__legalosRecette.disconnectSync()`);
-      await sleep(500);
-      const result = await fn(page.send, child);
-      const crud = await hook(
-        page.send,
-        `window.__legalosRecette.lireSqlite("SELECT COUNT(*) AS n FROM ps_crud")`,
-      );
-      const nCrud = Array.isArray(crud) ? Number(crud[0]?.n ?? 0) : 0;
-      if (nCrud < 1) {
-        throw new Error("file ps_crud vide après écriture hors ligne");
-      }
-      page.ws.close();
-      return result;
-    } catch (err) {
-      console.error(child.logTail());
-      throw err;
-    } finally {
-      await stopApp(child);
-    }
+  return avecPoste(id, email, password, secret, nom, async (send, child) => {
+    await attendreJeuLocal(send, idsJeu);
+    await session.couperSynchro(send);
+    const result = await fn(send, child);
+    const crud = await hook(send, `window.__legalosRecette.lireSqlite("SELECT COUNT(*) AS n FROM ps_crud")`);
+    if (!(Number(crud?.[0]?.n ?? 0) >= 1)) throw new Error("file ps_crud vide après écriture hors ligne");
+    return result;
   });
-}
-
-async function ouvrirReglages(send) {
-  // Deux appels : dans l'app construite, le menu n'est dans le DOM qu'après la fin du clic sur
-  // « Compte » (rendu React différé) ; chercher « Réglages » dans le même appel échoue.
-  await evaluate(
-    send,
-    `(() => {
-      const compte = [...document.querySelectorAll("button")].find((b) =>
-        /^Compte$/i.test((b.textContent || "").trim()),
-      );
-      compte?.click();
-      return Boolean(compte);
-    })()`,
-  );
-  await sleep(300);
-  await evaluate(
-    send,
-    `(() => {
-      const reglages = [...document.querySelectorAll("button")].find((b) =>
-        /réglages|reglages/i.test(b.textContent || ""),
-      );
-      reglages?.click();
-      return Boolean(reglages);
-    })()`,
-  );
-  await sleep(400);
 }
 
 async function hook(send, expression) {
@@ -817,13 +343,14 @@ for (const table of TABLES_MODIFIABLES) {
   if (!CHAMP_SEUL_PAR_TABLE[table]) fail(`champ seul manquant pour ${table}`);
 }
 
-if (modeBuild) construireModeBuild();
+if (modeBuild) preparerPosteRecette({ construire: true, etiquette: "conflits-poste" });
 
 // Reprise si un run précédent a laissé api/powersync en pause.
 await compose(["unpause", "api", "powersync"]).catch(() => undefined);
 await attendreSante().catch(() => undefined);
 
-resetPostesLocaux();
+// « c » = poste du collaborateur (S5), sur une base neuve.
+session.resetPostes(["a", "b", "c"]);
 console.log("conflits-poste: bases locales réinitialisées");
 
 const jetonA = await demoAccessToken(api, `Conflits API ${marque}`);
@@ -871,11 +398,7 @@ await ecrireApresDeconnexion(
 );
 {
   const { DatabaseSync } = await import("node:sqlite");
-  const { join: pathJoin } = await import("node:path");
-  const { homedir } = await import("node:os");
-  const roaming = process.env.APPDATA ?? pathJoin(homedir(), "AppData", "Roaming");
-  const dbPath = pathJoin(roaming, "fr.legalos.poste", "legalos-powersync-a.db");
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new DatabaseSync(lieuxPoste("a").base, { readOnly: true });
   const crud = db.prepare("SELECT COUNT(*) AS n FROM ps_crud").get();
   const jur = db
     .prepare("SELECT juridiction FROM dossiers WHERE id = ?")
@@ -1083,7 +606,7 @@ console.log("conflits-poste: OK — S5 journal restreint absent du poste non aut
 // ——— fausse alerte : reprise réelle du même poste (sans fixerRevisionEdition) ———
 // Base neuve : le téléchargement PowerSync livre la révision serveur (comme « apres refus B »).
 // Une base polluée par les écritures hors ligne du conflit peut rester figée (JA/rév. 1).
-resetPosteLocal("a");
+session.resetPostes(["a"]);
 const nomFausse = "Poste fausse sequentiel";
 let avantFausse = 0;
 await avecPoste("a", demoEmail, demoPassword, totpSecretB32, nomFausse, async (send) => {
@@ -1239,7 +762,7 @@ await avecPoste("a", demoEmail, demoPassword, totpSecretB32, "Poste refus", asyn
 
 // Base B neuve : prouve que l'écriture est dans le bucket (téléchargement complet).
 // Après de nombreux cycles Tauri le flux incrémental peut laisser une valeur locale figée.
-resetPosteLocal("b");
+session.resetPostes(["b"]);
 await avecPoste("b", demoEmail, demoPassword, totpSecretB32, "Poste apres refus B", async (send, child) => {
   await sleep(3_000);
   const attendu = `APRES-REFUS-${marque}`;
@@ -1326,3 +849,5 @@ for (const table of Object.keys(attendusChampSeul)) {
 console.log("conflits-poste: OK — un champ seul par table");
 
 console.log("conflits-poste: OK — tous les critères");
+session.resetPostes(["a", "b", "c"]);
+session.fermer();

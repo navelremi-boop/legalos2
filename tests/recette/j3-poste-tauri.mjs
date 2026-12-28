@@ -1,25 +1,16 @@
 /**
  * J3 — deux postes Tauri, coupure réelle (services api et powersync arrêtés).
+ * Une session gardée s'ouvre seule, services arrêtés compris, et sa file part d'elle-même au retour des services.
  * Ne journalise aucun secret.
  */
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { spawn, spawnSync } from "node:child_process";
+import { DEMO_CABINET_ID } from "../../apps/poste/src/sync/demoCabinet.ts";
+import { demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
-const poste = fileURLToPath(new URL("../../apps/poste/", import.meta.url));
-const root = fileURLToPath(new URL("../..", import.meta.url));
-/** `.env` est ignoré par git : un worktree n'en a pas. Compose cible le dépôt qui le détient. */
-function racineInstance() {
-  if (existsSync(join(root, ".env"))) return root;
-  const principal = join(root, "..", "..");
-  if (existsSync(join(principal, ".env"))) return principal;
-  return root;
-}
 const instanceRoot = racineInstance();
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
+const session = creerSession("j3-poste");
+const { fail, stopApp, waitCdp, connectCdp, evaluate, setField, ouvrirReglages, instanceUrl } = session;
 const marque = String(Date.now()).slice(-6);
 const nomHorsLigne = `Hors ligne ${marque}`;
 const nomFusion = `Nom fusion ${marque}`;
@@ -28,179 +19,38 @@ const nomConflitA = `Conflit A ${marque}`;
 const nomConflitB = `Conflit B ${marque}`;
 const slugCoupure = `coupure${marque}`;
 
-function fail(message) {
-  console.error(`j3-poste: FAIL — ${message}`);
-  process.exit(1);
-}
+const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232", "dev");
+const login = (send, nomAppareil) => session.login(send, demoEmail, demoPassword, totpSecretB32, nomAppareil);
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Isole chaque exécution : CRUD locales d'un run précédent ne doivent pas remonter. */
-function resetPostesLocaux() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  for (const id of ["a", "b", ""]) {
-    const suffix = id === "" ? "" : `-${id}`;
-    for (const ext of ["", "-shm", "-wal"]) {
-      rmSync(join(dataDir, `legalos-powersync${suffix}.db${ext}`), { force: true });
-    }
-  }
-  for (const id of ["a", "b"]) {
-    rmSync(join(tmpdir(), `legalos-webview-${id}`), { recursive: true, force: true });
-  }
-}
-
-function startApp(id) {
-  const port = id === "a" ? "9222" : "9232";
-  // Profil isolé par exécution : un run précédent ne doit pas réinjecter des CRUD locales.
-  const dir = join(tmpdir(), `legalos-webview-${id}-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-j3-${id}-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            additionalBrowserArgs: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: id,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 12000) log = log.slice(-12000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.port = port;
-  child.logTail = () => log.slice(-1500);
-  return child;
-}
-
-async function stopApp(child) {
-  if (child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+/** Un échec ne laisse jamais l'instance arrêtée ou en pause. */
+process.on("exit", (code) => {
+  if (code === 0) return;
+  for (const action of ["unpause", "start"]) {
+    spawnSync("docker", ["compose", "-f", "instance/docker-compose.yml", "--env-file", ".env", action, "api", "powersync"], {
+      cwd: instanceRoot,
       stdio: "ignore",
-      windowsHide: true,
-    }).on("exit", resolve);
-  });
-  await sleep(800);
-}
-
-async function connectCdp(port) {
-  const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
     });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", {
-    expression,
-    awaitPromise: true,
-      returnByValue: true,
-    }),
-    sleep(15_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 200));
   }
-  return msg.result?.result?.value;
-}
+});
 
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 180_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode})`);
-    try {
-      const list = await fetch(`http://127.0.0.1:${child.port}/json`);
-      if (list.ok) {
-        const pages = await list.json();
-        if (pages.some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-      }
-    } catch {
-      /* pas encore */
-    }
-    await sleep(300);
-  }
-  throw new Error(`webview ${child.port}`);
-}
-
-async function setField(send, id, value) {
-  const ok = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!ok) throw new Error(`champ ${id}`);
-}
-
-async function ecranAuth(send) {
-  // Priorité au formulaire d'auth : après sync l'app ouvre La journée (pas Réglages /
-  // cabinet-nom). Coque = barre-haut ou écran journée / réglages.
-  return String(
-    (await evaluate(
+/** Le poste n'a plus rien à envoyer et porte le cabinet du serveur : il peut être arrêté. */
+async function attendreAligne(send) {
+  const debut = Date.now();
+  let vu = "";
+  while (Date.now() - debut < 90_000) {
+    const serveur = await sqlServeur(`SELECT nom || '|' || slug FROM cabinets WHERE id = '${DEMO_CABINET_ID}'`);
+    vu = await evaluate(
       send,
-      `document.getElementById("instance-url")
-        ? "login"
-        : document.getElementById("email")
-          ? "creds"
-          : document.getElementById("code-totp")
-            ? "totp"
-            : document.querySelector("[data-testid=ecran-journee],[data-testid=barre-haut],[data-testid=ecran-reglages], #cabinet-nom")
-              ? "local"
-              : ""`,
-    )) ?? "",
-  );
+      `(async () => {
+        const [file] = await window.__legalosRecette.lireSqlite("SELECT COUNT(*) AS n FROM ps_crud");
+        const [cabinet] = await window.__legalosRecette.lireSqlite("SELECT nom || '|' || slug AS v FROM cabinets LIMIT 1");
+        return String(file?.n) + ' ' + String(cabinet?.v);
+      })()`,
+    );
+    if (vu === `0 ${serveur}`) return;
+    await sleep(500);
+  }
+  throw new Error(`poste non aligné sur le serveur (file et cabinet locaux : ${vu})`);
 }
 
 async function attendreCoque(send, ms = 60_000) {
@@ -214,158 +64,6 @@ async function attendreCoque(send, ms = 60_000) {
     await sleep(200);
   }
   throw new Error("coque absente");
-}
-
-async function ouvrirReglages(send) {
-  for (let essai = 0; essai < 5; essai++) {
-    const pret = await evaluate(
-      send,
-      `Boolean(document.getElementById("cabinet-nom") || document.querySelector("[data-testid=ecran-reglages]"))`,
-    );
-    if (pret) return true;
-    await evaluate(
-      send,
-      `(() => {
-        const compte = [...document.querySelectorAll("button")].find((b) =>
-          /^Compte$/i.test((b.textContent || "").trim()),
-        );
-        compte?.click();
-      })()`,
-    );
-    await sleep(300);
-    await evaluate(
-      send,
-      `(() => {
-        const reglages = [...document.querySelectorAll("button")].find((b) =>
-          /^R[ée]glages$/i.test((b.textContent || "").trim()),
-        );
-        reglages?.click();
-      })()`,
-    );
-    await sleep(500);
-  }
-  return Boolean(
-    await evaluate(send, `Boolean(document.getElementById("cabinet-nom"))`),
-  );
-}
-
-async function attendreChamp(send, id, ms = 45_000) {
-  const debut = Date.now();
-  while (Date.now() - debut < ms) {
-    if (await evaluate(send, `Boolean(document.getElementById(${JSON.stringify(id)}))`)) {
-      return;
-    }
-    await sleep(200);
-  }
-  const texte = await evaluate(send, "document.body?.innerText ?? ''");
-  throw new Error(
-    `champ ${id} absent — ${String(texte).replace(/\s+/g, " ").slice(-240)}`,
-  );
-}
-
-async function login(send, nomAppareil) {
-  const pret = Date.now();
-  let ecran = "";
-  while (Date.now() - pret < 60_000) {
-    ecran = await ecranAuth(send);
-    if (ecran === "local") {
-      // Bouton « Se reconnecter » uniquement sur Réglages.
-      await ouvrirReglages(send);
-      const clique = await evaluate(
-        send,
-        `(() => {
-          const b = document.querySelector("[data-testid=se-reconnecter]");
-          if (!b) return false;
-          b.click();
-          return true;
-        })()`,
-      );
-      if (!clique) {
-        await evaluate(
-          send,
-          `[...document.querySelectorAll("button")].find((b) =>
-            /reconnecter/i.test(b.innerText || ""))?.click()`,
-        );
-      }
-      const jusqua = Date.now() + 45_000;
-      let prochainEssai = Date.now();
-      while (Date.now() < jusqua) {
-        ecran = await ecranAuth(send);
-        if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-        if (Date.now() >= prochainEssai) {
-          await ouvrirReglages(send);
-          await evaluate(
-            send,
-            `document.querySelector("[data-testid=se-reconnecter]")?.click()`,
-          );
-          prochainEssai = Date.now() + 5_000;
-        }
-        await sleep(200);
-      }
-      if (ecran !== "login" && ecran !== "creds" && ecran !== "totp") {
-        const flag = await evaluate(send, `Boolean(window.__legalosReconnect)`);
-        throw new Error(`reconnect sans formulaire (handler ${flag ? "oui" : "non"})`);
-      }
-      break;
-    }
-    if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-    await sleep(200);
-  }
-  if (!ecran) {
-    const texte = await evaluate(send, "document.body?.innerText ?? ''");
-    throw new Error(`écran auth absent — ${String(texte).replace(/\s+/g, " ").slice(-240)}`);
-  }
-  if (ecran === "local") {
-    const texte = await evaluate(send, "document.body?.innerText ?? ''");
-    throw new Error(
-      `reconnexion absente (toujours hors ligne) — ${String(texte).replace(/\s+/g, " ").slice(-240)}`,
-    );
-  }
-  if (ecran === "login") {
-    await attendreChamp(send, "instance-url");
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(
-      send,
-      `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`,
-    );
-  }
-  if (ecran === "login" || ecran === "creds") {
-    await attendreChamp(send, "email", 45_000);
-    await setField(send, "email", demoEmail);
-    await setField(send, "password", demoPassword);
-    await setField(send, "nom-appareil", nomAppareil);
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  let totpSoumis = ecran === "totp";
-  const totpStart = Date.now();
-  while (Date.now() - totpStart < 90_000) {
-    if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow());
-      await evaluate(
-        send,
-        `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`,
-      );
-      totpSoumis = true;
-    }
-    // cabinet-nom n'est monté que sur Réglages ; la coque suffit pour prouver la sync.
-    const connecte = await evaluate(
-      send,
-      `(() => {
-        const visible = (id) => {
-          const el = document.getElementById(id);
-          return Boolean(el && el.offsetParent !== null);
-        };
-        const coque = document.querySelector(
-          "[data-testid=ecran-journee],[data-testid=barre-haut],[data-testid=ecran-reglages], #cabinet-nom",
-        );
-        return Boolean(coque) && !visible("instance-url") && !visible("code-totp") && !visible("email");
-      })()`,
-    );
-    if (totpSoumis && connecte) return;
-    await sleep(250);
-  }
-  const texte = await evaluate(send, "document.body?.innerText ?? ''");
-  throw new Error(`journée absente — ${String(texte).replace(/\s+/g, " ").slice(-240)}`);
 }
 
 async function nomAffiche(send) {
@@ -382,37 +80,6 @@ async function nomAffiche(send) {
   return "";
 }
 
-function sqlServeur(requete) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "docker",
-      [
-        "compose",
-        "-f",
-        "instance/docker-compose.yml",
-        "--env-file",
-        ".env",
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "legalos",
-        "-d",
-        "legalos",
-        "-tAc",
-        requete,
-      ],
-      { cwd: instanceRoot, stdio: ["ignore", "pipe", "ignore"] },
-    );
-    let out = "";
-    child.stdout.on("data", (chunk) => {
-      out += chunk.toString();
-    });
-    child.on("exit", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error("sql"))));
-  });
-}
-
 async function attendreSql(requete, attendu) {
   const start = Date.now();
   let vu = "";
@@ -426,17 +93,21 @@ async function attendreSql(requete, attendu) {
 
 async function editer(send, id, valeur) {
   await attendreCoque(send);
-  if (!(await ouvrirReglages(send))) {
-    throw new Error(`réglages absents pour éditer ${id}`);
-  }
+  await ouvrirReglages(send);
   const start = Date.now();
   while (Date.now() - start < 20_000) {
     if (await evaluate(send, `Boolean(document.getElementById(${JSON.stringify(id)}))`)) break;
     await sleep(200);
   }
   await setField(send, id, valeur);
-  await evaluate(send, `document.querySelector("form")?.requestSubmit()`);
-  await sleep(400);
+  await evaluate(send, `document.getElementById("reglages-cabinet").requestSubmit()`);
+  // L'écriture est dans la base locale avant l'arrêt du poste : sinon l'essai ne dirait rien de sa conservation.
+  const colonne = id === "cabinet-nom" ? "nom" : "slug";
+  const debut = Date.now();
+  while ((await evaluate(send, `window.__legalosRecette.lireSqlite("SELECT ${colonne} AS v FROM cabinets LIMIT 1").then((r) => r[0]?.v)`)) !== valeur) {
+    if (Date.now() - debut > 10_000) throw new Error(`${id} : saisie absente de la base locale`);
+    await sleep(100);
+  }
 }
 
 function compose(args) {
@@ -452,10 +123,10 @@ function compose(args) {
 
 const sante = await fetch(`${instanceUrl}/health`).catch(() => null);
 if (!sante?.ok) fail("instance injoignable");
-resetPostesLocaux();
+session.resetPostes(["a", "b"]);
 console.log("j3-poste: bases locales a/b réinitialisées");
 
-const posteA = startApp("a");
+const posteA = lancerPoste("a");
 try {
   await waitCdp(posteA);
   const pageA = await connectCdp(posteA.port);
@@ -467,17 +138,15 @@ try {
 
   await compose(["stop", "api", "powersync"]);
   const pageCut = await connectCdp(posteA.port);
-  await ouvrirReglages(pageCut.send);
-  await setField(pageCut.send, "cabinet-nom", nomHorsLigne);
-  await evaluate(pageCut.send, `document.querySelector("form")?.requestSubmit()`);
-  await sleep(500);
+  await editer(pageCut.send, "cabinet-nom", nomHorsLigne);
   pageCut.ws.close();
   await stopApp(posteA);
 
-  const posteA2 = startApp("a");
+  const posteA2 = lancerPoste("a");
   try {
     await waitCdp(posteA2);
     const pageRestart = await connectCdp(posteA2.port);
+    await attendreCoque(pageRestart.send);
     const start = Date.now();
     let vu = "";
     while (Date.now() - start < 30_000) {
@@ -509,7 +178,7 @@ while (Date.now() - retour < 60_000) {
 }
 console.log("j3-poste: services relancés");
 
-const posteA3 = startApp("a");
+const posteA3 = lancerPoste("a");
 try {
   await waitCdp(posteA3);
   const pageA = await connectCdp(posteA3.port);
@@ -518,34 +187,7 @@ try {
   const ecrit = Date.now();
   let nomServeur = "";
   while (Date.now() - ecrit < 60_000) {
-    nomServeur = await new Promise((resolve) => {
-      const child = spawn(
-        "docker",
-        [
-          "compose",
-          "-f",
-          "instance/docker-compose.yml",
-          "--env-file",
-          ".env",
-          "exec",
-          "-T",
-          "postgres",
-          "psql",
-          "-U",
-          "legalos",
-          "-d",
-          "legalos",
-          "-tAc",
-          "SELECT nom FROM cabinets LIMIT 1",
-        ],
-        { cwd: instanceRoot, stdio: ["ignore", "pipe", "ignore"] },
-      );
-      let out = "";
-      child.stdout.on("data", (chunk) => {
-        out += chunk.toString();
-      });
-      child.on("exit", () => resolve(out.trim()));
-    });
+    nomServeur = await sqlServeur(`SELECT nom FROM cabinets WHERE id = '${DEMO_CABINET_ID}'`);
     if (nomServeur === nomHorsLigne) break;
     await sleep(500);
   }
@@ -560,7 +202,7 @@ try {
   fail(err instanceof Error ? err.message : "reprise A");
 }
 
-const posteB = startApp("b");
+const posteB = lancerPoste("b");
 try {
   await waitCdp(posteB);
   const pageB = await connectCdp(posteB.port);
@@ -585,7 +227,7 @@ try {
 await stopApp(posteB);
 
 await compose(["stop", "api", "powersync"]);
-const fusionA = startApp("a");
+const fusionA = lancerPoste("a");
 try {
   await waitCdp(fusionA);
   const page = await connectCdp(fusionA.port);
@@ -595,7 +237,7 @@ try {
 } finally {
   await stopApp(fusionA);
 }
-const fusionB = startApp("b");
+const fusionB = lancerPoste("b");
 try {
   await waitCdp(fusionB);
   const page = await connectCdp(fusionB.port);
@@ -608,18 +250,19 @@ try {
 await compose(["start", "api", "powersync"]);
 await attendreSql("SELECT 1", "1");
 for (const id of ["a", "b"]) {
-  const poste = startApp(id);
+  const poste = lancerPoste(id);
   try {
     await waitCdp(poste);
     const page = await connectCdp(poste.port);
     await login(page.send, `Poste fusion ${id}`);
+    await attendreAligne(page.send);
     page.ws.close();
   } finally {
     await stopApp(poste);
   }
 }
 await attendreSql(
-  "SELECT nom || '|' || slug FROM cabinets LIMIT 1",
+  `SELECT nom || '|' || slug FROM cabinets WHERE id = '${DEMO_CABINET_ID}'`,
   `${nomFusion}|${slugFusion}`,
 );
 // § 3.4.2 — fusion par champ : chaque écriture journalisée porte un seul champ modifié.
@@ -650,11 +293,12 @@ if (Number(croisementFusion) !== 0) {
 console.log("j3-poste: OK — les deux champs survivent (écritures par champ)");
 
 for (const id of ["a", "b"]) {
-  const poste = startApp(id);
+  const poste = lancerPoste(id);
   try {
     await waitCdp(poste);
     const page = await connectCdp(poste.port);
     await login(page.send, `Poste aligné ${id}`);
+    await attendreAligne(page.send);
     page.ws.close();
   } finally {
     await stopApp(poste);
@@ -666,7 +310,7 @@ for (const [id, valeur] of [
   ["a", nomConflitA],
   ["b", nomConflitB],
 ]) {
-  const poste = startApp(id);
+  const poste = lancerPoste(id);
   try {
     await waitCdp(poste);
     const page = await connectCdp(poste.port);
@@ -681,11 +325,12 @@ const conflitsAvant = Number(
   await sqlServeur("SELECT COUNT(*) FROM journal_modifications WHERE champ = 'nom' AND conflit"),
 );
 for (const id of ["a", "b"]) {
-  const poste = startApp(id);
+  const poste = lancerPoste(id);
   try {
     await waitCdp(poste);
     const page = await connectCdp(poste.port);
     await login(page.send, `Poste conflit ${id}`);
+    await attendreAligne(page.send);
     page.ws.close();
   } finally {
     await stopApp(poste);
@@ -699,7 +344,7 @@ const conflitsApres = Number(
 );
 if (conflitsApres < conflitsAvant + 1) fail(`conflit non journalisé (${conflitsAvant} → ${conflitsApres})`);
 // B synchronise après A → dernière écriture = nomConflitB ; la valeur remplacée doit être journalisée.
-await attendreSql("SELECT nom FROM cabinets LIMIT 1", nomConflitB);
+await attendreSql(`SELECT nom FROM cabinets WHERE id = '${DEMO_CABINET_ID}'`, nomConflitB);
 const journalConflit = await sqlServeur(
   `SELECT valeur_remplacee || '|' || valeur_appliquee || '|' || revision_base::text
    FROM journal_modifications
@@ -715,7 +360,7 @@ const revisionBase = Number(journalConflit.slice(attenduJournal.length));
 if (!Number.isFinite(revisionBase) || revisionBase < 1) {
   fail(`revision_base absente ou invalide (${journalConflit})`);
 }
-const posteConflit = startApp("a");
+const posteConflit = lancerPoste("a");
 try {
   await waitCdp(posteConflit);
   const page = await connectCdp(posteConflit.port);
@@ -739,7 +384,7 @@ const avant = await sqlServeur(
   `SELECT COUNT(*) FROM journal_modifications WHERE champ = 'slug' AND valeur_appliquee = '${slugCoupure}'`,
 );
 await compose(["stop", "api"]);
-const coupure = startApp("a");
+const coupure = lancerPoste("a");
 try {
   await waitCdp(coupure);
   const page = await connectCdp(coupure.port);
@@ -749,7 +394,7 @@ try {
   await stopApp(coupure);
 }
 await compose(["start", "api"]);
-const reprise = startApp("a");
+const reprise = lancerPoste("a");
 try {
   await waitCdp(reprise);
   const page = await connectCdp(reprise.port);
@@ -761,7 +406,7 @@ try {
   await sleep(1500);
   await compose(["unpause", "api"]);
   page.ws.close();
-  await attendreSql("SELECT slug FROM cabinets LIMIT 1", slugPendant);
+  await attendreSql(`SELECT slug FROM cabinets WHERE id = '${DEMO_CABINET_ID}'`, slugPendant);
   const apres = await sqlServeur(
     `SELECT COUNT(*) FROM journal_modifications WHERE champ = 'slug' AND valeur_appliquee IN ('${slugCoupure}', '${slugPendant}')`,
   );
@@ -773,3 +418,5 @@ try {
   await stopApp(reprise);
 }
 console.log("j3-poste: OK — coupure pendant l'envoi, une seule écriture");
+session.resetPostes(["a", "b"]);
+session.fermer();

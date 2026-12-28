@@ -7,7 +7,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliquer, taperDans } from "./cliquer.mjs";
 import { totpNow } from "./demo-auth.mjs";
+import { effacerPosteLocal, exigerPosteEssai } from "./effacer-poste.mjs";
 import {
   activerDiagnostic,
   creerCollecteur,
@@ -191,6 +193,8 @@ export function creerSession(etiquette) {
   const marque = String(Date.now()).slice(-6);
 
   const sockets = [];
+  /** Profils WebView2 créés par cette session : 40 à 90 Mo chacun, retirés à la fermeture. */
+  const profils = new Set();
 
   function fermer() {
     for (const ws of sockets) {
@@ -198,6 +202,13 @@ export function creerSession(etiquette) {
         ws.close();
       } catch {
         /* déjà fermé */
+      }
+    }
+    for (const profil of profils) {
+      try {
+        rmSync(profil, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+      } catch {
+        /* encore tenu par une WebView qui se ferme : sans conséquence sur la recette */
       }
     }
   }
@@ -265,24 +276,9 @@ export function creerSession(etiquette) {
     console.log(`${etiquette}: ${message}`);
   }
 
+  /** Remet des postes d'essai à zéro : fichiers et trousseau. Un identifiant vide est refusé. */
   function resetPostes(ids) {
-    const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-    const dataDir = join(roaming, "fr.legalos.poste");
-    for (const id of ids) {
-      for (const ext of ["", "-shm", "-wal"]) {
-        const chemin = join(dataDir, `legalos-powersync-${id}.db${ext}`);
-        for (let essai = 0; essai < 8; essai += 1) {
-          try {
-            rmSync(chemin, { force: true });
-            break;
-          } catch (err) {
-            if (essai === 7) throw err;
-            spawnSync("taskkill", ["/F", "/FI", "IMAGENAME eq legal-os-poste*"], { stdio: "ignore" });
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
-          }
-        }
-      }
-    }
+    for (const id of ids) effacerPosteLocal(id);
   }
 
   function cheminBinairePoste() {
@@ -366,6 +362,11 @@ export function creerSession(etiquette) {
     writeFileSync(
       configPath,
       JSON.stringify({
+        // Hypothèse « course au démarrage de Vite » : avec LEGALOS_VITE_PRECHAUFFE=1, Vite est chauffé avant que le
+        // port 1420 s'ouvre, donc avant que Tauri lance l'application. Sans guillemets : Tauri les transmet tels quels.
+        ...(process.env.LEGALOS_VITE_PRECHAUFFE === "1"
+          ? { build: { beforeDevCommand: `node ${join(root, "tests/recette/lib/vite-prechauffe.mjs")}` } }
+          : {}),
         app: {
           windows: [
             {
@@ -381,8 +382,10 @@ export function creerSession(etiquette) {
   }
 
   function startApp(id, port, mode, args = []) {
+    exigerPosteEssai(id);
     const dir = join(tmpdir(), `legalos-webview-${etiquette}-${id}-${marque}`);
     mkdirSync(dir, { recursive: true });
+    profils.add(dir);
     const env = {
       ...process.env,
       RUST_BACKTRACE: "1",
@@ -538,6 +541,28 @@ export function creerSession(etiquette) {
     }
   }
 
+  /**
+   * Suit l'application qui vient de se relancer seule (`relancer_application`) : même exécutable, autre processus.
+   * L'image porte le nom du poste d'essai et de cette exécution : aucun autre poste ne peut être pris pour elle.
+   */
+  async function adopterRelance(ancien, delaiMs = 60_000) {
+    if (!ancien.exeCopie) throw new Error("relance suivie seulement pour un binaire de recette");
+    const image = ancien.exeCopie.split(/[/\\]/u).pop();
+    const debut = Date.now();
+    while (Date.now() - debut < delaiMs) {
+      const r = spawnSync("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+      const pids = [...String(r.stdout).matchAll(/^"[^"]+","(\d+)"/gmu)].map((m) => Number(m[1]));
+      if (pids.length === 1 && pids[0] !== ancien.pid) {
+        const { port, exeCopie, logTail, logVite } = ancien;
+        const relancee = { pid: pids[0], port, exeCopie, logTail, logVite, exitCode: null, filet: null };
+        postesLances.push(relancee);
+        return relancee;
+      }
+      await sleep(250);
+    }
+    throw new Error("l'application ne s'est pas relancée");
+  }
+
   async function waitCdp(child) {
     const start = Date.now();
     while (Date.now() - start < 420_000) {
@@ -596,12 +621,15 @@ export function creerSession(etiquette) {
   }
 
   async function evaluate(send, expression, delaiMs = 30_000) {
+    // Minuterie levée dès la réponse : sinon elle retient le processus jusqu'à deux minutes après la fin de la recette.
+    let minuterie;
+    const delai = new Promise((_, rejeter) => {
+      minuterie = setTimeout(() => rejeter(new Error("cdp sans réponse")), delaiMs);
+    });
     const msg = await Promise.race([
       send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-      sleep(delaiMs).then(() => {
-        throw new Error("cdp sans réponse");
-      }),
-    ]);
+      delai,
+    ]).finally(() => clearTimeout(minuterie));
     if (msg.result?.exceptionDetails) {
       throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 240));
     }
@@ -627,140 +655,118 @@ export function creerSession(etiquette) {
     if (!okField) throw new Error(`champ ${id} absent`);
   }
 
+  /** Écran affiché : `verrou`, `totp`, `creds`, `login`, `local` (la coque), ou vide pendant une transition. */
   async function ecranAuth(send) {
     return evaluate(
       send,
       `(() => {
+        if (document.querySelector("[data-testid=ecran-connexion][data-etat=verrou]")) return "verrou";
         if (document.getElementById("code-totp")?.offsetParent) return "totp";
         if (document.getElementById("email")?.offsetParent) return "creds";
         if (document.getElementById("instance-url")?.offsetParent) return "login";
-        if (document.querySelector("[data-testid=se-reconnecter]")) return "local";
+        if (document.querySelector("[data-testid=barre-haut]")) return "local";
         return "";
       })()`,
     );
   }
 
-  /**
-   * Connexion. Sur un poste qui a déjà ses données locales et aucune écriture en attente, l'app s'ouvre hors ligne et
-   * la connexion est considérée faite (reprise de travail hors ligne). `forcer` : se reconnecter vraiment (jeton,
-   * synchronisation), pour une recette qui attend des données arrivées pendant que le poste était fermé.
-   */
-  async function login(send, email, password, secret, nomAppareil, { forcer = false } = {}) {
-    const pret = Date.now();
+  async function attendreEcran(send, ecrans, delaiMs, description) {
+    const debut = Date.now();
     let ecran = "";
-    while (Date.now() - pret < 90_000) {
-      const deja = await evaluate(
-        send,
-        `(async () => {
-          if (typeof window.__legalosRecette?.lireSqlite !== "function") return false;
-          const rows = await window.__legalosRecette.lireSqlite("SELECT id FROM cabinets LIMIT 1");
-          if (!Array.isArray(rows) || rows.length === 0) return false;
-          return Boolean(document.querySelector("[data-testid=barre-haut]"));
-        })()`,
-      );
-      if (deja) {
-        const formulaire = await ecranAuth(send);
-        if (formulaire === "login" || formulaire === "creds" || formulaire === "totp") {
-          ecran = formulaire;
-          break;
-        }
-        const nFile = await evaluate(
-          send,
-          `(async () => {
-            const rows = await window.__legalosRecette.lireSqlite("SELECT COUNT(*) AS n FROM ps_crud");
-            return Number(rows?.[0]?.n ?? 0);
-          })()`,
-        );
-        if (Number(nFile) === 0 && !forcer) return;
-        await evaluate(
-          send,
-          `(() => {
-            const compte =
-              document.querySelector("[data-testid=menu-compte]") ??
-              [...document.querySelectorAll("button")].find((b) => /^Compte$/i.test((b.textContent || "").trim()));
-            compte?.click();
-            return Boolean(compte);
-          })()`,
-        );
-        await sleep(400);
-        await evaluate(
-          send,
-          `(() => {
-            const reglages =
-              document.querySelector("[data-testid=menu-reglages]") ??
-              [...document.querySelectorAll("button")].find((b) => /réglages|reglages/i.test(b.textContent || ""));
-            reglages?.click();
-            return Boolean(reglages);
-          })()`,
-        );
-        await sleep(400);
-        await evaluate(send, `document.querySelector("[data-testid=se-reconnecter]")?.click()`);
-        await sleep(500);
-      }
-      ecran = await ecranAuth(send);
-      if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-      const coque = await evaluate(
-        send,
-        `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("instance-url")`,
-      );
-      if (coque) {
-        await evaluate(send, `document.querySelector("[data-testid=se-reconnecter]")?.click()`);
-        await sleep(400);
-        continue;
-      }
+    while (Date.now() - debut < delaiMs) {
+      ecran = (await evaluate(send, "0")) === 0 ? await ecranAuth(send) : "";
+      if (ecrans.includes(ecran)) return ecran;
       await sleep(250);
     }
-    if (!ecran) {
-      const deja = await evaluate(send, `Boolean(document.querySelector("[data-testid=barre-haut]"))`);
-      if (deja) return;
-      throw new Error("écran auth absent");
-    }
+    throw new Error(`${description} (écran vu : ${ecran === "" ? "aucun" : ecran})`);
+  }
+
+  /** Coque affichée et cabinet lisible dans la base. La coque d'abord : hors d'elle, la base est fermée et la lire échoue. */
+  async function coquePrete(send) {
+    return evaluate(
+      send,
+      `(async () => {
+        if (!document.querySelector("[data-testid=barre-haut]")) return false;
+        if (typeof window.__legalosRecette?.lireSqlite !== "function") return false;
+        const rows = await window.__legalosRecette.lireSqlite("SELECT id FROM cabinets LIMIT 1").catch(() => []);
+        return rows.length > 0;
+      })()`,
+      // La lecture locale attend la fin de l'écriture de la synchronisation initiale. Juste après un redémarrage de
+      // PowerSync (j11-redaction), cette première synchronisation dépasse 30 s sur la base de développement
+      // (188 seaux) ; la boucle de l'appelant borne l'attente, les autres appels gardent leur garde-fou de 30 s.
+      120_000,
+    );
+  }
+
+  /** Ferme la session par le menu du compte, confirmation comprise. */
+  async function deconnecter(send) {
+    await cliquer(send, "[data-testid=menu-compte]");
+    await cliquer(send, "[data-testid=menu-compte-deconnexion]");
+    // Inactif tant que le nombre de modifications non envoyées n'est pas lu.
+    await cliquer(send, "[data-testid=dialogue-confirmer]", { delaiMs: 30_000 });
+    await attendreEcran(send, ["login", "creds"], 30_000, "pas d'écran de connexion après la déconnexion");
+  }
+
+  /**
+   * Remplit la connexion affichée. Rend `null` quand la coque est ouverte, ou la phrase du refus. `secret` absent : compte
+   * dont le cabinet n'exige pas de second facteur.
+   */
+  async function saisirConnexion(send, { email, password, secret, nomAppareil, instance = instanceUrl }) {
+    let ecran = await attendreEcran(send, ["login", "creds", "totp"], 90_000, "écran auth absent");
     if (ecran === "login") {
-      await setField(send, "instance-url", instanceUrl);
-      await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
+      await taperDans(send, "#instance-url", instance);
+      await cliquer(send, "form button[type=submit]");
+      ecran = await attendreEcran(send, ["creds"], 45_000, "identifiants non demandés");
     }
-    if (ecran === "login" || ecran === "creds") {
-      const debut = Date.now();
-      while (Date.now() - debut < 45_000) {
-        if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-        await sleep(200);
-      }
-      await setField(send, "email", email);
-      await setField(send, "password", password);
-      await setField(send, "nom-appareil", nomAppareil);
-      await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
+    if (ecran === "creds") {
+      await taperDans(send, "#email", email);
+      await taperDans(send, "#password", password);
+      await taperDans(send, "#nom-appareil", nomAppareil);
+      await cliquer(send, "form button[type=submit]");
     }
-    let totpSoumis = ecran === "totp";
-    const totpStart = Date.now();
-    while (Date.now() - totpStart < 180_000) {
-      if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-        await setField(send, "code-totp", totpNow(secret));
-        await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-        totpSoumis = true;
+    let codeSaisi = false;
+    let refus = null;
+    const debut = Date.now();
+    while (Date.now() - debut < 180_000) {
+      if (await coquePrete(send)) return null;
+      const vu = await ecranAuth(send);
+      if (vu === "totp" && !codeSaisi) {
+        if (!secret) throw new Error("un code est demandé à un compte sans second facteur");
+        await taperDans(send, "[data-testid=otp-0]", totpNow(secret));
+        await cliquer(send, "form button[type=submit]");
+        codeSaisi = true;
       }
-      const syncOk = await evaluate(
-        send,
-        `(async () => {
-          if (typeof window.__legalosRecette?.lireSqlite !== "function") return false;
-          const rows = await window.__legalosRecette.lireSqlite("SELECT id FROM cabinets LIMIT 1");
-          if (!Array.isArray(rows) || rows.length === 0) return false;
-          const coque = document.querySelector("[data-testid=barre-haut]");
-          if (!coque) return false;
-          const visible = (id) => {
-            const el = document.getElementById(id);
-            return Boolean(el && el.offsetParent !== null);
-          };
-          return !visible("code-totp") && !visible("instance-url") && !visible("email");
-        })()`,
-        // La lecture locale attend la fin de l'écriture de la synchronisation initiale. Juste après un redémarrage de
-        // PowerSync (j11-redaction), cette première synchronisation dépasse 30 s sur la base de développement
-        // (188 seaux) ; la boucle de 180 s borne l'attente, les autres appels gardent leur garde-fou de 30 s.
-        120_000,
-      );
-      if (totpSoumis && syncOk) return;
+      const phrase = await evaluate(send, `document.querySelector("form [role=alert]")?.textContent ?? ""`);
+      // Lue deux fois : la page peut se recharger juste après.
+      if (vu !== "" && vu !== "local" && phrase && phrase === refus) return phrase;
+      refus = phrase || null;
       await sleep(250);
     }
     throw new Error("coque absente après auth");
+  }
+
+  /**
+   * Amène le poste à une coque ouverte. Une session gardée s'ouvre seule, et sa synchro repart seule : rien n'est ressaisi.
+   * Verrouillée, le mot de passe est saisi. `forcer` : se déconnecter puis se reconnecter vraiment.
+   */
+  async function login(send, email, password, secret, nomAppareil, { forcer = false, instance = instanceUrl } = {}) {
+    const ecran = await attendreEcran(send, ["login", "creds", "totp", "verrou", "local"], 90_000, "écran auth absent");
+    if (ecran === "verrou") {
+      await taperDans(send, "#connexion-deverrouiller", password);
+      await cliquer(send, "[data-testid=connexion-continuer]");
+      await attendreEcran(send, ["local"], 60_000, "coque absente après le déverrouillage");
+    }
+    if (ecran === "verrou" || ecran === "local") {
+      const debut = Date.now();
+      while (!(await coquePrete(send))) {
+        if (Date.now() - debut > 60_000) throw new Error("coque ouverte sans données locales");
+        await sleep(250);
+      }
+      if (!forcer) return;
+      await deconnecter(send);
+    }
+    const refus = await saisirConnexion(send, { email, password, secret, nomAppareil, instance });
+    if (refus !== null) throw new Error(`connexion refusée : ${refus}`);
   }
 
   /**
@@ -778,14 +784,14 @@ export function creerSession(etiquette) {
    * Lance le poste, attend la webview, connecte CDP et authentifie. Retourne { child, page } ;
    * l'appelant arrête l'app (stopApp) et ferme la page. Une application d'un essai raté est arrêtée.
    */
-  function ouvrirPoste(id, port, { email, password, secret, nomAppareil, mode, forcer = false } = {}) {
+  function ouvrirPoste(id, port, { email, password, secret, nomAppareil, mode, forcer = false, instance = instanceUrl } = {}) {
     return relance.lancer(`poste ${id}`, async () => {
       const child = startApp(id, port, mode);
       let page;
       try {
         await waitCdp(child);
         page = await connectCdp(child.port, { diagnostic: true });
-        await login(page.send, email, password, secret, nomAppareil, { forcer });
+        await login(page.send, email, password, secret, nomAppareil, { forcer, instance });
         return { child, page };
       } catch (err) {
         let echec = err;
@@ -815,6 +821,69 @@ export function creerSession(etiquette) {
         throw echec;
       }
     });
+  }
+
+  /** Palette de commandes, par le bouton « Rechercher » de la barre du haut. */
+  async function ouvrirPalette(send) {
+    await cliquer(send, '.barre-haut__pilule[aria-label="Palette de commandes"]', { delaiMs: 15_000 });
+    const debut = Date.now();
+    while (!(await evaluate(send, `document.getElementById("palette-recherche") !== null`))) {
+      if (Date.now() - debut > 10_000) throw new Error("palette absente");
+      await sleep(100);
+    }
+  }
+
+  /** Ferme le panneau ouvert (palette, saisie de temps, délai) par son bouton « Fermer ». */
+  async function fermerPanneau(send) {
+    await cliquer(send, ".panneau-modal__carte > button", { texte: "Fermer" });
+    const debut = Date.now();
+    while (await evaluate(send, `document.querySelector(".panneau-modal") !== null`)) {
+      if (Date.now() - debut > 5_000) throw new Error("panneau resté ouvert");
+      await sleep(100);
+    }
+  }
+
+  async function ouvrirReglages(send) {
+    if (await evaluate(send, `document.querySelector("[data-testid=ecran-reglages]") !== null`)) return;
+    await cliquer(send, "[data-testid=menu-compte]");
+    await cliquer(send, "[data-testid=menu-reglages]");
+    const debut = Date.now();
+    while (!(await evaluate(send, `document.querySelector("[data-testid=ecran-reglages]") !== null`))) {
+      if (Date.now() - debut > 15_000) throw new Error("écran Réglages absent");
+      await sleep(200);
+    }
+  }
+
+  /**
+   * « Se reconnecter » des Réglages : relance la synchro sans fermer la session. À employer
+   * quand l'essai a besoin d'un flux neuf ; après un lancement, la synchro et la file partent sans ce geste.
+   */
+  async function seReconnecter(send) {
+    await ouvrirReglages(send);
+    await cliquer(send, "[data-testid=se-reconnecter]", { delaiMs: 15_000 });
+    const debut = Date.now();
+    for (;;) {
+      const message = await evaluate(send, `document.querySelector("[data-testid=synchro-relancee]")?.textContent ?? ""`);
+      if (message.startsWith("Synchronisation relancée")) return;
+      if (message !== "") throw new Error("« Se reconnecter » : la synchro n'est pas relancée");
+      if (Date.now() - debut > 30_000) throw new Error("« Se reconnecter » : aucun résultat affiché");
+      await sleep(200);
+    }
+  }
+
+  /**
+   * Coupe la synchro du poste, une fois sûr qu'elle a démarré : elle démarre seule à l'ouverture de la coque, et une
+   * coupure demandée avant ce démarrage serait suivie d'une connexion.
+   */
+  async function couperSynchro(send) {
+    const debut = Date.now();
+    while ((await evaluate(send, `window.__legalosRecette.compteursSynchro().then((c) => c.clients_actifs)`)) !== 1) {
+      if (Date.now() - debut > 60_000) throw new Error("synchro jamais démarrée");
+      await sleep(200);
+    }
+    await evaluate(send, `window.__legalosRecette.disconnectSync()`);
+    const apres = await evaluate(send, `window.__legalosRecette.compteursSynchro().then((c) => c.clients_actifs)`);
+    if (apres !== 0) throw new Error(`synchro encore active après la coupure (${apres})`);
   }
 
   async function ouvrirFormulaire(send) {
@@ -968,12 +1037,22 @@ export function creerSession(etiquette) {
     resetPostes,
     startApp,
     stopApp,
+    adopterRelance,
     waitCdp,
     connectCdp,
     ouvrirPoste,
     evaluate,
     setField,
     ecranAuth,
+    attendreEcran,
+    coquePrete,
+    deconnecter,
+    ouvrirPalette,
+    fermerPanneau,
+    ouvrirReglages,
+    seReconnecter,
+    couperSynchro,
+    saisirConnexion,
     login,
     creerDossier,
     ouvrirDossier,

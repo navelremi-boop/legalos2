@@ -7,158 +7,19 @@
  */
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { demoAccessToken, demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { lieuxPoste } from "./lib/effacer-poste.mjs";
 import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
+import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instanceUrl}/api`;
+const session = creerSession("s9-poste");
+const { fail, instanceUrl, api, stopApp, waitCdp, connectCdp, evaluate, setField } = session;
 const posteId = "s9";
 // LEGALOS_PSQL_CONTENEUR : voir sqlServeur (pile demo vs projet compose par défaut).
-
-function fail(message) {
-  console.error(`s9-poste: FAIL — ${message}`);
-  process.exit(1);
-}
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function resetBase() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  for (const ext of ["", "-shm", "-wal"]) {
-    rmSync(join(dataDir, `legalos-powersync-${posteId}.db${ext}`), { force: true });
-  }
-}
-
-function startApp() {
-  const dir = join(tmpdir(), `legalos-webview-s9-${Date.now()}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-s9-${Date.now()}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            additionalBrowserArgs:
-              "--remote-debugging-port=9222 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: posteId,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  child.stdout.on("data", (c) => {
-    log += c.toString();
-    if (log.length > 8000) log = log.slice(-8000);
-  });
-  child.stderr.on("data", (c) => {
-    log += c.toString();
-    if (log.length > 8000) log = log.slice(-8000);
-  });
-  child.logTail = () => log.slice(-1200);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on(
-      "exit",
-      resolve,
-    );
-  });
-}
-
-async function connectCdp() {
-  const list = await fetch("http://127.0.0.1:9222/json").then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(15_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 200));
-  }
-  return msg.result?.result?.value;
-}
-
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 180_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode})`);
-    try {
-      const list = await fetch("http://127.0.0.1:9222/json");
-      if (list.ok && (await list.json()).some((t) => t.type === "page")) return;
-    } catch {
-      /* pas encore */
-    }
-    await sleep(300);
-  }
-  throw new Error("webview");
-}
-
-async function setField(send, id, value) {
-  const ok = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!ok) throw new Error(`champ ${id}`);
-}
 
 async function ouvrirTemps(send) {
   if (await evaluate(send, `Boolean(document.getElementById("temps-minutes"))`)) return;
@@ -173,43 +34,8 @@ async function ouvrirTemps(send) {
   }
 }
 
-async function login(send) {
-  const debut = Date.now();
-  while (Date.now() - debut < 60_000) {
-    if (await evaluate(send, `Boolean(document.getElementById("instance-url"))`)) break;
-    await sleep(200);
-  }
-  await setField(send, "instance-url", instanceUrl);
-  await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-  const creds = Date.now();
-  while (Date.now() - creds < 45_000) {
-    if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-    await sleep(200);
-  }
-  await setField(send, "email", demoEmail);
-  await setField(send, "password", demoPassword);
-  await setField(send, "nom-appareil", "Poste S9");
-  await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  const totp = Date.now();
-  let soumis = false;
-  while (Date.now() - totp < 90_000) {
-    if (!soumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow());
-      await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-      soumis = true;
-    }
-    if (soumis && !(await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await ouvrirTemps(send);
-      if (await evaluate(send, `Boolean(document.getElementById("temps-minutes"))`)) return;
-    }
-    await sleep(250);
-  }
-  throw new Error("écran temps absent");
-}
-
 function sqliteLocal(sql) {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const fichier = join(roaming, "fr.legalos.poste", `legalos-powersync-${posteId}.db`);
+  const fichier = lieuxPoste(posteId).base;
   return new Promise((resolve, reject) => {
     const child = spawn(
       "python",
@@ -465,12 +291,12 @@ await fetch(`${api}/taux-horaires`, {
   }),
 });
 
-resetBase();
-const app = startApp();
+session.resetPostes([posteId]);
+const app = session.startApp(posteId, "9222", "dev");
 try {
   await waitCdp(app);
-  const { send, ws } = await connectCdp();
-  await login(send);
+  const { send, ws } = await connectCdp(app.port);
+  await session.login(send, demoEmail, demoPassword, totpSecretB32, "Poste S9");
 
   // Attendre la sync PowerSync (SQLite locale) avant d'exiger l'option du <select>.
   const syncDebut = Date.now();
@@ -595,7 +421,9 @@ try {
   ws.close();
 } catch (error) {
   console.error(app.logTail());
-  fail(error instanceof Error ? error.message : String(error));
+  throw error;
 } finally {
   await stopApp(app);
+  session.fermer();
 }
+session.resetPostes([posteId]);

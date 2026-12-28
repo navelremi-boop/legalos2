@@ -6,235 +6,28 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { demoAccessToken, demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { lieuxPoste } from "./lib/effacer-poste.mjs";
+import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-
-function racineInstance() {
-  if (existsSync(join(root, ".env"))) return root;
-  const principal = join(root, "..", "..");
-  if (existsSync(join(principal, ".env"))) return principal;
-  return root;
-}
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instanceUrl}/api`;
+const session = creerSession("j5-poste");
+const { fail, stopApp, waitCdp, connectCdp, evaluate, setField, instanceUrl, api } = session;
 const marque = String(Date.now()).slice(-6);
+/** Année-numéro historique, ou modèle du cabinet (ex. RN/26/20260983), comme `reference-dossier-ecran.mjs`. */
+const REFERENCE = String.raw`(?:\d{4}-\d{3,}|[^/\s'"]+\/\d{2}\/\d+)`;
+const EST_REFERENCE = new RegExp(`^${REFERENCE}$`, "u");
+const CONTIENT_REFERENCE = new RegExp(REFERENCE, "u");
 const rgPublic = `RG${marque}A`;
 const rgRestreint = `RG${marque}R`;
 const collabEmail = "collab-j5@cabinet-fictif.example";
 const collabPassword = "MotDePasseCollab123!";
 const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
-function fail(message) {
-  console.error(`j5-poste: FAIL — ${message}`);
-  process.exit(1);
-}
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function resetPostesLocaux() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  for (const id of ["a", "b"]) {
-    for (const ext of ["", "-shm", "-wal"]) {
-      rmSync(join(dataDir, `legalos-powersync-${id}.db${ext}`), { force: true });
-    }
-  }
-}
-
-function startApp(id) {
-  const port = id === "a" ? "9222" : "9232";
-  const dir = join(tmpdir(), `legalos-webview-j5-${id}-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-j5-${id}-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            additionalBrowserArgs: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: id,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 12000) log = log.slice(-12000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.port = port;
-  child.logTail = () => log.slice(-1500);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-      stdio: "ignore",
-      windowsHide: true,
-    }).on("exit", resolve);
-  });
-  await sleep(800);
-}
-
-async function connectCdp(port) {
-  const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(15_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 200));
-  }
-  return msg.result?.result?.value;
-}
-
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 360_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode})`);
-    try {
-      const list = await fetch(`http://127.0.0.1:${child.port}/json`);
-      if (list.ok) {
-        const pages = await list.json();
-        if (pages.some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-      }
-    } catch {
-      /* pas encore */
-    }
-    await sleep(300);
-  }
-  throw new Error(`webview ${child.port}`);
-}
-
-async function setField(send, id, value) {
-  const ok = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!ok) throw new Error(`champ ${id}`);
-}
-
-async function ecranAuth(send) {
-  return String(
-    (await evaluate(
-      send,
-      `document.getElementById("instance-url")
-        ? "login"
-        : document.getElementById("email")
-          ? "creds"
-          : document.getElementById("code-totp")
-            ? "totp"
-            : document.getElementById("cabinet-nom")
-              ? "local"
-              : ""`,
-    )) ?? "",
-  );
-}
+const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232", "dev");
 
 async function login(send, email, password, secret, nomAppareil) {
-  const pret = Date.now();
-  let ecran = "";
-  while (Date.now() - pret < 60_000) {
-    ecran = await ecranAuth(send);
-    if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-    await sleep(200);
-  }
-  if (!ecran) throw new Error("écran auth absent");
-  if (ecran === "login") {
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-  }
-  if (ecran === "login" || ecran === "creds") {
-    const debut = Date.now();
-    while (Date.now() - debut < 45_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-      await sleep(200);
-    }
-    await setField(send, "email", email);
-    await setField(send, "password", password);
-    await setField(send, "nom-appareil", nomAppareil);
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  let totpSoumis = ecran === "totp";
-  const totpStart = Date.now();
-  while (Date.now() - totpStart < 180_000) {
-    if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow(secret));
-      await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-      totpSoumis = true;
-    }
-    const coque = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=ecran-journee], [data-testid=ecran-dossiers], [data-testid=barre-haut]")) && !document.getElementById("instance-url") && !document.getElementById("code-totp")`,
-    );
-    if (totpSoumis && coque) {
-      await ouvrirFormulaireDossier(send);
-      return;
-    }
-    await sleep(250);
-  }
-  throw new Error("journée absente");
+  await session.login(send, email, password, secret, nomAppareil);
+  await ouvrirFormulaireDossier(send);
 }
 
 /** Coque : le formulaire n'est plus sur La journée — Dossiers ou panneau « Nouveau dossier ». */
@@ -258,40 +51,6 @@ async function ouvrirFormulaireDossier(send) {
   throw new Error("formulaire dossier absent (coque)");
 }
 
-function sqlServeur(requete) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "docker",
-      [
-        "compose",
-        "-f",
-        "instance/docker-compose.yml",
-        "--env-file",
-        ".env",
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "legalos",
-        "-d",
-        "legalos",
-        "-tAc",
-        requete,
-      ],
-      { cwd: racineInstance(), stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let out = "";
-    child.stdout.on("data", (chunk) => {
-      out += chunk.toString();
-    });
-    child.on("exit", (code) => {
-      if (code === 0) resolve(out.trim());
-      else reject(new Error(`psql ${code}`));
-    });
-  });
-}
-
 /** Coupure réelle : `pause` gèle api + powersync (clé JWT éphémère conservée, contrairement à `stop`). */
 function compose(args) {
   return new Promise((resolve, reject) => {
@@ -304,37 +63,27 @@ function compose(args) {
   });
 }
 
-/** Référence affichée par la palette pour un dossier (relance la requête en alternant la saisie). */
-async function referencePalette(send, rg, dossierId, bascule) {
-  let ouverte = await evaluate(send, `Boolean(document.getElementById("palette-recherche"))`);
-  if (!ouverte && !(await evaluate(send, `Boolean(document.getElementById("ouvrir-palette"))`))) {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    await sleep(400);
-  }
-  ouverte = await evaluate(send, `Boolean(document.getElementById("palette-recherche"))`);
-  if (!ouverte) {
-    await evaluate(send, `document.getElementById("ouvrir-palette")?.click()`);
-    await sleep(300);
-  }
-  await setField(send, "palette-recherche", bascule ? `${rg} ` : rg);
+/** Référence affichée par la palette pour un dossier. La palette se rouvre à chaque lecture : sa recherche est neuve. */
+async function referencePalette(send, rg, dossierId) {
+  await session.ouvrirPalette(send);
+  await setField(send, "palette-recherche", rg);
   const debut = Date.now();
-  while (Date.now() - debut < 5_000) {
-    const valeur = await evaluate(
-      send,
-      `document.querySelector('[data-testid=palette-resultat][data-dossier-id="${dossierId}"]')?.getAttribute("data-reference") ?? ""`,
+  let vue = "";
+  while (vue === "" && Date.now() - debut < 5_000) {
+    vue = String(
+      await evaluate(
+        send,
+        `document.querySelector('[data-testid=palette-resultat][data-dossier-id="${dossierId}"]')?.getAttribute("data-reference") ?? ""`,
+      ),
     );
-    if (valeur) return String(valeur);
-    await sleep(200);
+    if (vue === "") await sleep(200);
   }
-  return "";
+  await session.fermerPanneau(send);
+  return vue;
 }
 
 function sqliteLocal(id, requete) {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const fichier = join(roaming, "fr.legalos.poste", `legalos-powersync-${id}.db`);
+  const fichier = lieuxPoste(id).base;
   return new Promise((resolve, reject) => {
     const child = spawn(
       "python",
@@ -485,23 +234,18 @@ const creation = await fetch(`${instanceUrl}/api/collaborateurs`, {
 if (!creation.ok) fail(`collaborateur ${creation.status}`);
 console.log("j5-poste: collaborateur fictif prêt");
 
-resetPostesLocaux();
-const posteA = startApp("a");
+session.resetPostes(["a", "b"]);
+const posteA = lancerPoste("a");
 try {
   await waitCdp(posteA);
   const { send, ws } = await connectCdp(posteA.port);
-  await login(send, demoEmail, demoPassword, undefined, "Poste A J5");
+  await login(send, demoEmail, demoPassword, totpSecretB32, "Poste A J5");
   const idPublic = await creerDossier(send, {
     nom: `Dossier public ${marque}`,
     rg: rgPublic,
     restreint: false,
   });
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(400);
-  await evaluate(send, `document.getElementById("ouvrir-palette")?.click()`);
+  await session.ouvrirPalette(send);
   await setField(send, "palette-recherche", rgPublic);
   const debutPalette = Date.now();
   let trouve = false;
@@ -528,9 +272,10 @@ try {
     send,
     `JSON.stringify([...document.querySelectorAll("[data-testid=palette-resultat]")].map((n) => n.getAttribute("data-reference")))`,
   );
-  if (!String(paletteRefs).includes("en attente") && !/\d{4}-\d+/.test(String(paletteRefs))) {
+  if (!String(paletteRefs).includes("en attente") && !CONTIENT_REFERENCE.test(String(paletteRefs))) {
     fail(`palette sans référence (« en attente » ou YYYY-…) (${paletteRefs})`);
   }
+  await session.fermerPanneau(send);
   console.log("j5-poste: OK — dossier retrouvé par la palette");
 
   // § 3.4 — avant attribution : référence locale NULL → UI « en attente »
@@ -547,7 +292,7 @@ try {
     refLocaleDebut === "[]";
   if (refLocaleVide) {
     console.log("j5-poste: OK — référence locale NULL avant attribution (« en attente »)");
-  } else if (/\d{4}-\d+/.test(refLocaleDebut)) {
+  } else if (CONTIENT_REFERENCE.test(refLocaleDebut)) {
     console.log(`j5-poste: référence déjà présente en local (${refLocaleDebut})`);
   } else {
     fail(`référence locale initiale inattendue (${refLocaleDebut})`);
@@ -571,12 +316,12 @@ try {
         "a",
         `SELECT reference FROM dossiers WHERE id = '${idPublic}'`,
       ).catch(() => "");
-      if (/^\d{4}-\d+$/.test(refServeur) && refLocale.includes(refServeur)) {
+      if (EST_REFERENCE.test(refServeur) && refLocale.includes(refServeur)) {
         break;
       }
       await sleep(500);
     }
-    if (!/^\d{4}-\d+$/.test(refServeur)) {
+    if (!EST_REFERENCE.test(refServeur)) {
       fail(`référence serveur absente après sync (${refServeur || "vide"})`);
     }
     if (!refLocale.includes(refServeur)) {
@@ -604,7 +349,7 @@ try {
     if (refHorsLigne !== "[(None,)]") {
       fail(`référence locale d’un dossier créé hors ligne (${refHorsLigne})`);
     }
-    const libelleHorsLigne = await referencePalette(send, rgHorsLigne, idHorsLigne, false);
+    const libelleHorsLigne = await referencePalette(send, rgHorsLigne, idHorsLigne);
     if (libelleHorsLigne !== "Référence en attente") {
       fail(`palette hors ligne : « Référence en attente » attendu (${libelleHorsLigne || "vide"})`);
     }
@@ -625,7 +370,6 @@ try {
     let refServeur = "";
     let refLocale = "";
     let libellePalette = "";
-    let bascule = true;
     while (Date.now() - debutRetour < 120_000) {
       refServeur = await sqlServeur(
         `SELECT COALESCE(reference, '') FROM dossiers WHERE id = '${idHorsLigne}'`,
@@ -634,14 +378,13 @@ try {
         "a",
         `SELECT reference FROM dossiers WHERE id = '${idHorsLigne}'`,
       ).catch(() => "");
-      if (/^\d{4}-\d+$/.test(refServeur) && refLocale.includes(refServeur)) {
-        libellePalette = await referencePalette(send, rgHorsLigne, idHorsLigne, bascule);
-        bascule = !bascule;
+      if (EST_REFERENCE.test(refServeur) && refLocale.includes(refServeur)) {
+        libellePalette = await referencePalette(send, rgHorsLigne, idHorsLigne);
         if (libellePalette === refServeur) break;
       }
       await sleep(1_000);
     }
-    if (!/^\d{4}-\d+$/.test(refServeur)) {
+    if (!EST_REFERENCE.test(refServeur)) {
       fail(`référence serveur absente après retour du réseau (${refServeur || "vide"})`);
     }
     if (!refLocale.includes(refServeur)) {
@@ -715,7 +458,7 @@ try {
   ws.close();
   await stopApp(posteA);
 
-  const posteB = startApp("b");
+  const posteB = lancerPoste("b");
   try {
     await waitCdp(posteB);
     const sessionB = await connectCdp(posteB.port);
@@ -790,3 +533,5 @@ try {
 } finally {
   await stopApp(posteA);
 }
+session.resetPostes(["a", "b"]);
+session.fermer();

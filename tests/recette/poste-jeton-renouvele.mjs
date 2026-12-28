@@ -6,7 +6,8 @@
  * - session de 20 minutes ; modifications à 0, 5 (hors ligne) et 18 minutes présentes sur le serveur, aucune refusée ;
  * - modification serveur à 19 minutes arrivée sur le poste ;
  * - jeton renouvelé par le Rust (trousseau) ; keyring_read_refresh n'est plus une commande exposée ;
- * - 401 transitoire : la file reste intacte ;
+ * - 401 transitoire : la file reste intacte. Le poste passe par un relais, qui répond 401 aux écritures à la demande :
+ *   un jeton expiré est renouvelé avant l'envoi, et l'instance seule ne produirait donc aucun 401 ;
  * - rafraîchissement révoqué : synchro arrêtée, écran de connexion, file conservée, envoi après reconnexion.
  *
  * Usage : node tests/recette/poste-jeton-renouvele.mjs [--build]
@@ -14,54 +15,24 @@
  */
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { effacerPosteLocal, entreesPresentes } from "./lib/effacer-poste.mjs";
+import { creerPosteEssai } from "./lib/poste-essai.mjs";
 import { creerSession, racineInstance, sqlServeur } from "./lib/poste-session.mjs";
+import { creerRelais, estEnvoi, estRenouvellement } from "./lib/relais-instance.mjs";
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const modeBuild = process.argv.includes("--build");
-const cibleBuild = join(racine, "target-recette");
-const exeBuild = join(cibleBuild, "debug", "legal-os-poste.exe");
 const session = creerSession("poste-jeton");
 const { fail, ok, ouvrirPoste, stopApp, evaluate, apiJson, assurerInstance, fermer, login } = session;
 const marque = String(Date.now()).slice(-6);
 const posteId = `jeton${marque}`;
 const nomAppareil = `Poste jeton ${marque}`;
 const DUREE_SESSION_MS = 20 * 60 * 1000;
-
-function construirePoste() {
-  const poste = join(racine, "apps", "poste");
-  const configPath = join(tmpdir(), `legalos-jeton-build-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      build: {
-        frontendDist: "../dist-recette",
-        beforeBuildCommand: "pnpm exec vite build --outDir dist-recette --emptyOutDir",
-      },
-    }),
-  );
-  console.log("poste-jeton: construction du poste");
-  const r = spawnSync("cmd.exe", ["/d", "/s", "/c", `pnpm tauri build --debug --no-bundle --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      CARGO_TARGET_DIR: cibleBuild,
-      VITE_LEGALOS_RECETTE_HOOKS: "1",
-      LEGALOS_RECETTE: "1",
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: "inherit",
-    windowsHide: true,
-  });
-  if (r.status !== 0) fail(`construction du poste exit ${r.status ?? 1}`);
-  if (!existsSync(exeBuild)) fail(`binaire absent (${exeBuild})`);
-  process.env.CARGO_TARGET_DIR = cibleBuild;
-}
 
 function recreerApi(ttl) {
   const r = spawnSync(
@@ -188,20 +159,16 @@ async function creerDossier(jeton, id, nom, rg) {
   }
 }
 
-async function ecranConnexionVisible(send) {
-  return Boolean(
-    await evaluate(
-      send,
-      `Boolean(document.getElementById("instance-url") || document.getElementById("email") || document.getElementById("code-totp"))`,
-    ),
-  );
-}
+/** Application et relais en cours, arrêtés même quand la recette échoue. */
+let child = null;
+let page = null;
+let relais = null;
 
 async function main() {
   controlesSource();
-  if (modeBuild) construirePoste();
-  else if (existsSync(exeBuild)) process.env.CARGO_TARGET_DIR = cibleBuild;
+  preparerPosteRecette({ construire: modeBuild, etiquette: "poste-jeton" });
   await assurerInstance();
+  relais = await creerRelais(session.instanceUrl);
 
   try {
     recreerApi(60);
@@ -223,14 +190,14 @@ async function main() {
     await creerDossier(jetonTtl, ids.rev, `Jeton rev ${marque}`, `24/${marque}r`);
 
     process.env.LEGALOS_RECETTE = "1";
-    const mode = modeBuild || existsSync(exeBuild) ? "copie" : "dev";
-    let { child, page } = await ouvrirPoste(posteId, 9381, {
+    ({ child, page } = await ouvrirPoste(posteId, 9381, {
       email: demoEmail,
       password: demoPassword,
       secret: totpSecretB32,
       nomAppareil,
-      mode,
-    });
+      mode: "copie",
+      instance: relais.url,
+    }));
 
     for (const id of Object.values(ids)) {
       await attendreDossierLocal(page.send, id, 60_000);
@@ -279,10 +246,23 @@ async function main() {
     await new Promise((r) => setTimeout(r, 75_000));
     const serveurAvant = await sqlServeur(`SELECT nom FROM dossiers WHERE id = '${ids.m5}'`);
     if (String(serveurAvant).includes(nom5)) fail("la modification hors ligne est partie avant reconnexion");
-    await evaluate(page.send, `window.__legalosRecette.reconnectSyncJetonCourant()`);
+    const repere = relais.repere();
+    relais.passer("ecritures401");
+    await evaluate(page.send, `window.__legalosRecette.reconnectSync()`);
+    const refusees = () => relais.depuis(repere, (t) => estEnvoi(t) && t.statut === 401).length;
+    const debut401 = Date.now();
+    while (refusees() < 2) {
+      if (Date.now() - debut401 > 60_000) fail("aucune écriture refusée en 401 : l'essai ne prouve rien");
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (relais.depuis(repere, (t) => estRenouvellement(t) && t.statut === 200).length < 1) fail("jeton expiré : aucun renouvellement");
+    const file401 = await evaluate(page.send, `window.__legalosRecette.lireSqlite("SELECT COUNT(*) AS n FROM ps_crud")`);
+    if (Number(file401?.[0]?.n ?? 0) !== nFileAvant) fail("401 : la file a changé");
+    await aucunRefus(page.send, [ids.m5]);
+    relais.passer("normal");
     await attendreNomServeur(ids.m5, nom5, 90_000);
     await aucunRefus(page.send, [ids.m5]);
-    ok("401 après expiration : file conservée, modification à 5 minutes sur le serveur");
+    ok(`jeton expiré renouvelé, puis ${refusees()} écritures refusées en 401 : file conservée, modification à 5 minutes sur le serveur`);
 
     while (Date.now() - debut < 18 * 60 * 1000) {
       await new Promise((r) => setTimeout(r, 1000));
@@ -355,43 +335,37 @@ async function main() {
     if (Number(String(revoque).trim()) < 1) fail("révocation du poste non appliquée");
     await new Promise((r) => setTimeout(r, 75_000));
     try {
-      await evaluate(page.send, `window.__legalosRecette.reconnectSyncJetonCourant()`);
+      await evaluate(page.send, `window.__legalosRecette.reconnectSync()`);
     } catch {
       /* le renouvellement révoqué peut déjà avoir arrêté la synchro */
     }
-    const debutLogin = Date.now();
-    let loginVu = false;
-    while (Date.now() - debutLogin < 90_000) {
-      if (await ecranConnexionVisible(page.send)) {
-        loginVu = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 400));
-    }
-    if (!loginVu) fail("écran de connexion absent après révocation du rafraîchissement");
-    const localRev = await evaluate(
-      page.send,
-      `window.__legalosRecette.lireSqlite("SELECT nom FROM dossiers WHERE id = '${ids.rev}'")`,
-    );
-    const nomLocal = String(localRev?.[0]?.nom ?? localRev?.[0]?.[0] ?? "");
-    if (nomLocal !== nomRev) fail("la file locale n'a pas conservé la modification après révocation");
+    await session.attendreEcran(page.send, ["login", "creds"], 90_000, "écran de connexion absent après révocation du rafraîchissement");
+    if (await evaluate(page.send, `document.querySelector("[data-testid=barre-haut]") !== null`)) fail("la coque reste derrière la connexion");
+    if (entreesPresentes(posteId).length > 0) fail("le jeton refusé reste au trousseau");
+    // La base est fermée hors de la coque : elle se lit sur le disque.
+    const disque = creerPosteEssai(session, { id: posteId, port: 9381, instance: relais.url });
+    await disque.attendreBaseLiberee();
+    const nomLocal = String(disque.lireDisque(`SELECT nom FROM dossiers WHERE id = '${ids.rev}'`)[0]?.[0] ?? "");
+    if (nomLocal !== nomRev || disque.fileDuDisque() < 1) fail("la file locale n'a pas conservé la modification après révocation");
     const serveurRev = await sqlServeur(`SELECT nom FROM dossiers WHERE id = '${ids.rev}'`);
     if (String(serveurRev).includes(nomRev)) fail("la modification révoquée est partie avant reconnexion");
     ok("rafraîchissement révoqué : synchro arrêtée, connexion affichée, file conservée");
 
-    await login(page.send, demoEmail, demoPassword, totpSecretB32, `Poste jeton ${marque} bis`, { forcer: true });
+    await login(page.send, demoEmail, demoPassword, totpSecretB32, `Poste jeton ${marque} bis`, { instance: relais.url });
     await attendreNomServeur(ids.rev, nomRev, 90_000);
     ok("après reconnexion, la file conservée est partie");
 
-    await stopApp(child);
-    page.ws.close();
-    fermer();
     console.log("poste-jeton: OK");
   } finally {
+    if (child) await stopApp(child);
+    fermer();
+    relais.fermer();
     recreerApi(900);
   }
+  effacerPosteLocal(posteId);
 }
 
 main().catch((err) => {
-  fail(err instanceof Error ? err.message : String(err));
+  console.error(`poste-jeton: FAIL — ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
 });

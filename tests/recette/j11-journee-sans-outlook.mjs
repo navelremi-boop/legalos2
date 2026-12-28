@@ -406,6 +406,9 @@ async function main() {
       await cliquer("[data-testid=menu-compte]");
       await cliquer("[data-testid=menu-reglages]");
       await attendre("rubrique Messagerie des réglages", () => present("[data-testid=reglages-messagerie]"), Boolean, 30_000);
+      // Les rubriques non ouvertes restent dans la page, masquées : une saisie n'y arriverait pas.
+      await cliquer("[data-testid=reglages-section-messagerie]");
+      await attendre("rubrique Messagerie visible", () => js(`(document.querySelector("[data-testid=reglages-messagerie]")?.offsetHeight ?? 0) > 0`), Boolean, 10_000);
     };
     const ligneDe = (id) => `[data-testid=mail-ligne][data-id="${id}"]`;
     const idLocal = (messageId) =>
@@ -1263,7 +1266,6 @@ async function main() {
       secret: totpSecretB32,
       nomAppareil: `Journée B2 ${marque}`,
       mode: "copie",
-      forcer: true,
     });
     send = posteB.page.send;
     await attendre(

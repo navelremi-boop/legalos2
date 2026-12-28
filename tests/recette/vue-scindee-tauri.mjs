@@ -5,307 +5,16 @@
  * Si le worktree n'a pas de `.env`, compose utilise le checkout principal
  * (deux niveaux au-dessus) sans afficher le fichier.
  */
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { demoAccessToken, demoEmail, demoPassword, totpNow } from "./lib/demo-auth.mjs";
+import { cliquer } from "./lib/cliquer.mjs";
+import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { creerSession, sleep } from "./lib/poste-session.mjs";
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const poste = join(root, "apps/poste");
-const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
-const api = `${instanceUrl}/api`;
-const posteId = "vue-scindee";
+const session = creerSession("vue-scindee");
+const { fail, ok, api, stopApp, waitCdp, connectCdp, evaluate, setField, assurerInstance } = session;
+// Lettres et chiffres seulement : tout autre identifiant est ignoré par le poste, qui ouvre alors la base de développement.
+const posteId = "vuescindee";
 const marque = String(Date.now()).slice(-6);
 const cdpPort = "9243";
-
-/** Checkout avec `.env` : worktree si présent, sinon principal. */
-function envRoot() {
-  if (existsSync(join(root, ".env"))) return root;
-  const principal = join(root, "..", "..");
-  if (existsSync(join(principal, ".env"))) return principal;
-  return root;
-}
-
-function fail(message) {
-  console.error(`vue-scindee: FAIL — ${message}`);
-  process.exit(1);
-}
-function ok(message) {
-  console.log(`vue-scindee: ${message}`);
-}
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function composeArgs(args) {
-  const base = envRoot();
-  return {
-    cmd: "docker",
-    args: [
-      "compose",
-      "-f",
-      join(base, "instance", "docker-compose.yml"),
-      "--env-file",
-      join(base, ".env"),
-      ...args,
-    ],
-    cwd: base,
-  };
-}
-
-async function ensureInstance() {
-  const sante = await fetch(`${instanceUrl}/health`).catch(() => null);
-  if (sante?.ok) return;
-  ok("instance absente — démarrage docker compose (checkout avec .env)");
-  const { cmd, args, cwd } = composeArgs(["up", "-d", "--wait"]);
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: false });
-  if (r.status !== 0) fail(`docker compose up exit ${r.status ?? 1}`);
-  const debut = Date.now();
-  while (Date.now() - debut < 120_000) {
-    const h = await fetch(`${instanceUrl}/health`).catch(() => null);
-    if (h?.ok) return;
-    await sleep(2_000);
-  }
-  fail("instance toujours injoignable après compose up");
-}
-
-function resetBase() {
-  const roaming = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-  const dataDir = join(roaming, "fr.legalos.poste");
-  for (const ext of ["", "-shm", "-wal"]) {
-    rmSync(join(dataDir, `legalos-powersync-${posteId}.db${ext}`), { force: true });
-  }
-}
-
-function startApp() {
-  const dir = join(tmpdir(), `legalos-webview-vue-scindee-${marque}`);
-  mkdirSync(dir, { recursive: true });
-  const configPath = join(tmpdir(), `legalos-vue-scindee-${marque}.json`);
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      app: {
-        windows: [
-          {
-            width: 1280,
-            height: 900,
-            additionalBrowserArgs: `--remote-debugging-port=${cdpPort} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-          },
-        ],
-      },
-    }),
-  );
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-    cwd: poste,
-    env: {
-      ...process.env,
-      RUST_BACKTRACE: "1",
-      LEGALOS_POSTE_ID: posteId,
-      WEBVIEW2_USER_DATA_FOLDER: dir,
-      CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "2",
-      VITE_LEGALOS_RECETTE_HOOKS: "1",
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let log = "";
-  const onData = (chunk) => {
-    log += chunk.toString();
-    if (log.length > 14_000) log = log.slice(-14_000);
-  };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
-  child.logTail = () => log.slice(-2_000);
-  return child;
-}
-
-async function stopApp(child) {
-  if (!child || child.exitCode !== null) return;
-  await new Promise((resolve) => {
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-      stdio: "ignore",
-      windowsHide: true,
-    }).on("exit", resolve);
-  });
-  await sleep(800);
-}
-
-async function connectCdp() {
-  const list = await fetch(`http://127.0.0.1:${cdpPort}/json`).then((r) => r.json());
-  const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  if (!page) throw new Error("webview absente");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", () => reject(new Error("websocket")));
-  });
-  let seq = 0;
-  const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(String(event.data));
-    const done = pending.get(msg.id);
-    if (done) {
-      pending.delete(msg.id);
-      done(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++seq;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return { ws, send };
-}
-
-async function evaluate(send, expression) {
-  const msg = await Promise.race([
-    send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-    sleep(20_000).then(() => {
-      throw new Error("cdp sans réponse");
-    }),
-  ]);
-  if (msg.result?.exceptionDetails) {
-    throw new Error(String(msg.result.exceptionDetails.text ?? "évaluation").slice(0, 240));
-  }
-  return msg.result?.result?.value;
-}
-
-async function waitCdp(child) {
-  const start = Date.now();
-  while (Date.now() - start < 420_000) {
-    if (child.exitCode !== null) throw new Error(`tauri arrêté (${child.exitCode}) : ${child.logTail()}`);
-    try {
-      const list = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (list.ok) {
-        const pages = await list.json();
-        if (pages.some((t) => t.type === "page" && t.webSocketDebuggerUrl)) return;
-      }
-    } catch {
-      /* pas encore */
-    }
-    await sleep(400);
-  }
-  throw new Error(`webview ${cdpPort} — ${child.logTail()}`);
-}
-
-async function setField(send, id, value) {
-  const okField = await evaluate(
-    send,
-    `(() => {
-      const el = document.getElementById(${JSON.stringify(id)});
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(
-        el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype,
-        "value",
-      );
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!okField) throw new Error(`champ ${id}`);
-}
-
-async function ecranAuth(send) {
-  return String(
-    (await evaluate(
-      send,
-      `document.getElementById("instance-url")
-        ? "login"
-        : document.getElementById("email")
-          ? "creds"
-          : document.getElementById("code-totp")
-            ? "totp"
-            : document.getElementById("cabinet-nom")
-              ? "local"
-              : ""`,
-    )) ?? "",
-  );
-}
-
-async function forcerReconnexion(send) {
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "Compte") || null)?.click()`,
-  );
-  await sleep(200);
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /réglages/i.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(400);
-  return evaluate(
-    send,
-    `(() => {
-      const b = document.querySelector("[data-testid=se-reconnecter]");
-      if (!b) return false;
-      b.click();
-      return true;
-    })()`,
-  );
-}
-
-async function login(send) {
-  const pret = Date.now();
-  let ecran = "";
-  while (Date.now() - pret < 90_000) {
-    ecran = await ecranAuth(send);
-    if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-    const coque = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("instance-url")`,
-    );
-    if (coque) {
-      const relance = await forcerReconnexion(send);
-      if (relance) {
-        await sleep(400);
-        continue;
-      }
-    }
-    await sleep(250);
-  }
-  if (!ecran) {
-    const corps = await evaluate(send, `(document.body?.innerText || "").slice(0, 300)`);
-    throw new Error(`écran auth absent (${corps})`);
-  }
-  if (ecran === "login") {
-    await setField(send, "instance-url", instanceUrl);
-    await evaluate(send, `document.getElementById("instance-url")?.closest("form")?.requestSubmit()`);
-  }
-  if (ecran === "login" || ecran === "creds") {
-    const debut = Date.now();
-    while (Date.now() - debut < 45_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("email"))`)) break;
-      await sleep(200);
-    }
-    await setField(send, "email", demoEmail);
-    await setField(send, "password", demoPassword);
-    await setField(send, "nom-appareil", `vue-scindee-${marque}`);
-    await evaluate(send, `document.getElementById("email")?.closest("form")?.requestSubmit()`);
-  }
-  let totpSoumis = ecran === "totp";
-  const totpStart = Date.now();
-  while (Date.now() - totpStart < 180_000) {
-    if (!totpSoumis && (await evaluate(send, `Boolean(document.getElementById("code-totp"))`))) {
-      await setField(send, "code-totp", totpNow());
-      await evaluate(send, `document.getElementById("code-totp")?.closest("form")?.requestSubmit()`);
-      totpSoumis = true;
-    }
-    const coque = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=barre-haut]")) && !document.getElementById("instance-url") && !document.getElementById("code-totp")`,
-    );
-    if (totpSoumis && coque) return;
-    await sleep(250);
-  }
-  throw new Error("coque absente après auth");
-}
 
 async function attendreCoque(send) {
   const debut = Date.now();
@@ -484,16 +193,16 @@ async function cliquerItemType(send, type) {
 }
 
 async function main() {
-  await ensureInstance();
+  await assurerInstance();
   const jeton = await demoAccessToken(api, `vue-scindee-api-${marque}`);
   if (!jeton) fail("jeton démo absent");
 
-  resetBase();
-  const app = startApp();
+  session.resetPostes([posteId]);
+  const app = session.startApp(posteId, cdpPort, "dev");
   try {
     await waitCdp(app);
-    const { send, ws } = await connectCdp();
-    await login(send);
+    const { send, ws } = await connectCdp(cdpPort);
+    await session.login(send, demoEmail, demoPassword, totpSecretB32, `vue-scindee-${marque}`);
     await attendreCoque(send);
 
     const dossierId = await creerDossierUi(send, {
@@ -503,6 +212,8 @@ async function main() {
       rg: `26/${marque}`,
       partie: "SAS Démo Chrono",
     });
+    // La liste reste affichée après une création : le dossier s'ouvre depuis sa ligne.
+    await session.ouvrirDossier(send, dossierId);
     ok(`dossier ouvert ${dossierId.slice(0, 8)}`);
 
     const debutOuvert = Date.now();
@@ -530,21 +241,8 @@ async function main() {
     if (String(texteDossier).includes("·")) fail("point médian dans le dossier réel");
     ok("dossier réel : chrono vide, sans jeu fictif");
 
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "Compte") || null)?.click()`,
-    );
-    await sleep(200);
-    const galerie = await evaluate(
-      send,
-      `(() => {
-        const b = [...document.querySelectorAll("button")].find((n) => /galerie/i.test(n.textContent || ""));
-        if (!b) return false;
-        b.click();
-        return true;
-      })()`,
-    );
-    if (!galerie) fail("galerie de développement absente");
+    await cliquer(send, "[data-testid=menu-compte]");
+    await cliquer(send, "[data-testid=menu-compte-galerie]");
     const debutGalerie = Date.now();
     while (Date.now() - debutGalerie < 20_000) {
       const okGalerie = await evaluate(send, `Boolean(document.querySelector("[data-testid=galerie-demo]"))`);
@@ -624,11 +322,14 @@ async function main() {
 
     ws.close();
     console.log("vue-scindee: OK");
-  } catch (err) {
-    fail(String(err?.message ?? err));
   } finally {
     await stopApp(app);
+    session.fermer();
   }
+  session.resetPostes([posteId]);
 }
 
-main().catch((err) => fail(String(err?.message ?? err)));
+main().catch((err) => {
+  console.error(`vue-scindee: FAIL — ${String(err?.message ?? err)}`);
+  process.exitCode = 1;
+});

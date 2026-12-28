@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 import { retirerBoitesSansEchec } from "./lib/retirer-boites.mjs";
@@ -186,33 +187,9 @@ async function main() {
       `SELECT COUNT(*) FROM dossiers WHERE id = '${dossierId}'`,
       (v) => v === "1",
     );
-    await evaluate(cdpA.send, `document.querySelector("[data-testid=nav-dossiers]")?.click()`);
-    const debutPalette = Date.now();
-    while (Date.now() - debutPalette < 20_000) {
-      const bouton = Boolean(await evaluate(cdpA.send, `Boolean(document.getElementById("ouvrir-palette"))`));
-      if (bouton) break;
-      await sleep(200);
-    }
-    await evaluate(cdpA.send, `document.getElementById("ouvrir-palette")?.click()`);
+    await session.ouvrirPalette(cdpA.send);
     await setField(cdpA.send, "palette-recherche", `Restreint mail ${marque}`);
-    const debutChoix = Date.now();
-    let choisi = false;
-    while (Date.now() - debutChoix < 20_000) {
-      choisi = Boolean(
-        await evaluate(
-          cdpA.send,
-          `(() => {
-            const b = document.querySelector("[data-testid=palette-resultat][data-dossier-id='${dossierId}']");
-            if (!b) return false;
-            b.click();
-            return true;
-          })()`,
-        ),
-      );
-      if (choisi) break;
-      await sleep(300);
-    }
-    if (!choisi) fail("dossier absent de la palette");
+    await cliquer(cdpA.send, `[data-testid=palette-resultat][data-dossier-id="${dossierId}"]`, { delaiMs: 20_000 });
     const debutOuvert = Date.now();
     while (Date.now() - debutOuvert < 15_000) {
       const ouvert = Boolean(

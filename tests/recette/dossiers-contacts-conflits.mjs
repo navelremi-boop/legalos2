@@ -86,6 +86,7 @@ async function attendreSql(requete, predicat, delai = 90_000) {
 
 session.resetPostes(["dca", "dcb"]);
 let a = await lancer("dca", "9271", "dev");
+let autre = null;
 try {
   await session.login(a.send, demoEmail, demoPassword, totpSecretB32, `DCC A ${session.marque}`);
   const vu = await attendreLocal(
@@ -98,6 +99,7 @@ try {
   ok("poste A a le contact");
 
   const b = await lancer("dcb", "9272", "copie");
+  autre = b;
   await session.login(b.send, demoEmail, demoPassword, totpSecretB32, `DCC B ${session.marque}`);
   const vuB = await attendreLocal(
     b.send,
@@ -108,8 +110,8 @@ try {
   if (!vuB) fail("contact absent du poste B");
   ok("poste B a le contact");
 
-  await session.evaluate(a.send, `window.__legalosRecette.disconnectSync()`);
-  await session.evaluate(b.send, `window.__legalosRecette.disconnectSync()`);
+  await session.couperSynchro(a.send);
+  await session.couperSynchro(b.send);
   await sleep(400);
   await session.evaluate(
     a.send,
@@ -141,6 +143,7 @@ try {
   await session.stopApp(b.child);
   await session.stopApp(a.child);
 
+  // Relancés, les postes envoient leur file seuls : la session est au trousseau.
   a = await lancer("dca", "9271", "dev");
   await session.login(a.send, demoEmail, demoPassword, totpSecretB32, `DCC A2 ${session.marque}`);
   const nomServeur = await attendreSql(
@@ -152,6 +155,7 @@ try {
   await session.stopApp(a.child);
 
   const b2 = await lancer("dcb", "9272", "dev");
+  autre = b2;
   await session.login(b2.send, demoEmail, demoPassword, totpSecretB32, `DCC B2 ${session.marque}`);
   const conflits = await attendreSql(
     `SELECT COUNT(*) FROM journal_modifications
@@ -167,36 +171,8 @@ try {
   if (Number(base) < 1) fail("conflit sans révision de base");
   ok("conflit journalisé avec révision de base");
 
-  await session.evaluate(
-    b2.send,
-    `(() => {
-      const compte = [...document.querySelectorAll("button")].find((el) =>
-        /^Compte$/i.test((el.textContent || "").trim()),
-      );
-      compte?.click();
-      return Boolean(compte);
-    })()`,
-  );
-  await sleep(400);
-  await session.evaluate(
-    b2.send,
-    `(() => {
-      const reglages = [...document.querySelectorAll("button")].find((el) =>
-        /réglages|reglages/i.test(el.textContent || ""),
-      );
-      reglages?.click();
-      return Boolean(reglages);
-    })()`,
-  );
-  await sleep(400);
-  await session.evaluate(b2.send, `document.querySelector("[data-testid=se-reconnecter]")?.click()`);
-  const debutAuth = Date.now();
-  while (Date.now() - debutAuth < 15_000) {
-    const ecran = await session.ecranAuth(b2.send);
-    if (ecran === "login" || ecran === "creds" || ecran === "totp") break;
-    await sleep(200);
-  }
-  await session.login(b2.send, demoEmail, demoPassword, totpSecretB32, `DCC B3 ${session.marque}`);
+  // Le flux s'est ouvert avant l'écriture du conflit : une synchro relancée télécharge le journal.
+  await session.seReconnecter(b2.send);
   await session.ouvrirDossier(b2.send, dossierId);
   const debutSignal = Date.now();
   let signalContact = false;
@@ -232,8 +208,10 @@ try {
   ok("conflits signalés dans l'interface");
   await session.stopApp(b2.child);
 } finally {
+  if (autre) await session.stopApp(autre.child);
   await session.stopApp(a.child);
 }
+session.resetPostes(["dca", "dcb"]);
 
 ok("tous les critères");
 session.fermer();
