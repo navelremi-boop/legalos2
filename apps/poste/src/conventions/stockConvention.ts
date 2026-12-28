@@ -150,31 +150,32 @@ export async function creerConvention(dossierId: string, mode: ModeConvention, d
   return id;
 }
 
+/** La révision est celle de l'instance : l'avancer ici ferait refuser l'envoi (« Version de base postérieure au serveur »). */
 export async function marquerEnvoyee(id: string): Promise<void> {
   const database = await getPowerSyncDatabase();
-  const rows = await database.getAll<{ revision: number; statut: string }>(
-    "SELECT revision, statut FROM conventions_honoraires WHERE id = ?",
+  const rows = await database.getAll<{ statut: string }>(
+    "SELECT statut FROM conventions_honoraires WHERE id = ?",
     [id],
   );
   const ligne = rows[0];
   if (!ligne || ligne.statut !== "brouillon") return;
   await database.execute(
-    "UPDATE conventions_honoraires SET statut = 'envoyee', revision = ?, modifie_le = ? WHERE id = ?",
-    [ligne.revision + 1, new Date().toISOString(), id],
+    "UPDATE conventions_honoraires SET statut = 'envoyee', modifie_le = ? WHERE id = ?",
+    [new Date().toISOString(), id],
   );
 }
 
 export async function deposerSigne(id: string, nom: string): Promise<void> {
   const database = await getPowerSyncDatabase();
-  const rows = await database.getAll<{ revision: number; statut: string }>(
-    "SELECT revision, statut FROM conventions_honoraires WHERE id = ?",
+  const rows = await database.getAll<{ statut: string }>(
+    "SELECT statut FROM conventions_honoraires WHERE id = ?",
     [id],
   );
   const ligne = rows[0];
   if (!ligne || ligne.statut !== "envoyee") return;
   await database.execute(
-    "UPDATE conventions_honoraires SET statut = 'signee', signe_nom = ?, revision = ?, modifie_le = ? WHERE id = ?",
-    [nom, ligne.revision + 1, new Date().toISOString(), id],
+    "UPDATE conventions_honoraires SET statut = 'signee', signe_nom = ?, modifie_le = ? WHERE id = ?",
+    [nom, new Date().toISOString(), id],
   );
 }
 

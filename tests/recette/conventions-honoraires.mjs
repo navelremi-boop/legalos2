@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
-import { creerSession, sleep } from "./lib/poste-session.mjs";
+import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
 const session = creerSession("conventions-honoraires");
 const { fail, ok, assurerInstance, evaluate, setField } = session;
@@ -24,7 +24,6 @@ const creds = {
 const { child, page } = await session.ouvrirPoste("cho", "9299", {
   ...creds,
   nomAppareil: `Conventions A ${session.marque}`,
-  forcer: true,
 });
 const send = page.send;
 let childB = null;
@@ -131,7 +130,6 @@ try {
     ...creds,
     nomAppareil: `Conventions B ${session.marque}`,
     mode: "copie",
-    forcer: true,
   });
   childB = ouvertB.child;
   pageB = ouvertB.page;
@@ -188,7 +186,14 @@ try {
   ) {
     fail(`ligne locale inattendue (${JSON.stringify(ligne)})`);
   }
-  ok("exemplaire signé déposé, alerte levée par la signature");
+  // Le poste affiche sa propre écriture avant la réponse de l'instance : la preuve est là-bas.
+  const signeeServeur = `SELECT statut || '|' || COALESCE(signe_nom, '') FROM conventions_honoraires WHERE dossier_id = '${id}' AND mode = 'forfait'`;
+  const debutSignee = Date.now();
+  while ((await sqlServeur(signeeServeur)) !== "signee|exemplaire-signe.pdf") {
+    if (Date.now() - debutSignee > 30_000) fail(`signature absente de l'instance (${await sqlServeur(signeeServeur)})`);
+    await sleep(500);
+  }
+  ok("exemplaire signé déposé et enregistré à l'instance, alerte levée par la signature");
 
   for (const mode of ["temps", "resultat"]) {
     await setField(send, "convention-mode", mode);
@@ -277,3 +282,4 @@ try {
   if (childB) await session.stopApp(childB);
   session.fermer();
 }
+session.resetPostes(["cho", "chb"]);

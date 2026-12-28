@@ -74,10 +74,11 @@ export async function modifierDiligenceLocale(
   }
 
   const maintenant = new Date().toISOString();
+  // La révision est celle de l'instance : l'avancer ici ferait refuser l'envoi (« Version de base postérieure au serveur »).
   await database.execute(
     `UPDATE diligences
      SET description = ?, type_id = ?, quantite_milli = ?, prix_unitaire_centimes = ?,
-         montant_ht_centimes = ?, facturable = ?, revision = revision + 1, modifie_le = ?
+         montant_ht_centimes = ?, facturable = ?, modifie_le = ?
      WHERE id = ? AND etat = 'libre'`,
     [description, typeId, quantite, prix, montant, facturable, maintenant, diligenceId],
   );

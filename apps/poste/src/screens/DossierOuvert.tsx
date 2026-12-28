@@ -510,7 +510,8 @@ export function DossierOuvert({
         />
       </div>
 
-      {intercalaire === "documents" ? null : (
+      {/* Ces deux intercalaires ont leur propre barre, à la même place : celle-ci recevrait les clics à sa place. */}
+      {intercalaire === "documents" || intercalaire === "diligences" ? null : (
         <BarreActions
           actions={[
             { id: "nouveau-mail", label: "Nouveau mail", primaire: true, onClick: onNouveauMail },
