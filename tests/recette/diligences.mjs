@@ -459,7 +459,8 @@ async function main() {
     await attendre("écran Temps", `Boolean(document.querySelector("[data-testid=ecran-temps]"))`, 60_000);
     ok("écran Temps ouvert");
   } finally {
-    child.kill();
+    // `child.kill()` ne tue que le lanceur : l'application survivait et retenait Node.
+    await session.stopApp(child);
     session.fermer();
   }
 

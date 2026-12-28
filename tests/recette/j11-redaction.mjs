@@ -213,6 +213,9 @@ const ouvrirReglages = async () => {
   await cliquer("[data-testid=menu-compte]");
   await cliquer("[data-testid=menu-reglages]");
   await attendre("rubrique Messagerie des réglages", () => present("[data-testid=reglages-messagerie]"), Boolean, 30_000);
+  // Les rubriques non ouvertes restent dans la page, masquées : une saisie n'y arriverait pas.
+  await cliquer("[data-testid=reglages-section-messagerie]");
+  await attendre("rubrique Messagerie visible", () => js(`(document.querySelector("[data-testid=reglages-messagerie]")?.offsetHeight ?? 0) > 0`), Boolean, 10_000);
 };
 const ouvrirMails = async () => {
   await cliquer("[data-testid=nav-mails]");
@@ -1095,6 +1098,9 @@ async function main() {
     verifier("brouillon de facture sans numéro, même montant (chemin d'écriture des temps)", brouillonFacture.length === 1 && brouillonFacture[0].numero === null && brouillonFacture[0].ht_centimes === t0.ht_centimes, JSON.stringify(brouillonFacture));
     const ligneServeurTemps = await attendre("saisie reçue par le serveur (connecteur du poste)", () => sqlServeur(`SELECT minutes || '|' || libelle || '|' || taux_centimes_heure || '|' || ht_centimes FROM temps_saisis WHERE dossier_id = '${dossierA}'`), (v) => v !== "", 40_000);
     verifier("ligne de temps au serveur : mêmes minutes, libellé, taux et montant", ligneServeurTemps === `7|Lecture d'un mail|${t0.taux_centimes_heure}|${t0.ht_centimes}`, ligneServeurTemps);
+    // Reprises, point 1 : ce temps entre au registre des diligences, donc dans le non facturé.
+    const diligenceServeur = await attendre("diligence du temps du mail au serveur", () => sqlServeur(`SELECT etat || '|' || facturable || '|' || quantite_milli || '|' || montant_ht_centimes || '|' || origine FROM diligences WHERE dossier_id = '${dossierA}'`), (v) => v !== "", 40_000);
+    verifier("temps du mail au registre : libre, facturable, mêmes minutes et montant", diligenceServeur === `libre|true|7000|${t0.ht_centimes}|mail`, diligenceServeur);
     ok("suggestion de temps (lecture) : proposée, jamais enregistrée sans validation, minutes corrigées, ligne de temps locale puis serveur");
 
     // Le temps réglé n'est plus proposé, même après être revenu sur le mail.
