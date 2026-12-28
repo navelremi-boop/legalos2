@@ -80,9 +80,39 @@ describe("le poste n'ouvre aucune autre base SQLite que la sienne", () => {
     assert.equal(/PowerSyncTauriDatabase\s*\(|dbFilename|dbLocationAsync/u.test(fautif), true);
   });
 
-  it("aucun code natif du poste n'ouvre une connexion SQLite", () => {
-    const motif = /Connection::open|rusqlite::Connection|Connection::open_with_flags|ATTACH\s+DATABASE|sqlite3_open/iu;
+  const motif = /Connection::open|rusqlite::Connection|Connection::open_with_flags|ATTACH\s+DATABASE|sqlite3_open/iu;
+  /** Seul fichier natif qui lit la base du poste : compte des écritures en file, base fermée ou non. */
+  const LECTEUR = "src-tauri/src/non_envoyees.rs";
+  const horsTests = (texte: string) => texte.split("#[cfg(test)]")[0] ?? "";
+
+  /** Écarts d'un code natif qui lit la base du poste : une seule ouverture, en lecture seule. */
+  function ecartsDuLecteur(texte: string): string[] {
+    const ecarts: string[] = [];
+    if ((texte.match(/Connection::open\w*/gu) ?? []).join() !== "Connection::open_with_flags") ecarts.push("ouverture");
+    if (!texte.includes("SQLITE_OPEN_READ_ONLY")) ecarts.push("lecture seule");
+    if (/SQLITE_OPEN_(READ_WRITE|CREATE|URI)|ATTACH\s+DATABASE|sqlite3_open/iu.test(texte)) ecarts.push("écriture ou autre base");
+    return ecarts;
+  }
+
+  /** Appels de ce lecteur avec un autre chemin que celui de la base du poste. */
+  const autresChemins = (texte: string) =>
+    [...texte.matchAll(/BaseLue::ouvrir\(([^)]*\)?)\)/gu)].map((m) => m[1]).filter((chemin) => chemin !== "&lieux.base()");
+
+  it("aucun code natif du poste n'ouvre une connexion SQLite, sauf la lecture seule de la base du poste", () => {
     const ouvrants = natif.filter((chemin) => motif.test(readFileSync(chemin, "utf8")));
-    assert.deepEqual(ouvrants.map(court), []);
+    assert.deepEqual(ouvrants.map(court), [LECTEUR]);
+    assert.deepEqual(ecartsDuLecteur(horsTests(readFileSync(join(racine, LECTEUR), "utf8"))), []);
+    const textes = natif.map((chemin) => readFileSync(chemin, "utf8"));
+    assert.ok(textes.join("").includes("BaseLue::ouvrir(&lieux.base())"));
+    assert.deepEqual(textes.flatMap(autresChemins), []);
+  });
+
+  it("essai négatif : le contrôle voit une ouverture en écriture, une seconde ouverture et un autre chemin", () => {
+    const juste = "Connection::open_with_flags(chemin, OpenFlags::SQLITE_OPEN_READ_ONLY)";
+    assert.deepEqual(ecartsDuLecteur(juste), []);
+    assert.deepEqual(ecartsDuLecteur(juste.replace("READ_ONLY", "READ_WRITE")), ["lecture seule", "écriture ou autre base"]);
+    assert.deepEqual(ecartsDuLecteur(`${juste}; Connection::open(autre)`), ["ouverture"]);
+    assert.deepEqual(ecartsDuLecteur(`${juste}; ATTACH DATABASE 'x'`), ["écriture ou autre base"]);
+    assert.deepEqual(autresChemins("BaseLue::ouvrir(&lieux.base()); BaseLue::ouvrir(chemin)"), ["chemin"]);
   });
 });
