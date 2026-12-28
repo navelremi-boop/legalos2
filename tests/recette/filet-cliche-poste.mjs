@@ -5,7 +5,7 @@
  * Le binaire de la série (sans cette feature) est restauré ensuite.
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,9 @@ function copier(src, dest) {
   if (!existsSync(src)) return;
   mkdirSync(dirname(dest), { recursive: true });
   copyFileSync(src, dest);
+  // Date gardée : `preparerPosteRecette` refuse un binaire plus ancien que le code.
+  const { atime, mtime } = statSync(src);
+  utimesSync(dest, atime, mtime);
 }
 
 function restaurer() {
@@ -97,6 +100,10 @@ async function main() {
   const journal = existsSync(filet.journal) ? readFileSync(filet.journal, "utf8") : "";
   if (taille === 0) fail("aucun cliché après STATUS_HEAP_CORRUPTION");
   if (!journal.includes("CRASH_C0000374")) fail("le journal du filet ne contient pas CRASH_C0000374");
+  // Débogage réduit aux lignes : la pile doit encore nommer notre fonction, son fichier et sa ligne.
+  const cadre = /legal[_-]os[_-]poste[^\s!]*!\S*lever_status_heap_corruption\S* \[.*lib\.rs @ \d+\]/u.exec(journal);
+  if (!cadre) fail("la pile de cdb ne nomme pas la fonction qui a levé l'exception, avec son fichier et sa ligne");
+  ok(`pile lisible : ${cadre[0].slice(-120)}`);
   ok(`cliché écrit (${taille} octets) après l'exception volontaire ; le binaire de la série est restauré`);
   rmSync(filet.cliche, { force: true });
 }

@@ -314,7 +314,7 @@ export function creerSession(etiquette) {
       `sxe -c ".echo CRASH_C0000409; .dump /ma ${cliche}; ~*kn 80; lmv; !heap -s; q" c0000409`,
       "g",
     ].join("; ");
-    const filet = spawn(cdb, ["-p", String(pid), "-logo", journal, "-y", symboles, "-c", commande], {
+    const filet = spawn(cdb, ["-lines", "-p", String(pid), "-logo", journal, "-y", symboles, "-c", commande], {
       stdio: "ignore",
       windowsHide: true,
     });

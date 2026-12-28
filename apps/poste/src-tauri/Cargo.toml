@@ -41,6 +41,14 @@ test-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
 
 [workspace]
 
+# Débogage réduit (consigne du 29/12/2026, disque) : lignes seulement pour notre code, assez pour les piles de cdb et des
+# paniques ; rien pour les dépendances. Le profil de test en hérite.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Vérificateur du mot de passe : sans optimisation, un calcul Argon2id prend trop longtemps en développement.
 [profile.dev.package.argon2]
 opt-level = 3
