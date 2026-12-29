@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SubmitEvent } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import {
   BIBLIOTHEQUE_DELAIS,
   calculerDelaiComplet,
@@ -318,7 +319,8 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
           type="button"
           data-testid="delai-inscrire"
           className="bouton mt-3"
-          onClick={() => {
+          onClick={(event) => {
+            const formulaire = event.currentTarget.form;
             void ecrireElementAgenda({
               dossierId,
               typeElement: "echeance",
@@ -332,6 +334,7 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
             })
               .then(() => {
                 setInscrit(echeance);
+                saisieEnregistree(formulaire);
               })
               .catch((err: unknown) => {
                 setErreur(err instanceof Error ? err.message : fr("Inscription impossible."));

@@ -53,6 +53,20 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
     setConventions(await lireConventions(dossierId));
   }
 
+  /** Écrit, relit, et dit l'échec : rien n'est donné pour fait. */
+  function ecrire(ecriture: Promise<void>, echec: string) {
+    setMessage("");
+    ecriture.then(
+      () =>
+        recharger().catch(() => {
+          setMessage(fr("Enregistré, mais la convention n'a pas pu être relue."));
+        }),
+      () => {
+        setMessage(fr(echec));
+      },
+    );
+  }
+
   useEffect(() => {
     let stop = false;
     void constaterRepriseLocale().then((r) => {
@@ -98,6 +112,7 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
           </label>
           <select
             id="convention-mode"
+            data-rien-a-perdre
             data-testid="convention-mode"
             className="champ"
             value={mode}
@@ -157,9 +172,7 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
                       data-testid="convention-envoyer"
                       className="bouton bouton--petit"
                       onClick={() => {
-                        void marquerEnvoyee(convention.id).then(() => {
-                          return recharger();
-                        });
+                        ecrire(marquerEnvoyee(convention.id), "La convention n'a pas pu être marquée envoyée.");
                       }}
                     >
                       {fr("Marquer envoyée")}
@@ -176,9 +189,7 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
                         onChange={(event) => {
                           const fichier = event.target.files?.[0];
                           if (!fichier) return;
-                          void deposerSigne(convention.id, fichier.name).then(() => {
-                            return recharger();
-                          });
+                          ecrire(deposerSigne(convention.id, fichier.name), "L'exemplaire signé n'a pas pu être enregistré.");
                         }}
                       />
                     </label>
@@ -197,9 +208,10 @@ export function PanneauConvention({ dossierId }: { dossierId: string }) {
             className="panneau-lateral__section"
             onSubmit={(event) => {
               event.preventDefault();
-              void leverAlerte(dossierId, motif, aujourdhui, motif === "hors_application" ? dateHors : null).then(() => {
-                return recharger();
-              });
+              ecrire(
+                leverAlerte(dossierId, motif, aujourdhui, motif === "hors_application" ? dateHors : null),
+                "La levée de l'alerte n'a pas pu être enregistrée.",
+              );
             }}
           >
             <h3 className="feuille-titre mb-1">{fr("Lever l'alerte")}</h3>

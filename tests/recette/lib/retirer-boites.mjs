@@ -14,9 +14,21 @@ const lit = (texte) => `'${String(texte).replaceAll("'", "''")}'`;
 export async function retirerBoitesParAdresse(sqlServeur, adresses) {
   if (adresses.length === 0) return;
   const liste = adresses.map(lit).join(", ");
-  const ids = `SELECT id FROM comptes_mail WHERE adresse IN (${liste})`;
+  await sqlServeur(`DELETE FROM oauth_etats WHERE adresse IN (${liste})`);
+  await retirerBoites(sqlServeur, `adresse IN (${liste})`);
+}
+
+/**
+ * Boîtes d'un cabinet créé par la recette, celle de classement comprise : l'instance la crée elle-même dès qu'une
+ * rédaction s'ouvre, et les recettes de la messagerie prennent la première boîte de classement de la base.
+ */
+export async function retirerBoitesDuCabinet(sqlServeur, cabinetId) {
+  await retirerBoites(sqlServeur, `cabinet_id = ${lit(cabinetId)}`);
+}
+
+async function retirerBoites(sqlServeur, condition) {
+  const ids = `SELECT id FROM comptes_mail WHERE ${condition}`;
   for (const requete of [
-    `DELETE FROM oauth_etats WHERE adresse IN (${liste})`,
     `DELETE FROM actions_messages WHERE compte_id IN (${ids})`,
     `DELETE FROM file_envoi WHERE compte_id IN (${ids})`,
     `DELETE FROM releve_curseurs WHERE compte_id IN (${ids})`,
@@ -26,7 +38,7 @@ export async function retirerBoitesParAdresse(sqlServeur, adresses) {
     `DELETE FROM brouillons_message WHERE compte_id IN (${ids})`,
     `DELETE FROM invitations_agenda WHERE compte_id IN (${ids})`,
     `DELETE FROM messages WHERE compte_id IN (${ids})`,
-    `DELETE FROM comptes_mail WHERE adresse IN (${liste})`,
+    `DELETE FROM comptes_mail WHERE ${condition}`,
   ]) {
     await sqlServeur(requete);
   }

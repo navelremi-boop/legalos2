@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import { formatDuree, formatMontant } from "@/lib/format";
 import { lireDuree } from "@/facturation/lireDuree";
 import { ChoixDossier } from "@/dossiers/ChoixDossier";
@@ -6,7 +7,7 @@ import type { SubmitEvent } from "react";
 import { apiUrl } from "@/lib/auth/client";
 import { aujourdhuiParis } from "@/lib/jourParis";
 import { fr } from "@/lib/fr";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 import {
   centimesDepuisEuros,
   chargerTauxHorairesScopes,
@@ -186,6 +187,13 @@ export function FormulaireTemps({
   const tauxAffiche = apercu?.taux ?? tauxSuggere;
   const alerteFacture = alertePour === dossierSelect && dossierSelect !== "";
 
+  /** Les refus reviennent en phrases ; ici, ce qui interrompt la commande : réseau coupé ou base du poste. */
+  function lancer(commande: Promise<void>, phrase: string) {
+    commande.catch(() => {
+      setMessage(fr(phrase));
+    });
+  }
+
   async function soumettre(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const formulaire = event.currentTarget;
@@ -285,6 +293,7 @@ export function FormulaireTemps({
       setCii("");
       setMessage("sans numéro");
       formulaire.reset();
+      saisieEnregistree(formulaire);
       return;
     }
 
@@ -314,6 +323,7 @@ export function FormulaireTemps({
     setBrouillon(null);
     setMessage(fr("Diligence enregistrée."));
     formulaire.reset();
+    saisieEnregistree(formulaire);
   }
 
   async function validerEnLigne() {
@@ -323,7 +333,7 @@ export function FormulaireTemps({
     }
     const jeton = await assurerJetonAcces();
     if (!jeton) {
-      setMessage(fr("Connexion requise pour valider."));
+      setMessage(fr(refusSansJeton().message));
       return;
     }
     if (!(await attendreFileEnvoiVide(await getPowerSyncDatabase()))) {
@@ -388,7 +398,9 @@ export function FormulaireTemps({
   return (
     <form
       className="temps-formulaire"
-      onSubmit={(event) => void soumettre(event)}
+      onSubmit={(event) => {
+        lancer(soumettre(event), "La saisie n'a pas pu être enregistrée sur ce poste.");
+      }}
       onInput={(event) => {
         relireApercu(event.currentTarget);
       }}
@@ -561,7 +573,9 @@ export function FormulaireTemps({
           id="valider-facture"
           type="button"
           className="bouton ml-2"
-          onClick={() => void validerEnLigne()}
+          onClick={() => {
+            lancer(validerEnLigne(), "La validation n'a pas abouti. Vérifiez la facture dans Facturation avant de recommencer.");
+          }}
         >
           {fr("Valider")}
         </button>

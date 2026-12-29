@@ -12,7 +12,7 @@ import { aujourdhuiParis } from "@/lib/jourParis";
 import { EcranFacturation } from "@/facturation/EcranFacturation";
 import { EcranTemps } from "@/screens/EcranTemps";
 import { htTempsCentimes } from "@/facturation/ecrireTemps";
-import type { EtatChrono } from "@/facturation/chronoTemps";
+import { chronoArrete, secondesChrono, type EtatChrono } from "@/facturation/chronoTemps";
 import { estAClasser } from "@/messagerie/classement";
 import { EcranMails, type DemonstrationMails } from "@/messagerie/EcranMails";
 import type { InvitationLocale } from "@/messagerie/typesMails";
@@ -303,8 +303,9 @@ export function GalerieDemo() {
   >("dossier");
   const [etatConnexion, setEtatConnexion] = useState<EtatConnexion>("adresse");
   const [chronoTemps, setChronoTemps] = useState<EtatChrono>({
+    ...chronoArrete(),
     phase: "pause",
-    secondes: 12 * 60 + 4,
+    accumuleMs: (12 * 60 + 4) * 1_000,
     dossierId: "ferrand",
     libelle: "Préparation",
   });
@@ -856,7 +857,7 @@ export function GalerieDemo() {
           ongletActifId={vue === "dossier" ? dossier.id : null}
           sync={{ kind: "synchronise" }}
           chronoSecondes={
-            vue === "temps" || vue === "journee" || vue === "dossier" ? chronoTemps.secondes : undefined
+            vue === "temps" || vue === "journee" || vue === "dossier" ? secondesChrono(chronoTemps) : undefined
           }
           chronoTitre={
             vue === "temps" || vue === "journee"
@@ -899,6 +900,7 @@ export function GalerieDemo() {
               onNouveauMail={() => undefined}
               onSaisirTemps={() => undefined}
               onFacturer={() => undefined}
+              onBrouillonCree={() => undefined}
               onCalculerDelai={() => undefined}
               elementsChrono={CHRONO_DEMO}
               intercalairesSync={false}
@@ -911,6 +913,9 @@ export function GalerieDemo() {
               donnees={JOURNEE_DEMO}
               onNouveauDossier={() => undefined}
               onNouveauMail={() => undefined}
+              onOuvrirMails={() => undefined}
+              onOuvrirFacturation={() => undefined}
+              onOuvrirAgenda={() => undefined}
               onSaisirTemps={() => undefined}
             />
           ) : null}
@@ -918,13 +923,16 @@ export function GalerieDemo() {
             <Dossiers
               lignesFixes={dossiersDemo}
               agendaFixe={agendaDemo}
-              onNouveauDossier={() => undefined}
+              onOuvrirDossier={() => undefined}
+              onNouveauMailDuDossier={() => undefined}
               onNouveauMail={() => undefined}
               onSaisirTemps={() => undefined}
             />
           ) : null}
           {vue === "contacts" ? (
             <Contacts
+              onNouveauMail={() => undefined}
+              onEcrire={() => undefined}
               lignesFixes={CONTACTS_DEMO}
               liensFixes={LIENS_CONTACTS_DEMO}
               coordonneesFixes={COORDONNEES_CONTACTS_DEMO}
@@ -970,7 +978,13 @@ export function GalerieDemo() {
               instanceUrl="http://127.0.0.1:8088"
               moiId="demo-moi"
               chrono={chronoTemps}
-              onChrono={setChronoTemps}
+              onChrono={(transition) => {
+                setChronoTemps((etat) => transition(etat, Date.now()));
+              }}
+              onEnregistrerChrono={() => {
+                setChronoTemps(chronoArrete());
+                return Promise.resolve({ ok: true });
+              }}
               onFacturer={() => undefined}
               lignesFixes={tempsDemo}
             />

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import {
   LIBELLES_IDENTITE,
   identiteVide,
@@ -62,7 +63,7 @@ export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdenti
     setMessage(null);
   };
 
-  const soumettre = () => {
+  const soumettre = (formulaire: HTMLFormElement) => {
     if (horsLigne || enCours || lue === null) return;
     const trouvees = validerIdentite(saisie);
     setErreurs(trouvees);
@@ -77,6 +78,7 @@ export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdenti
       if (resultat.ok) {
         setLue(resultat.lue);
         setSaisie(resultat.lue.identite);
+        saisieEnregistree(formulaire);
         setMessage({ texte: "Identité du cabinet enregistrée.", erreur: false });
       } else {
         setMessage({ texte: resultat.message, erreur: true });
@@ -121,7 +123,7 @@ export function PanneauIdentiteCabinet({ instanceUrl, horsLigne }: PanneauIdenti
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          soumettre();
+          soumettre(event.currentTarget);
         }}
       >
         {RANGEES.map((rangee) => (

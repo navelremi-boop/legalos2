@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Deverrouillage, EtatSession } from "../lib/session/commandes.ts";
 import type { CompteSession } from "../lib/session/utilisateurCourant.ts";
+import type { ResultatEnregistrement } from "../facturation/chronometre.ts";
 import type { Operation } from "../sync/ecrituresEnCours.ts";
 import { creerControleurSession, type DependancesSession } from "./controleurSession.ts";
 
@@ -53,6 +54,11 @@ function banc(initial: EtatSession = OUVERTE) {
     operations: [] as Operation[],
     finOperations: Promise.resolve(true),
     secondesChrono: 0,
+    chronoGarde: true,
+    chronoDe: null as string | null,
+    enregistrement: (): Promise<ResultatEnregistrement> => Promise.resolve({ ok: true }),
+    chronoOublie: false,
+    saisie: false,
     memoirePerimee: false,
   };
   const agir = (nom: string, refus: string | null = null): Promise<void> => {
@@ -99,10 +105,22 @@ function banc(initial: EtatSession = OUVERTE) {
       etat.compte = compte;
     },
     oublierJeton: () => journal.push("oublierJeton"),
-    remettreChrono: () => {
-      journal.push("remettreChrono");
-      return etat.secondesChrono;
+    chargerChrono: (compte) => {
+      etat.chronoDe = compte.utilisateurId;
     },
+    enregistrerChrono: () => {
+      journal.push("enregistrerChrono");
+      return etat.enregistrement();
+    },
+    garderChrono: () => etat.chronoGarde,
+    fermerChrono: () => {
+      journal.push("fermerChrono");
+      return { secondes: etat.secondesChrono, garde: etat.chronoGarde };
+    },
+    oublierChrono: () => {
+      etat.chronoOublie = !journal.includes("recharger");
+    },
+    saisieNonEnregistree: () => etat.saisie,
     memoriserInstance: (instance) => journal.push(`memoriser ${instance}`),
     memoirePerimee: () => etat.memoirePerimee,
     recharger: () => journal.push("recharger"),
@@ -223,7 +241,7 @@ describe("panne et refus de l'instance", () => {
     await tours();
     assert.equal(session.vue().ecran, "connexion");
     assert.match(session.vue().avis ?? "", /refusé la session.*conservées/u);
-    dansLOrdre(journal, ["oublierJeton", "remettreChrono", "écran connexion", "vider (alice)", "fermerBase"]);
+    dansLOrdre(journal, ["oublierJeton", "fermerChrono", "écran connexion", "vider (alice)", "fermerBase"]);
     assert.ok(!journal.includes("effacer"));
   });
 
@@ -261,7 +279,7 @@ describe("verrou", () => {
     await fin;
     await tours();
     dansLOrdre(journal, ["verrouiller", "oublierJeton", "écran verrou", "vider (alice)", "fermerBase"]);
-    assert.ok(!journal.includes("remettreChrono"), "le chronomètre continue");
+    assert.ok(!journal.includes("fermerChrono"), "le chronomètre continue");
     assert.equal(etat.compte, null, "oublié après les dernières écritures");
   });
 
@@ -304,14 +322,14 @@ describe("verrou", () => {
     assert.ok(!journal.includes("autoriser"));
   });
 
-  it("cinquième échec : la connexion en ligne est demandée, le chronomètre remis à zéro", async () => {
+  it("cinquième échec : la connexion en ligne est demandée, le chronomètre mis en pause et gardé", async () => {
     const { session, rust, journal } = banc({ ...OUVERTE, etat: "verrouillee" });
     await session.lire();
     rust.deverrouillage = { resultat: "fermee" };
     await session.deverrouiller("x");
     assert.equal(session.vue().ecran, "connexion");
     assert.match(session.vue().avis ?? "", /Cinq essais/u);
-    assert.ok(journal.includes("remettreChrono"));
+    assert.ok(journal.includes("fermerChrono"));
   });
 
   it("verrou refusé par le trousseau : la coque part quand même et l'échec s'affiche", async () => {
@@ -340,7 +358,7 @@ describe("déconnexion", () => {
     assert.equal(session.vue().ecran, "connexion");
     assert.equal(session.vue().dialogue, null);
     assert.equal(session.vue().avis, null);
-    dansLOrdre(journal, ["fermer", "remettreChrono", "écran connexion", "fermerBase"]);
+    dansLOrdre(journal, ["fermer", "fermerChrono", "écran connexion", "fermerBase"]);
     assert.ok(!journal.includes("effacer"));
   });
 
@@ -644,14 +662,14 @@ describe("attente de la base", () => {
   });
 });
 
-describe("chronomètre perdu", () => {
-  it("fermeture subie : l'avis dit la durée ; fermeture demandée : la boîte l'a déjà dit", async () => {
+describe("chronomètre à la fermeture", () => {
+  it("fermeture subie : l'avis dit la durée conservée ; fermeture demandée : la boîte l'a déjà dit", async () => {
     const subie = banc();
     await subie.ouvrir();
     subie.etat.secondesChrono = 7_500;
     subie.rust.etat = ferme({ motif: "jeton_refuse" });
     await subie.session.lire();
-    assert.match(subie.session.vue().avis ?? "", /refusé la session.*chronomètre \(2 h 05\).*zéro/u);
+    assert.match(subie.session.vue().avis ?? "", /refusé la session.*chronomètre \(2 h 05\) est conservé/u);
 
     const demandee = banc();
     await demandee.ouvrir();
@@ -667,5 +685,150 @@ describe("chronomètre perdu", () => {
     rust.etat = ferme();
     await session.lire();
     assert.doesNotMatch(session.vue().avis ?? "", /chronomètre/u);
+  });
+
+  it("essai négatif : un temps que le poste n'a pas pu garder n'est pas dit conservé", async () => {
+    const { session, rust, etat, ouvrir } = banc();
+    await ouvrir();
+    etat.secondesChrono = 7_500;
+    etat.chronoGarde = false;
+    rust.etat = ferme();
+    await session.lire();
+    assert.match(session.vue().avis ?? "", /chronomètre \(2 h 05\) n'a pas pu être conservé/u);
+  });
+
+  it("le temps gardé est repris à l'ouverture, et dès une relance sous le verrou", async () => {
+    const ouverte = banc();
+    await ouverte.ouvrir();
+    assert.equal(ouverte.etat.chronoDe, "alice");
+    const verrouillee = banc({ ...OUVERTE, etat: "verrouillee" });
+    await verrouillee.session.lire();
+    assert.equal(verrouillee.etat.chronoDe, "alice");
+    const absente = banc(ferme());
+    await absente.session.lire();
+    assert.equal(absente.etat.chronoDe, null);
+  });
+
+  it("« Enregistrer ce temps » : écrit base ouverte, avant la fermeture de la session", async () => {
+    const { session, journal, ouvrir } = banc();
+    await ouvrir();
+    await session.demanderDeconnexion();
+    await session.confirmerDialogue(true);
+    await tours();
+    assert.equal(session.vue().ecran, "connexion");
+    dansLOrdre(journal, ["enregistrerChrono", "fermer", "fermerChrono", "écran connexion", "vider (alice)", "fermerBase"]);
+  });
+
+  it("enregistrement refusé ou impossible : la déconnexion s'arrête, le dit, et peut reprendre en gardant le temps", async () => {
+    const { session, etat, journal, ouvrir } = banc();
+    await ouvrir();
+    etat.enregistrement = () => Promise.resolve({ ok: false, message: "Aucun taux." });
+    await session.demanderDeconnexion();
+    await session.confirmerDialogue(true);
+    assert.equal(session.vue().ecran, "coque");
+    assert.match(session.vue().dialogue?.erreur ?? "", /n'a pas pu être enregistré. Aucun taux./u);
+    assert.equal(session.vue().dialogue?.enCours, false);
+    assert.ok(!journal.includes("fermer") && !journal.includes("fermerChrono"));
+    etat.enregistrement = () => Promise.reject(new Error("base"));
+    await session.confirmerDialogue(true);
+    assert.match(session.vue().dialogue?.erreur ?? "", /ne répond pas/u);
+    await session.confirmerDialogue();
+    assert.equal(session.vue().ecran, "connexion");
+  });
+
+  it("base muette pendant l'enregistrement : la boîte est rendue, jamais bloquée", async (contexte) => {
+    const { session, etat, ouvrir } = banc();
+    await ouvrir();
+    etat.enregistrement = () => new Promise(() => {});
+    await session.demanderDeconnexion();
+    contexte.mock.timers.enable({ apis: ["setTimeout"] });
+    const confirmation = session.confirmerDialogue(true);
+    contexte.mock.timers.tick(10_000);
+    await confirmation;
+    assert.equal(session.vue().dialogue?.enCours, false);
+    assert.match(session.vue().dialogue?.erreur ?? "", /ne répond pas/u);
+  });
+
+  it("session fermée pendant l'enregistrement : la fermeture forcée n'attend pas et l'emporte", async () => {
+    const { session, rust, etat, journal, ouvrir } = banc();
+    await ouvrir();
+    let finir: (resultat: ResultatEnregistrement) => void = () => {};
+    etat.enregistrement = () =>
+      new Promise((resolve) => {
+        finir = resolve;
+      });
+    await session.demanderDeconnexion();
+    const confirmation = session.confirmerDialogue(true);
+    rust.etat = ferme();
+    await session.lire();
+    assert.equal(session.vue().ecran, "connexion");
+    finir({ ok: true });
+    await confirmation;
+    assert.ok(!journal.includes("fermer"));
+    assert.equal(session.vue().dialogue, null);
+  });
+
+  it("temps que le poste ne peut pas garder : la déconnexion s'arrête et le dit", async () => {
+    const { session, etat, journal, ouvrir } = banc();
+    await ouvrir();
+    etat.chronoGarde = false;
+    await session.demanderDeconnexion();
+    await session.confirmerDialogue();
+    assert.equal(session.vue().ecran, "coque");
+    assert.match(session.vue().dialogue?.erreur ?? "", /n'a pas pu être gardé/u);
+    assert.ok(!journal.includes("fermer"));
+  });
+
+  it("effacement réussi : le temps est oublié avant le rechargement ; refusé, il reste", async () => {
+    const reussi = banc();
+    await reussi.ouvrir();
+    await reussi.session.demanderEffacement();
+    await reussi.session.confirmerDialogue();
+    dansLOrdre(reussi.journal, ["effacer", "recharger"]);
+    assert.equal(reussi.etat.chronoOublie, true);
+    const refuse = banc();
+    await refuse.ouvrir();
+    refuse.rust.effacement = () => Promise.reject("Rien n'a été effacé.");
+    await refuse.session.demanderEffacement();
+    await refuse.session.confirmerDialogue();
+    await tours();
+    assert.equal(refuse.etat.chronoOublie, false);
+  });
+});
+
+describe("saisie non enregistrée", () => {
+  it("le verrou demandé attend la confirmation ; « Rester » ne change rien ; confirmé, il se pose", async () => {
+    const { session, etat, journal, ouvrir } = banc();
+    await ouvrir();
+    etat.saisie = true;
+    await session.demanderVerrouillage();
+    assert.equal(session.vue().dialogue?.genre, "verrouillage");
+    assert.equal(session.vue().ecran, "coque");
+    session.annulerDialogue();
+    assert.equal(session.vue().dialogue, null);
+    assert.ok(!journal.includes("verrouiller"));
+    await session.demanderVerrouillage();
+    await session.confirmerDialogue();
+    assert.equal(session.vue().ecran, "verrou");
+    assert.equal(session.vue().dialogue, null);
+  });
+
+  it("essai négatif : rien à perdre, le verrou se pose sans question", async () => {
+    const { session, ouvrir } = banc();
+    await ouvrir();
+    await session.demanderVerrouillage();
+    assert.equal(session.vue().ecran, "verrou");
+    assert.equal(session.vue().dialogue, null);
+  });
+
+  it("la boîte de déconnexion le signale ; une fermeture forcée n'attend pas", async () => {
+    const { session, rust, etat, ouvrir } = banc();
+    await ouvrir();
+    etat.saisie = true;
+    await session.demanderDeconnexion();
+    assert.equal(session.vue().dialogue?.saisie, true);
+    rust.etat = ferme();
+    await session.lire();
+    assert.equal(session.vue().ecran, "connexion");
   });
 });

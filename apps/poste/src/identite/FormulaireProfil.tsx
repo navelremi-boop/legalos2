@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import {
   CIVILITES_MEMBRE,
   QUALITES_MEMBRE,
@@ -39,7 +40,7 @@ export function FormulaireProfil({ profil, horsLigne, prefixe, onEnregistrer, on
     setMessage(null);
   };
 
-  const soumettre = () => {
+  const soumettre = (formulaire: HTMLFormElement) => {
     if (horsLigne || enCours) return;
     const trouvees = validerProfil(saisie);
     setErreurs(trouvees);
@@ -51,6 +52,7 @@ export function FormulaireProfil({ profil, horsLigne, prefixe, onEnregistrer, on
     void onEnregistrer(saisie).then((resultat) => {
       setEnCours(false);
       if (resultat.ok) {
+        saisieEnregistree(formulaire);
         setMessage({ texte: "Identité enregistrée.", erreur: false });
         onEnregistre?.(resultat.profil);
       } else {
@@ -67,7 +69,7 @@ export function FormulaireProfil({ profil, horsLigne, prefixe, onEnregistrer, on
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        soumettre();
+        soumettre(event.currentTarget);
       }}
     >
       {horsLigne ? (

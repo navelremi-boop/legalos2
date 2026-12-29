@@ -96,6 +96,7 @@ export function PaletteCommandes({
       </label>
       <input
         id="palette-recherche"
+        data-rien-a-perdre
         className="champ mt-1 mb-3 w-full"
         value={requete}
         onChange={(event) => {

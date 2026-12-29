@@ -33,10 +33,11 @@ import {
 type JourneeProps = {
   onNouveauDossier: () => void;
   onNouveauMail: () => void;
+  onOuvrirMails: () => void;
   onSaisirTemps: () => void;
-  onOuvrirFacturation?: () => void;
+  onOuvrirFacturation: () => void;
   /** `null` : aujourd'hui ; sinon la fiche d'un élément, ou la liste des échéances. */
-  onOuvrirAgenda?: (ouverture: OuvertureAgenda | null) => void;
+  onOuvrirAgenda: (ouverture: OuvertureAgenda | null) => void;
   /** Jeu figé (galerie, tests). Sans cela, les quatre sections viennent de la base locale. */
   donnees?: DonneesJournee;
   instanceUrl?: string;
@@ -273,6 +274,15 @@ function Section({
   );
 }
 
+function ErreurSection({ texte }: { texte: string }) {
+  if (texte === "") return null;
+  return (
+    <p className="message-erreur mb-2" role="alert">
+      {fr(texte)}
+    </p>
+  );
+}
+
 /** Titre et détail d'une ligne ; celle d'un élément d'agenda ouvre sa fiche. */
 function CorpsLigne({
   ligne,
@@ -413,6 +423,7 @@ async function lireReste(): Promise<Reste> {
 export function Journee({
   onNouveauDossier,
   onNouveauMail,
+  onOuvrirMails,
   onSaisirTemps,
   onOuvrirFacturation,
   onOuvrirAgenda,
@@ -454,6 +465,7 @@ export function Journee({
   const fige = fixe !== null;
   const charge = fige || (agenda !== undefined && reste !== null);
   const [erreurTache, setErreurTache] = useState("");
+  const [erreurClassement, setErreurClassement] = useState("");
   const [choixOuvert, setChoixOuvert] = useState<string | null>(null);
   const dossiersChoix = fixe
     ? [
@@ -471,7 +483,7 @@ export function Journee({
   }
 
   function ouvrirElement(id: string, jour: string | null) {
-    onOuvrirAgenda?.({ id, jour });
+    onOuvrirAgenda({ id, jour });
   }
 
   useEffect(() => {
@@ -492,7 +504,12 @@ export function Journee({
 
   function classer(messageId: string, dossierId: string) {
     if (!instanceUrl || messageId === "" || dossierId === "") return;
-    void classerMessage(instanceUrl, messageId, dossierId).then(() => {
+    setErreurClassement("");
+    void classerMessage(instanceUrl, messageId, dossierId).then((resultat) => {
+      if (!resultat.ok) {
+        setErreurClassement(`Classement impossible. ${resultat.message}`);
+        return;
+      }
       setReste((actuel) =>
         actuel?.mails ? { ...actuel, mails: actuel.mails.filter((ligne) => ligne.id !== messageId) } : actuel,
       );
@@ -553,18 +570,12 @@ export function Journee({
             vide="Aucune audience ni rendez-vous aujourd'hui."
             lien="Ouvrir l'agenda"
             onLien={() => {
-              onOuvrirAgenda?.(null);
+              onOuvrirAgenda(null);
             }}
             onBasculerTache={basculerTache}
             onOuvrirElement={ouvrirElement}
             echec={agenda === null ? { texte: "Agenda non lu", onReessayer: relireAgenda } : undefined}
-            annonce={
-              erreurTache === "" ? null : (
-                <p className="message-erreur mb-2" role="alert">
-                  {fr(erreurTache)}
-                </p>
-              )
-            }
+            annonce={<ErreurSection texte={erreurTache} />}
           />
           <Section
             id="delais"
@@ -573,13 +584,13 @@ export function Journee({
             vide="Aucun délai à surveiller pour le moment."
             lien="Voir tous les délais"
             onLien={() => {
-              onOuvrirAgenda?.("echeances");
+              onOuvrirAgenda("echeances");
             }}
             onOuvrirElement={ouvrirElement}
             echec={agenda === null ? { texte: "Échéances non lues", onReessayer: relireAgenda } : undefined}
             autres={autresDelais}
             onAutres={() => {
-              onOuvrirAgenda?.("echeances");
+              onOuvrirAgenda("echeances");
             }}
           />
           <Section
@@ -588,8 +599,9 @@ export function Journee({
             lignes={mails}
             vide="Aucun mail en attente de classement."
             lien="Ouvrir les mails"
-            onLien={onNouveauMail}
+            onLien={onOuvrirMails}
             onClasser={classer}
+            annonce={<ErreurSection texte={erreurClassement} />}
             echec={!fige && reste?.mails === null ? { texte: "Mails à classer non lus", onReessayer: relireReste } : undefined}
             dossiersChoix={dossiersChoix}
             choixOuvert={choixOuvert}
@@ -619,7 +631,7 @@ export function Journee({
                 <button
                   type="button"
                   className="font-bold text-encre"
-                  onClick={onOuvrirFacturation ?? onSaisirTemps}
+                  onClick={onOuvrirFacturation}
                 >
                   {fr("Ce qui reste à facturer")}
                 </button>

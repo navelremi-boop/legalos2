@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import {
   htHorsTempsCentimes,
   htRemiseCentimes,
@@ -17,6 +18,7 @@ import {
   supprimerDiligenceEnLigne,
 } from "@/diligences/ecrireDiligence";
 import { parserDateDiligence, parserDureeMinutes, formaterDuree } from "@/diligences/saisie";
+import { LectureEnEchec } from "@/coque/LectureEnEchec";
 import { formatDateCourte, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
@@ -59,7 +61,9 @@ type UtilisateurRow = { id: string; prenom: string; nom: string };
 type Props = {
   dossierId: string;
   onSaisirTemps: () => void;
-  onPreparerFacture: () => void;
+  /** Demande d'ouvrir la préparation de facture (« Facturer » du dossier), traitée une fois ; `null` : aucune. */
+  preparation: object | null;
+  onBrouillonCree: () => void;
 };
 
 function natureCategorie(categorie: string): LigneRegroupement["nature"] {
@@ -76,10 +80,14 @@ function initiales(u: UtilisateurRow | undefined): string {
   return (n || p || "?").slice(0, 2).toUpperCase();
 }
 
-export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFacture }: Props) {
+export function IntercalaireDiligences({ dossierId, onSaisirTemps, preparation, onBrouillonCree }: Props) {
   const [filtre, setFiltre] = useState<Filtre>("a_facturer");
   const [types, setTypes] = useState<TypeRow[]>([]);
-  const [lignes, setLignes] = useState<DiligenceRow[]>([]);
+  /** `undefined` : pas encore lues ; `null` : lecture en échec. */
+  const [lignesLues, setLignesLues] = useState<DiligenceRow[] | null | undefined>(undefined);
+  const lignes = useMemo(() => lignesLues ?? [], [lignesLues]);
+  const [tour, setTour] = useState(0);
+  const [preparationTraitee, setPreparationTraitee] = useState<object | null>(null);
   const [utilisateurs, setUtilisateurs] = useState<UtilisateurRow[]>([]);
   const [tauxTvaBp, setTauxTvaBp] = useState(2_000);
   const [selection, setSelection] = useState<Set<string>>(new Set());
@@ -148,7 +156,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
         .then(({ t, d, u, client, mails, alerte }) => {
           if (stop) return;
           setTypes(t);
-          setLignes(d);
+          setLignesLues(d);
           setUtilisateurs(u);
           setClientLibelle(client);
           setAlerteConvention(alerte);
@@ -172,7 +180,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
         .catch(() => {
           if (stop) return;
           setTypes([]);
-          setLignes([]);
+          setLignesLues(null);
           setAlerteConvention(false);
         });
     };
@@ -182,7 +190,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
       stop = true;
       window.clearInterval(timer);
     };
-  }, [dossierId]);
+  }, [dossierId, tour]);
 
   const typesParId = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
 
@@ -237,7 +245,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     return { libres, reservees, parFacture };
   }, [visibles]);
 
-  async function ajouter() {
+  async function ajouter(formulaire: HTMLFormElement) {
     setMessage(null);
     const date = parserDateDiligence(dateTexte);
     if (!date.ok) {
@@ -296,6 +304,14 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
     setQuantiteTexte("");
     setDescription("");
     setDateTexte("aujourd'hui");
+    saisieEnregistree(formulaire);
+  }
+
+  /** Ces actions rendent leurs refus en phrases ; reste l'écriture sur le poste, qui peut échouer. */
+  function lancer(action: Promise<void>) {
+    action.catch(() => {
+      setMessage(fr("L'opération n'a pas pu être enregistrée sur ce poste."));
+    });
   }
 
   function basculerSelection(id: string, etat: string) {
@@ -366,13 +382,19 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
 
   function ouvrirPanneauBrouillon(ids: string[]) {
     if (ids.length === 0) {
-      setMessage(fr("Aucune diligence libre et facturable à facturer."));
+      setMessage(fr("Rien à facturer : aucune diligence libre et facturable dans ce dossier."));
       return;
     }
     setMessage(null);
     setPanneauIds(ids);
     setReleveDetaille(true);
     setAfficherReleve(false);
+  }
+
+  const aFacturer = lignes.filter((l) => l.etat === "libre" && l.facturable === 1).map((l) => l.id);
+  if (preparation !== null && preparation !== preparationTraitee && lignesLues) {
+    setPreparationTraitee(preparation);
+    ouvrirPanneauBrouillon(aFacturer);
   }
 
   async function creerBrouillonDepuisPanneau() {
@@ -398,7 +420,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
         `Brouillon préparé : ${String(r.diligencesReservees)} diligence(s) réservée(s).${ecartes}`,
       ),
     );
-    onPreparerFacture();
+    onBrouillonCree();
   }
 
   const panneauLignes = useMemo(() => {
@@ -446,6 +468,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
           {libre ? (
             <input
               type="checkbox"
+              data-rien-a-perdre
               checked={selection.has(l.id)}
               data-testid={`diligences-coche-${l.id}`}
               onChange={() => {
@@ -461,14 +484,17 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
         <td>
           <input
             className="champ"
+            data-rien-a-perdre
             defaultValue={l.description}
             disabled={!libre}
             aria-label={fr("Description")}
             onBlur={(e) => {
               if (!libre || e.target.value === l.description) return;
-              void modifierDiligenceLocale(l.id, { description: e.target.value }).then((r) => {
-                if (!r.ok) setMessage(r.message);
-              });
+              lancer(
+                modifierDiligenceLocale(l.id, { description: e.target.value }).then((r) => {
+                  if (!r.ok) setMessage(r.message);
+                }),
+              );
             }}
           />
         </td>
@@ -547,7 +573,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
         data-testid="diligences-saisie"
         onSubmit={(e) => {
           e.preventDefault();
-          void ajouter();
+          lancer(ajouter(e.currentTarget));
         }}
       >
         <label className="etiquette-champ flex flex-col gap-1">
@@ -620,6 +646,14 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
         </p>
       ) : null}
 
+      {lignesLues === null ? (
+        <LectureEnEchec
+          texte="Diligences non lues"
+          onReessayer={() => {
+            setTour((n) => n + 1);
+          }}
+        />
+      ) : null}
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full text-left text-[length:var(--font-size-dense)]">
           <thead>
@@ -652,7 +686,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                           className="bouton"
                           data-testid={`diligences-proposition-ajouter-${p.id}`}
                           onClick={() => {
-                            void (async () => {
+                            lancer((async () => {
                               const typeTemps = types.find((x) => x.code === "temps_passe");
                               if (!typeTemps) {
                                 setMessage(fr("Type temps passé introuvable."));
@@ -674,7 +708,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                               }
                               setPropositionsIgnorees((prev) => new Set(prev).add(p.id));
                               setMessage(fr("Diligence ajoutée d'après le mail."));
-                            })();
+                            })());
                           }}
                         >
                           {fr("Ajouter")}
@@ -710,7 +744,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               </tr>,
               ...rows.map(renderLigne),
             ])}
-            {visibles.length === 0 ? (
+            {lignesLues && visibles.length === 0 ? (
               <tr>
                 <td colSpan={9} className="etat-vide py-6">
                   {fr("Aucune diligence dans ce filtre.")}
@@ -747,7 +781,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton"
               data-testid="diligences-deplacer"
               onClick={() => {
-                void ouvrirDeplacer();
+                lancer(ouvrirDeplacer());
               }}
             >
               {fr("Déplacer")}
@@ -757,7 +791,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton"
               data-testid="diligences-non-facturable"
               onClick={() => {
-                void basculerFacturable(false);
+                lancer(basculerFacturable(false));
               }}
             >
               {fr("Non facturable")}
@@ -767,7 +801,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton"
               data-testid="diligences-rendre-facturable"
               onClick={() => {
-                void basculerFacturable(true);
+                lancer(basculerFacturable(true));
               }}
             >
               {fr("Rendre facturable")}
@@ -777,7 +811,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton"
               data-testid="diligences-supprimer"
               onClick={() => {
-                void supprimerSelection();
+                lancer(supprimerSelection());
               }}
             >
               {fr("Supprimer")}
@@ -796,9 +830,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
               className="bouton bouton--prim"
               data-testid="diligences-preparer-facture"
               onClick={() => {
-                ouvrirPanneauBrouillon(
-                  lignes.filter((l) => l.etat === "libre" && l.facturable === 1).map((l) => l.id),
-                );
+                ouvrirPanneauBrouillon(aFacturer);
               }}
             >
               {fr("Préparer une facture")}
@@ -886,6 +918,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
             <label className="mb-2 flex items-start gap-2 text-[length:var(--font-size-dense)]">
               <input
                 type="checkbox"
+                data-rien-a-perdre
                 checked={releveDetaille}
                 data-testid="diligences-releve-detaille"
                 onChange={(e) => {
@@ -956,7 +989,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                 className="bouton bouton--prim"
                 data-testid="diligences-creer-brouillon"
                 onClick={() => {
-                  void creerBrouillonDepuisPanneau();
+                  lancer(creerBrouillonDepuisPanneau());
                 }}
               >
                 {fr("Créer le brouillon")}
@@ -1000,7 +1033,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
                   className="bouton w-full justify-start text-left"
                   data-testid={`diligences-deplacer-vers-${d.id}`}
                   onClick={() => {
-                    void confirmerDeplacer(d.id);
+                    lancer(confirmerDeplacer(d.id));
                   }}
                 >
                   {d.reference
@@ -1032,17 +1065,6 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, onPreparerFac
       ) : null}
     </div>
   );
-}
-
-/** Compteur intercalaire : diligences libres et facturables. */
-export async function compterDiligencesAFacturer(dossierId: string): Promise<number> {
-  const db = await getPowerSyncDatabase();
-  const rows = await db.getAll<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM diligences
-     WHERE dossier_id = ? AND etat = 'libre' AND facturable = 1`,
-    [dossierId],
-  );
-  return rows[0]?.n ?? 0;
 }
 
 /** Montant local provisoire (miroir API) — exporté pour les tests. */

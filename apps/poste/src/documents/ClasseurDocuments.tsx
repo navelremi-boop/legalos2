@@ -392,6 +392,13 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     setErreurSaisie("");
   }
 
+  /** Les refus reviennent en phrases ; reste l'écriture sur le poste, qui peut échouer. */
+  function lancer(commande: Promise<void>) {
+    commande.catch(() => {
+      setMessage(fr("L'opération n'a pas pu être enregistrée sur ce poste."));
+    });
+  }
+
   async function validerEdition(ok: boolean) {
     if (edition === null) return;
     if (!ok) {
@@ -667,7 +674,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
     glisseInterneRef.current = null;
     setGlisseInterne(null);
     if (source !== null) {
-      void executerDeplacementRef.current(source, parentCible);
+      lancer(executerDeplacementRef.current(source, parentCible));
       return;
     }
     if (event.dataTransfer.files.length > 0) {
@@ -777,16 +784,18 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
       const coupe = pressePapierRef.current;
       if (coupe !== null && sel.kind !== "corbeille") {
         event.preventDefault();
-        void executerDeplacementRef.current(coupe, parentContenuRef.current).then(() => {
-          pressePapierRef.current = null;
-          setPressePapier(null);
-        });
+        lancer(
+          executerDeplacementRef.current(coupe, parentContenuRef.current).then(() => {
+            pressePapierRef.current = null;
+            setPressePapier(null);
+          }),
+        );
       }
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      void supprimerSelection();
+      lancer(supprimerSelection());
     }
   }
 
@@ -885,14 +894,14 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        void validerEdition(true);
+                        lancer(validerEdition(true));
                       } else if (e.key === "Escape") {
                         e.preventDefault();
-                        void validerEdition(false);
+                        lancer(validerEdition(false));
                       }
                     }}
                     onBlur={() => {
-                      void validerEdition(true);
+                      lancer(validerEdition(true));
                     }}
                   />
                 ) : (
@@ -942,14 +951,14 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    void validerEdition(true);
+                    lancer(validerEdition(true));
                   } else if (e.key === "Escape") {
                     e.preventDefault();
-                    void validerEdition(false);
+                    lancer(validerEdition(false));
                   }
                 }}
                 onBlur={() => {
-                  void validerEdition(true);
+                  lancer(validerEdition(true));
                 }}
               />
             </div>
@@ -1286,14 +1295,14 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                                     e.stopPropagation();
                                     if (e.key === "Enter") {
                                       e.preventDefault();
-                                      void validerEdition(true);
+                                      lancer(validerEdition(true));
                                     } else if (e.key === "Escape") {
                                       e.preventDefault();
-                                      void validerEdition(false);
+                                      lancer(validerEdition(false));
                                     }
                                   }}
                                   onBlur={() => {
-                                    void validerEdition(true);
+                                    lancer(validerEdition(true));
                                   }}
                                 />
                                 {erreurSaisie !== "" ? (
@@ -1319,7 +1328,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                               className="classeur-btn"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void restaurer("repertoire", ligne.repertoire.id);
+                                lancer(restaurer("repertoire", ligne.repertoire.id));
                               }}
                             >
                               {fr("Restaurer")}
@@ -1395,16 +1404,16 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                                   setSaisie(e.target.value);
                                 }}
                                 onBlur={() => {
-                                  void validerEdition(true);
+                                  lancer(validerEdition(true));
                                 }}
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter") {
                                     e.preventDefault();
-                                    void validerEdition(true);
+                                    lancer(validerEdition(true));
                                   }
                                   if (e.key === "Escape") {
                                     e.preventDefault();
-                                    void validerEdition(false);
+                                    lancer(validerEdition(false));
                                   }
                                 }}
                               />
@@ -1445,7 +1454,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                             className="classeur-btn"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void restaurer("document", doc.id);
+                              lancer(restaurer("document", doc.id));
                             }}
                           >
                             {fr("Restaurer")}

@@ -40,3 +40,10 @@ export function creerAnnonces(): Annonces {
 }
 
 export const annoncesDuPoste = creerAnnonces();
+
+/** Écriture demandée par l'utilisateur dans un écran qui n'a pas de place pour en rendre compte : son échec s'annonce. */
+export function annoncerEchec(ecriture: Promise<unknown>, phrase: string, annonces: Pick<Annonces, "ajouter"> = annoncesDuPoste): void {
+  ecriture.catch(() => {
+    annonces.ajouter(phrase);
+  });
+}

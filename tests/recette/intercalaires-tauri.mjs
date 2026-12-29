@@ -369,24 +369,17 @@ async function main() {
     );
     ok("intercalaire synchronisé (serveur)");
 
-    await evaluate(a.send, `document.querySelector("[data-testid=intercalaire-rattacher-note]")?.click()`);
-    await attendreSql(
-      `SELECT COUNT(*) FROM intercalaire_elements WHERE intercalaire_id = '${intercalaireId}' AND type_element = 'note'`,
-      (v) => Number(v) >= 1,
-    );
-    ok("note rattachée (classement supplémentaire)");
-
     const pieceId = await deposerPiece(jeton, dossierId);
-    const lienId = randomUUID();
-    await apiJson(`/intercalaires/${intercalaireId}/elements`, jeton, "POST", {
-      id: lienId,
-      idempotence_cle: `inter-lien-${marque}`,
-      type_element: "piece",
-      element_id: pieceId,
-    });
+    await cliquer(a.send, "[data-testid=intercalaire-ajouter-element]");
+    await cliquer(a.send, `[data-testid=choix-element][data-element-id="${pieceId}"] button`, { delaiMs: 90_000 });
+    await attendreSql(
+      `SELECT COUNT(*) FROM intercalaire_elements WHERE intercalaire_id = '${intercalaireId}' AND type_element = 'piece' AND element_id = '${pieceId}'`,
+      (v) => Number(v) === 1,
+    );
+    await cliquer(a.send, "[data-testid=panneau-elements-chrono] [data-fermer]");
     const pieceAvant = await sqlServeur(`SELECT COUNT(*) FROM documents WHERE id = '${pieceId}'`);
     if (pieceAvant !== "1") fail("pièce absente avant retrait");
-    ok("pièce rattachée ; document métier présent");
+    ok("pièce choisie et rattachée à l'écran (classement supplémentaire) ; document métier présent");
     const debutPieceA = Date.now();
     let pieceSurA = 0;
     while (Date.now() - debutPieceA < 90_000) {

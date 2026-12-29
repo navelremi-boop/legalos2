@@ -29,11 +29,13 @@ import {
   sousTitreEcran,
   type DossierClassement,
 } from "@/messagerie/classement";
+import type { Destinataire } from "@/messagerie/adressesRedaction";
 import { composerDepartServeur } from "@/messagerie/apiBrouillons";
 import { appliquerDepartServeur, champsEcrits, etatDeDepart, etatDepuisLigne, type ChampsEcrits, type DepartServeur, type EtatRedaction } from "@/messagerie/etatRedaction";
 import { brouillonsVersMails } from "@/messagerie/listeBrouillons";
 import { lirePiecesBrouillon, type PieceBrouillon } from "@/messagerie/piecesRedaction";
 import type { GenreRedaction, MessageCite } from "@/messagerie/citation";
+import { objetDuDossier, type DemandeRedaction } from "@/messagerie/redactionDemandee";
 import { VoletRedaction } from "@/messagerie/VoletRedaction";
 import { lireDonneesMails, lireTexteStocke, type DonneesMails } from "@/messagerie/donneesMails";
 import { lireSanteMessagerie } from "@/messagerie/apiSanteMessagerie";
@@ -78,19 +80,18 @@ import { getPowerSyncDatabase } from "@/sync/database";
 export type { DemonstrationMails, MailLocal } from "@/messagerie/typesMails";
 export type { DemandeComposition, GenreComposition } from "@/messagerie/LectureMail";
 
+/** `mail` : en-tête Message-ID d'un mail à montrer (lien « Ouvrir le mail » de l'Agenda), dans sa boîte et son dossier. */
+export type OuvertureMails = { genre: "mail"; messageId: string } | { genre: "redaction"; redaction: DemandeRedaction };
+
 type EcranMailsProps = {
   instanceUrl: string;
   /** Prévenu quand une rédaction s'ouvre (nouveau mail, réponse, réponse à tous, transfert) ; l'écran ouvre la rédaction lui-même. */
   onComposer?: (demande: DemandeComposition) => void;
-  onSaisirTemps?: () => void;
-  /** Ouvre le dossier où le mail est classé. Sans lui, le bouton « Ouvrir le dossier » n'est pas proposé. */
-  onOuvrirDossier?: (id: string, nom: string, chemise: string, reference?: string | null) => void;
-  /**
-   * En-tête Message-ID d'un mail à ouvrir (lien « Ouvrir le mail » de l'Agenda) : l'écran choisit la boîte et le dossier
-   * de ce mail, le sélectionne, puis prévient par `onMessageOuvert`.
-   */
-  ouvrirMessageId?: string | null;
-  onMessageOuvert?: () => void;
+  onSaisirTemps: () => void;
+  /** Ouvre le dossier où le mail est classé. */
+  onOuvrirDossier: (id: string, nom: string, chemise: string, reference?: string | null) => void;
+  /** Ce qu'un autre écran demande de montrer ; `null` : la boîte. Traité une fois par demande. */
+  ouverture?: OuvertureMails | null;
   /** Galerie seulement : pas d'appel PowerSync. */
   demonstration?: DemonstrationMails;
 };
@@ -109,6 +110,7 @@ type Composition = {
   /** Vrai pour un message qui s'ouvre, faux pour un brouillon repris : la signature n'entre qu'à l'ouverture. */
   signatureActive: boolean;
   compteConnu: string | null;
+  adressesProposees: readonly Destinataire[];
 };
 
 const GENRES_API: Record<GenreComposition, GenreRedaction> = {
@@ -145,11 +147,12 @@ export function EcranMails({
   onComposer,
   onSaisirTemps,
   onOuvrirDossier,
-  ouvrirMessageId = null,
-  onMessageOuvert,
+  ouverture = null,
   demonstration,
 }: EcranMailsProps) {
   const [donneesSync, setDonneesSync] = useState<DonneesMails>(DONNEES_VIDES);
+  /** Base locale lue une première fois : une rédaction demandée peut s'ouvrir, avec la référence de son dossier. */
+  const [baseLue, setBaseLue] = useState(false);
   /** Identifiants refusés, lus sur `GET /messagerie/sante` : ça ne descend pas par la synchronisation. */
   const [comptesRefuses, setComptesRefuses] = useState<ReadonlySet<string>>(() => new Set());
   const [fileSync, setFileSync] = useState<LigneEnvoi[]>([]);
@@ -210,9 +213,11 @@ export function EcranMails({
           if (stop) return;
           setDonneesSync((actuelles) => (memeDonnees(actuelles, lues) ? actuelles : lues));
           setMaintenantSync(new Date());
+          setBaseLue(true);
         })
         .catch(() => {
-          if (!stop) setDonneesSync(DONNEES_VIDES);
+          if (stop) return;
+          setDonneesSync(DONNEES_VIDES);
         });
     };
     tick();
@@ -295,24 +300,21 @@ export function EcranMails({
 
   const monId = identifiantUtilisateur(donnees.comptes);
 
-  // Ouverture demandée depuis l'Agenda : le mail se trouve par son Message-ID dans la base locale. L'état local
-  // s'ajuste pendant le rendu (une seule fois par demande) ; l'écran parent est prévenu ensuite.
-  const [ouvertPour, setOuvertPour] = useState<string | null>(null);
+  // Mail demandé par l'Agenda : il se trouve par son Message-ID dans la base locale. L'état local s'ajuste pendant le
+  // rendu, une seule fois par demande.
+  const [ouvertPour, setOuvertPour] = useState<OuvertureMails | null>(null);
   const cibleOuverture =
-    ouvrirMessageId === null || ouvrirMessageId === "" || enDemo
-      ? undefined
-      : donnees.mails.find((mail) => mail.message_id === ouvrirMessageId);
-  if (cibleOuverture !== undefined && ouvrirMessageId !== ouvertPour) {
+    ouverture?.genre === "mail" && ouverture !== ouvertPour
+      ? donnees.mails.find((mail) => mail.message_id === ouverture.messageId)
+      : undefined;
+  if (cibleOuverture !== undefined) {
     const boite = boiteDuMessage(cibleOuverture, monId);
-    setOuvertPour(ouvrirMessageId);
+    setOuvertPour(ouverture);
     if (boite !== null) {
       setVueChoisie({ genre: "dossier", boite, dossier: dossierImap(cibleOuverture.dossier_imap).cle });
     }
     setSelection(cibleOuverture.id);
   }
-  useEffect(() => {
-    if (ouvrirMessageId !== null && ouvrirMessageId === ouvertPour) onMessageOuvert?.();
-  }, [ouvrirMessageId, ouvertPour, onMessageOuvert]);
 
   // Les brouillons de la base locale sont des lignes du dossier Brouillons de l'utilisateur.
   const mailsTous = useMemo(
@@ -509,7 +511,7 @@ export function EcranMails({
   );
 
   const demarrerComposition = useCallback(
-    async (demande: DemandeComposition) => {
+    async (demande: DemandeComposition, redaction?: DemandeRedaction) => {
       const genre = GENRES_API[demande.genre];
       const mail = demande.messageId === undefined ? undefined : mailsTous.find((m) => m.id === demande.messageId);
       if (genre !== "nouveau" && mail === undefined) return;
@@ -543,8 +545,12 @@ export function EcranMails({
         genre,
         message,
         adressesPropres: adressesDuCabinet,
-        dossierId: dossierClasse,
+        dossierId: redaction?.dossierId ?? dossierClasse,
       });
+      if (redaction !== undefined) {
+        const dossier = donnees.dossiers.find((candidat) => candidat.id === redaction.dossierId);
+        etat = { ...etat, a: redaction.a, objet: objetDuDossier(dossier?.reference) };
+      }
       if (serveur !== null && (genre === "reponse" || genre === "reponse_a_tous")) {
         etat = appliquerDepartServeur(etat, serveur);
       }
@@ -565,10 +571,19 @@ export function EcranMails({
           // Message neuf : null, le compte de départ est dans l'état (choisir la boîte du cabinet le remet à null et la
           // signature doit alors être celle du cabinet, pas celle du compte par défaut).
           (mail === undefined ? null : compteNominatifDuMessage(mail, donnees.comptes, monId)),
+        adressesProposees: redaction?.autresAdresses ?? [],
       });
     },
-    [adressesDuCabinet, classesLocal, donnees.comptes, enDemo, instanceUrl, mailsTous, monId, texteDuMessage, vue],
+    [adressesDuCabinet, classesLocal, donnees.comptes, donnees.dossiers, enDemo, instanceUrl, mailsTous, monId, texteDuMessage, vue],
   );
+
+  // Rédaction demandée par un autre écran : elle attend les comptes et les dossiers du poste, puis s'ouvre une fois.
+  const redactionTraitee = useRef<DemandeRedaction | null>(null);
+  useEffect(() => {
+    if (ouverture?.genre !== "redaction" || !baseLue || redactionTraitee.current === ouverture.redaction) return;
+    redactionTraitee.current = ouverture.redaction;
+    void demarrerComposition({ genre: "nouveau" }, ouverture.redaction);
+  }, [ouverture, baseLue, demarrerComposition]);
 
   const ouvrirBrouillon = useCallback(
     (id: string) => {
@@ -585,6 +600,7 @@ export function EcranMails({
         piecesInitiales: lirePiecesBrouillon(ligne.pieces_texte),
         signatureActive: false,
         compteConnu: null,
+        adressesProposees: [],
       });
     },
     [donnees.brouillons, donnees.mails],
@@ -681,12 +697,10 @@ export function EcranMails({
     {
       id: "saisir-temps",
       label: "Saisir du temps",
-      onClick: () => {
-        onSaisirTemps?.();
-      },
+      onClick: onSaisirTemps,
     },
   ];
-  if (onOuvrirDossier !== undefined && dossierDuChoisi !== undefined) {
+  if (dossierDuChoisi !== undefined) {
     const ouvrir = dossierDuChoisi;
     actions.push({
       id: "ouvrir-dossier",
@@ -765,6 +779,7 @@ export function EcranMails({
                 piecesInitiales={composition.piecesInitiales}
                 signatureActive={composition.signatureActive}
                 compteConnu={composition.compteConnu}
+                adressesProposees={composition.adressesProposees}
                 comptesEnvoi={comptesPourEnvoi}
                 mails={donnees.mails}
                 adressesPropres={adressesDuCabinet}

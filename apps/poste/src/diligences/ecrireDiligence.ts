@@ -5,9 +5,8 @@ import {
   type ResultatSaisieDiligence,
   type SaisieDiligence,
 } from "@/diligences/enregistrerDiligence";
-import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
 import { loadInstanceUrl } from "@/lib/session/storage";
+import { appeler, type ResultatApi } from "@/messagerie/appelApi";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 export { enregistrerDiligence };
@@ -97,15 +96,15 @@ export type ResultatPreparerFacture =
     }
   | { ok: false; message: string };
 
-async function messageErreurHttp(reponse: Response, repli: string): Promise<string> {
-  let message = await reponse.text();
-  try {
-    const corps = JSON.parse(message) as { message?: string };
-    if (corps.message) message = corps.message;
-  } catch {
-    /* texte brut */
-  }
-  return message.slice(0, 400) || repli;
+/** Appel de l'instance : session expirée, refus et réseau coupé reviennent en phrases, jamais en exception. */
+async function enLigne(methode: "POST" | "DELETE", chemin: string, corps?: unknown): Promise<ResultatApi<unknown>> {
+  const instanceUrl = loadInstanceUrl();
+  if (instanceUrl === null) return { ok: false, statut: 0, message: "Cette action demande une connexion à l'instance." };
+  return appeler(instanceUrl, methode, chemin, {
+    ...(corps === undefined ? {} : { corps: JSON.stringify(corps), typeContenu: "application/json" }),
+    delaiMs: 30_000,
+    lire: (json) => json,
+  });
 }
 
 /** Prépare un brouillon de facture en ligne à partir des diligences libres facturables. */
@@ -114,35 +113,15 @@ export async function preparerFactureEnLigne(entree: {
   diligenceIds?: string[];
   releveDetaille?: boolean;
 }): Promise<ResultatPreparerFacture> {
-  const instanceUrl = loadInstanceUrl();
-  if (instanceUrl === null) {
-    return { ok: false, message: "Préparer une facture demande une connexion à l'instance." };
-  }
-  const jeton = await assurerJetonAcces();
-  if (jeton === null) {
-    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
-  }
-  const reponse = await fetch(apiUrl(instanceUrl, "/diligences/preparer-facture"), {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${jeton}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      id: crypto.randomUUID(),
-      dossier_id: entree.dossierId,
-      idempotence_cle: crypto.randomUUID(),
-      diligence_ids: entree.diligenceIds,
-      releve_detaille: entree.releveDetaille ?? false,
-    }),
+  const resultat = await enLigne("POST", "/diligences/preparer-facture", {
+    id: crypto.randomUUID(),
+    dossier_id: entree.dossierId,
+    idempotence_cle: crypto.randomUUID(),
+    diligence_ids: entree.diligenceIds,
+    releve_detaille: entree.releveDetaille ?? false,
   });
-  if (!reponse.ok) {
-    return {
-      ok: false,
-      message: await messageErreurHttp(reponse, "Préparation de la facture refusée."),
-    };
-  }
-  const corps = (await reponse.json()) as {
+  if (!resultat.ok) return resultat;
+  const valeur = resultat.valeur as {
     facture_id: string;
     diligences_reservees: number;
     non_facturables_ecartees: number;
@@ -152,12 +131,12 @@ export async function preparerFactureEnLigne(entree: {
   };
   return {
     ok: true,
-    factureId: corps.facture_id,
-    diligencesReservees: corps.diligences_reservees,
-    nonFacturablesEcartees: corps.non_facturables_ecartees,
-    montantHtCentimes: corps.montant_ht_centimes,
-    montantTvaCentimes: corps.montant_tva_centimes,
-    montantTtcCentimes: corps.montant_ttc_centimes,
+    factureId: valeur.facture_id,
+    diligencesReservees: valeur.diligences_reservees,
+    nonFacturablesEcartees: valeur.non_facturables_ecartees,
+    montantHtCentimes: valeur.montant_ht_centimes,
+    montantTvaCentimes: valeur.montant_tva_centimes,
+    montantTtcCentimes: valeur.montant_ttc_centimes,
   };
 }
 
@@ -167,24 +146,8 @@ export type ResultatActionDiligence = { ok: true } | { ok: false; message: strin
 export async function supprimerDiligenceEnLigne(
   diligenceId: string,
 ): Promise<ResultatActionDiligence> {
-  const instanceUrl = loadInstanceUrl();
-  if (instanceUrl === null) {
-    return { ok: false, message: "Supprimer une diligence demande une connexion à l'instance." };
-  }
-  const jeton = await assurerJetonAcces();
-  if (jeton === null) {
-    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
-  }
-  const reponse = await fetch(apiUrl(instanceUrl, `/diligences/${diligenceId}`), {
-    method: "DELETE",
-    headers: { authorization: `Bearer ${jeton}` },
-  });
-  if (!reponse.ok) {
-    return {
-      ok: false,
-      message: await messageErreurHttp(reponse, "Suppression refusée."),
-    };
-  }
+  const resultat = await enLigne("DELETE", `/diligences/${diligenceId}`);
+  if (!resultat.ok) return resultat;
   const database = await getPowerSyncDatabase();
   await database.execute("DELETE FROM diligences WHERE id = ? AND etat = 'libre'", [diligenceId]);
   return { ok: true };
@@ -196,54 +159,30 @@ export async function deplacerDiligenceEnLigne(entree: {
   dossierCibleId: string;
   baseRevision: number;
 }): Promise<ResultatActionDiligence> {
-  const instanceUrl = loadInstanceUrl();
-  if (instanceUrl === null) {
-    return { ok: false, message: "Déplacer une diligence demande une connexion à l'instance." };
-  }
-  const jeton = await assurerJetonAcces();
-  if (jeton === null) {
-    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
-  }
-  const reponse = await fetch(
-    apiUrl(instanceUrl, `/diligences/${entree.diligenceId}/deplacer`),
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${jeton}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        dossier_cible_id: entree.dossierCibleId,
-        base_revision: entree.baseRevision,
-        idempotence_cle: crypto.randomUUID(),
-      }),
-    },
-  );
-  if (!reponse.ok) {
-    return {
-      ok: false,
-      message: await messageErreurHttp(reponse, "Déplacement refusé."),
-    };
-  }
-  const corps = (await reponse.json()) as {
+  const resultat = await enLigne("POST", `/diligences/${entree.diligenceId}/deplacer`, {
+    dossier_cible_id: entree.dossierCibleId,
+    base_revision: entree.baseRevision,
+    idempotence_cle: crypto.randomUUID(),
+  });
+  if (!resultat.ok) return resultat;
+  const valeur = resultat.valeur as {
     dossier_id: string;
     prix_unitaire_centimes: number;
     montant_ht_centimes: number;
     revision: number;
   };
   const database = await getPowerSyncDatabase();
-  const maintenant = new Date().toISOString();
   await database.execute(
     `UPDATE diligences
      SET dossier_id = ?, prix_unitaire_centimes = ?, montant_ht_centimes = ?,
          revision = ?, modifie_le = ?
      WHERE id = ?`,
     [
-      corps.dossier_id,
-      corps.prix_unitaire_centimes,
-      corps.montant_ht_centimes,
-      corps.revision,
-      maintenant,
+      valeur.dossier_id,
+      valeur.prix_unitaire_centimes,
+      valeur.montant_ht_centimes,
+      valeur.revision,
+      new Date().toISOString(),
       entree.diligenceId,
     ],
   );

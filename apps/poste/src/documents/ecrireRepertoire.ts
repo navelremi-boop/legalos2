@@ -1,6 +1,6 @@
 import type { CorpsRequete, Recu } from "@/api/contrat";
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 import { loadInstanceUrl } from "@/lib/session/storage";
 import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
@@ -66,7 +66,7 @@ async function appelerJson(
   }
   const jeton = await assurerJetonAcces();
   if (jeton === null) {
-    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
+    return { ok: false, message: refusSansJeton().message };
   }
   try {
     const reponse = await fetch(apiUrl(instanceUrl, chemin), {
@@ -107,7 +107,7 @@ async function appelerCorbeille(
   }
   const jeton = await assurerJetonAcces();
   if (jeton === null) {
-    return { ok: false, message: "La session a expiré. Reconnectez-vous." };
+    return { ok: false, message: refusSansJeton().message };
   }
   try {
     const reponse = await fetch(apiUrl(instanceUrl, chemin), {

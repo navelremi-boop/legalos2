@@ -55,7 +55,7 @@ type EcranFacturationProps = {
   /** URL de l'instance pour l'encaissement en ligne ; absente en galerie. */
   instanceUrl?: string;
   /** Ouvre le dossier sur l'intercalaire Diligences. */
-  onOuvrirDossierDiligences?: (
+  onOuvrirDossierDiligences: (
     id: string,
     nom: string,
     chemise: string,
@@ -65,7 +65,7 @@ type EcranFacturationProps = {
   lignes?: LigneFactureDemo[];
   /** Galerie : lignes « À facturer » figées. */
   aFacturerDemo?: readonly LigneAFacturer[];
-  /** Galerie : onglet initial. */
+  /** Onglet montré à l'ouverture ; sans lui, le tableau de bord. */
   ongletInitial?: OngletFacturation;
 };
 
@@ -1064,7 +1064,7 @@ function OngletAFacturer({
   onOuvrir,
 }: {
   lignes: readonly LigneAFacturer[];
-  onOuvrir?: (id: string, nom: string, chemise: string, reference?: string | null) => void;
+  onOuvrir: (id: string, nom: string, chemise: string, reference?: string | null) => void;
 }) {
   const total = totalHtAFacturer(lignes);
   return (
@@ -1103,7 +1103,7 @@ function OngletAFacturer({
                   className="facturation-af-r facturation-af-ligne"
                   data-testid="facturation-af-ouvrir"
                   onClick={() => {
-                    onOuvrir?.(ligne.dossierId, ligne.nom, ligne.chemise ?? "kraft", ligne.reference);
+                    onOuvrir(ligne.dossierId, ligne.nom, ligne.chemise ?? "kraft", ligne.reference);
                   }}
                 >
                   <span>

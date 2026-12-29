@@ -69,7 +69,7 @@ export type GroupeIntervenants = {
   }[];
 };
 
-function identite(ligne: IntervenantAffiche): string {
+export function nomIntervenant(ligne: IntervenantAffiche): string {
   const nom = [ligne.prenoms, ligne.nom].filter((part) => part !== null && part !== "").join(" ");
   if (ligne.codeQualite === "avocat" || ligne.codeQualite.startsWith("avocat_")) return `Me ${nom}`;
   return nom;
@@ -84,7 +84,7 @@ function qualiteAccordee(ligne: IntervenantAffiche): string {
 
 /** « Me Anne Perrin, avocate de SARL Duclos Industrie ». */
 export function libelleRattache(enfant: IntervenantAffiche, parentNom: string): string {
-  return `${identite(enfant)}, ${qualiteAccordee(enfant)} de ${parentNom}`;
+  return `${nomIntervenant(enfant)}, ${qualiteAccordee(enfant)} de ${parentNom}`;
 }
 
 export function grouperIntervenants(lignes: readonly IntervenantAffiche[]): GroupeIntervenants[] {
@@ -100,7 +100,7 @@ export function grouperIntervenants(lignes: readonly IntervenantAffiche[]): Grou
       groupe = { qualite: racine.libelleQualite, entrees: [] };
       groupes.push(groupe);
     }
-    groupe.entrees.push({ id: racine.id, texte: identite(racine), enfants });
+    groupe.entrees.push({ id: racine.id, texte: nomIntervenant(racine), enfants });
   }
   for (const ligne of lignes) {
     if (ligne.rattacheA !== null && !parId.has(ligne.rattacheA)) {
@@ -109,7 +109,7 @@ export function grouperIntervenants(lignes: readonly IntervenantAffiche[]): Grou
         groupe = { qualite: ligne.libelleQualite, entrees: [] };
         groupes.push(groupe);
       }
-      groupe.entrees.push({ id: ligne.id, texte: identite(ligne), enfants: [] });
+      groupe.entrees.push({ id: ligne.id, texte: nomIntervenant(ligne), enfants: [] });
     }
   }
   return groupes;

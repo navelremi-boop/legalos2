@@ -58,7 +58,8 @@ export function CompleterDossier({ dossierId }: { dossierId: string }) {
 
   async function ajouter(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formulaire = event.currentTarget;
+    const form = new FormData(formulaire);
     const role = champ(form, "role");
     const nom = majusculeInitiale(champ(form, "nom"));
     if (role !== "client" && role !== "adversaire" && role !== "confrere") {
@@ -93,7 +94,7 @@ export function CompleterDossier({ dossierId }: { dossierId: string }) {
       }
       await ajouterPartie(dossierId, role, nom, contactId);
       setMessage(fr("Partie enregistrée."));
-      event.currentTarget.reset();
+      formulaire.reset();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : fr("Enregistrement impossible."));
     }
@@ -101,7 +102,8 @@ export function CompleterDossier({ dossierId }: { dossierId: string }) {
 
   async function lier(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const cible = champ(new FormData(event.currentTarget), "lie_a_id") || choisiId;
+    const formulaire = event.currentTarget;
+    const cible = champ(new FormData(formulaire), "lie_a_id") || choisiId;
     if (cible === "") {
       setMessage(fr("Choisissez un dossier par son nom ou sa référence."));
       return;
@@ -111,7 +113,7 @@ export function CompleterDossier({ dossierId }: { dossierId: string }) {
       setMessage(fr("Dossiers liés."));
       setRecherche("");
       setChoisiId("");
-      event.currentTarget.reset();
+      formulaire.reset();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : fr("Lien impossible."));
     }

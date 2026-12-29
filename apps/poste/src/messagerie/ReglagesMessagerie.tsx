@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import { fr } from "@/lib/fr";
 import { utilisateurCourant } from "@/lib/session/utilisateurCourant";
 import {
@@ -92,6 +93,7 @@ function SignatureDuCompte({ compte, instanceUrl, enLigne, demonstration, htmlDe
     };
   }, [compte.id, demonstration, enLigne, instanceUrl]);
 
+  const zone = useRef<HTMLDivElement>(null);
   const modifiee = base !== null && nettoyerSortie(saisie) !== nettoyerSortie(base);
 
   const enregistrer = () => {
@@ -113,6 +115,7 @@ function SignatureDuCompte({ compte, instanceUrl, enLigne, demonstration, htmlDe
         ...cache,
         signatures: { ...cache.signatures, [compte.id]: enregistree },
       }));
+      saisieEnregistree(zone.current);
       setBase(enregistree);
       setMessage({ genre: "ok", texte: "Signature enregistrée." });
     });
@@ -123,6 +126,7 @@ function SignatureDuCompte({ compte, instanceUrl, enLigne, demonstration, htmlDe
 
   return (
     <div
+      ref={zone}
       className="rg-mess__signature"
       data-testid="signature-compte"
       data-compte-id={compte.id}
@@ -525,10 +529,12 @@ function IdentifiantsApplicationOAuth({
         data-testid="oauth-application-formulaire"
         onSubmit={(evenement) => {
           evenement.preventDefault();
+          const formulaire = evenement.currentTarget;
           setMessage(null);
           void ecrireApplicationOAuthInstance(instanceUrl, { fournisseur, clientId, clientSecret, tenant }).then(
             (resultat) => {
               if (resultat.ok) {
+                saisieEnregistree(formulaire);
                 setEtat(resultat.valeur);
                 setClientId("");
                 setClientSecret("");

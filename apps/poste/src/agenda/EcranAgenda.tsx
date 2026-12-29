@@ -87,7 +87,7 @@ function BlocInvitation({
 }: {
   element: ElementInvitation;
   style?: CSSProperties;
-  onOuvrirMail?: (messageId: string) => void;
+  onOuvrirMail: (messageId: string) => void;
 }) {
   const presentation = presenterInvitationAgenda(element);
   return (
@@ -137,7 +137,7 @@ function BlocInvitation({
         {presentation.avertissement !== null ? (
           <span data-testid="agenda-invitation-avertissement">{fr(presentation.avertissement)}</span>
         ) : null}
-        {element.messageId !== null && onOuvrirMail !== undefined ? (
+        {element.messageId !== null ? (
           <button
             type="button"
             className="lien-action text-[length:var(--font-size-meta)]"
@@ -178,10 +178,10 @@ const PROCHAINES_AFFICHEES = 5;
 
 type EcranAgendaProps = {
   ouverture?: OuvertureAgenda | null;
-  onSaisirTemps?: () => void;
+  onSaisirTemps: () => void;
   /** Ouvre l'écran Mails sur le message dont l'en-tête Message-ID est donné (lien « Ouvrir le mail » d'une invitation). */
-  onOuvrirMail?: (messageId: string) => void;
-  onOuvrirDossier?: (id: string, nom: string, chemise: string, reference?: string | null) => void;
+  onOuvrirMail: (messageId: string) => void;
+  onOuvrirDossier: (id: string, nom: string, chemise: string, reference?: string | null) => void;
   /** Galerie : pas de PowerSync. */
   lignesFixes?: LigneAgenda[];
   dossiersFixes?: ReadonlyMap<string, Dossier>;
@@ -781,7 +781,7 @@ export function EcranAgenda({
             dossier={ficheDossier}
             aujourdhui={aujourdhui}
             onOuvrirDossier={
-              onOuvrirDossier && ficheDossier && chemiseFiche && isChemiseId(chemiseFiche)
+              ficheDossier && chemiseFiche && isChemiseId(chemiseFiche)
                 ? () => {
                     onOuvrirDossier(choisi.dossier_id, ficheDossier.nom, chemiseFiche, ficheDossier.reference);
                   }
@@ -873,9 +873,7 @@ export function EcranAgenda({
             id: "saisir-temps",
             label: "Saisir du temps",
             raccourci: "T",
-            onClick: () => {
-              onSaisirTemps?.();
-            },
+            onClick: onSaisirTemps,
           },
         ]}
       />

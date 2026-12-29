@@ -1,5 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
+import { saisieNonEnregistree } from "@/coque/saisiesEnCours";
 import { chronometreDuPoste } from "@/facturation/chronometre";
+import { enregistrerChronometre } from "@/facturation/enregistrerChronometre";
+import { effacerSaufTempsGardes } from "@/facturation/tempsGardes";
 import { DEFAULT_INSTANCE_URL } from "@/lib/auth/client";
 import {
   accuserBaseFermee,
@@ -62,7 +65,12 @@ export const sessionDuPoste = creerControleurSession(
     arreterSynchro: arreterPowersync,
     definirCompte,
     oublierJeton: oublierJetonAcces,
-    remettreChrono: chronometreDuPoste.remettreAZero,
+    chargerChrono: chronometreDuPoste.charger,
+    enregistrerChrono: enregistrerChronometre,
+    garderChrono: chronometreDuPoste.garder,
+    fermerChrono: chronometreDuPoste.fermer,
+    oublierChrono: chronometreDuPoste.oublier,
+    saisieNonEnregistree,
     memoriserInstance: saveInstanceUrl,
     memoirePerimee,
     recharger,
@@ -104,7 +112,13 @@ export function demarrerSession(): () => void {
   void Promise.allSettled(ecoutes)
     .then(relancerSiBaseLaissee)
     .then(() => sessionDuPoste.lire());
+  // Fenêtre fermée : l'heure exacte, pour ne pas dater trop tôt l'interruption demandée au retour.
+  const auDepart = () => {
+    chronometreDuPoste.garder();
+  };
+  window.addEventListener("pagehide", auDepart);
   return () => {
+    window.removeEventListener("pagehide", auDepart);
     for (const ecoute of ecoutes) {
       void ecoute.then(
         (arreter) => {
@@ -128,7 +142,7 @@ export async function ouvrirSessionDuPoste(connexion: {
     ouvrir: () => demanderOuverture(connexion.instance, connexion.jetonRefresh, connexion.motDePasse),
     fermer: fermerSession,
     annexes: listerAnnexes,
-    effacer,
+    effacer: () => effacerSaufTempsGardes(effacer, localStorage),
     ranger: () => {
       saveInstanceUrl(connexion.instance);
       saveAccountEmail(connexion.email);

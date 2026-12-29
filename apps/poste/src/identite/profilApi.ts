@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 import {
   corpsModificationProfil,
   messageErreurProfil,
@@ -22,7 +22,7 @@ type Reponse = { statut: number; json: unknown };
 
 async function appeler(instanceUrl: string, methode: "GET" | "PATCH", chemin: string, corps?: unknown): Promise<Reponse> {
   const jeton = await assurerJetonAcces();
-  if (jeton === null) return { statut: 401, json: null };
+  if (jeton === null) return { statut: refusSansJeton().statut, json: null };
   try {
     const reponse = await fetch(apiUrl(instanceUrl, chemin), {
       method: methode,

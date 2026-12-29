@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 
 export type ResultatEncaissement =
   | { ok: true }
@@ -19,7 +19,7 @@ export async function encaisserFacture(params: {
   }
   const jeton = await assurerJetonAcces();
   if (!jeton) {
-    return { ok: false, message: "Connexion requise pour enregistrer un encaissement." };
+    return { ok: false, message: refusSansJeton().message };
   }
   const cle = `enc-${params.factureId}-${String(params.montantCentimes)}-${String(Date.now())}`;
   try {

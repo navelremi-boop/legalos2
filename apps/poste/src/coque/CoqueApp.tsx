@@ -15,26 +15,35 @@ import {
 } from "@/coque/BarreHaut";
 import { initialesDuCompte } from "@/coque/identiteCompte";
 import { MenuCompte } from "@/coque/MenuCompte";
-import { PanneauLateral } from "@/coque/PanneauLateral";
+import { suivreSaisies } from "@/coque/saisiesEnCours";
+import { HotePanneaux, PanneauLateral } from "@/coque/PanneauLateral";
 import { MonProfil } from "@/identite/MonProfil";
 import { FormulaireDelai } from "@/delais/FormulaireDelai";
 import { EcranAgenda, type OuvertureAgenda } from "@/agenda/EcranAgenda";
 import { emettreRappelsEchus } from "@/agenda/rappels";
 import { emettreNotificationsArrivee } from "@/messagerie/notificationsArrivee";
-import { EcranFacturation } from "@/facturation/EcranFacturation";
-import { libellePhaseChrono, type EtatChrono } from "@/facturation/chronoTemps";
+import { EcranFacturation, type OngletFacturation } from "@/facturation/EcranFacturation";
+import {
+  libellePhaseChrono,
+  repondreInterruption,
+  secondesChrono,
+  type EtatChrono,
+  type TransitionChrono,
+} from "@/facturation/chronoTemps";
+import { enregistrerChronometre } from "@/facturation/enregistrerChronometre";
+import { QuestionInterruption } from "@/facturation/QuestionInterruption";
 import { FormulaireDossier } from "@/dossiers/FormulaireDossier";
 import { PaletteCommandes } from "@/dossiers/PaletteCommandes";
 import { isChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
 import { instanceReachable } from "@/lib/instanceReachable";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
-import { DossierOuvert, type DossierVue } from "@/screens/DossierOuvert";
+import { DossierOuvert, type DossierVue, type OuvertureDossier } from "@/screens/DossierOuvert";
 import { Dossiers } from "@/screens/Dossiers";
 import { Contacts } from "@/screens/Contacts";
-import type { IntercalaireId } from "@/coque/Intercalaires";
 import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
-import { EcranMails } from "@/messagerie/EcranMails";
+import { EcranMails, type OuvertureMails } from "@/messagerie/EcranMails";
+import { redactionVierge, type DemandeRedaction } from "@/messagerie/redactionDemandee";
 import { Journee } from "@/screens/Journee";
 import { EcranTemps } from "@/screens/EcranTemps";
 import { Reglages, type ThemeMode } from "@/screens/Reglages";
@@ -56,11 +65,22 @@ function resolveTheme(mode: ThemeMode): "light" | "dark" {
 
 type Panneau = "aucun" | "dossier-form" | "temps" | "delai" | "palette";
 
+/** Ce que la destination montre en s'ouvrant. La navigation suivante l'efface : rien ne rejoue au retour. */
+type Demandes = {
+  mails: OuvertureMails | null;
+  /** `null` : aujourd'hui. */
+  agenda: OuvertureAgenda | null;
+  /** `null` : le tableau de bord. */
+  facturation: OngletFacturation | null;
+  dossier: OuvertureDossier | null;
+};
+const SANS_DEMANDE: Demandes = { mails: null, agenda: null, facturation: null, dossier: null };
+
 type CoqueAppProps = {
   instanceUrl: string;
   /** Tenu par l'application : il continue quand le verrou démonte la coque. */
   chrono: EtatChrono;
-  onChrono: (etat: EtatChrono) => void;
+  onChrono: (transition: TransitionChrono) => void;
   /** Échec signalé par le poste alors que la session reste ouverte. */
   signalementSession: string | null;
   onVerrouiller: () => void;
@@ -100,15 +120,18 @@ export function CoqueApp({
   const [profilOuvert, setProfilOuvert] = useState(false);
   const [enAttente, setEnAttente] = useState(0);
   const [mailsAClasser, setMailsAClasser] = useState(0);
-  /** Message-ID du mail à ouvrir dans l'écran Mails (lien « Ouvrir le mail » d'une invitation de l'Agenda). */
-  const [mailAOuvrir, setMailAOuvrir] = useState<string | null>(null);
-  /** Élément ou liste que l'Agenda montre en s'ouvrant ; `null` : aujourd'hui. */
-  const [ouvertureAgenda, setOuvertureAgenda] = useState<OuvertureAgenda | null>(null);
-  /** Intercalaire à ouvrir au prochain affichage du dossier (ex. Diligences depuis « À facturer »). */
-  const [intercalaireInitial, setIntercalaireInitial] = useState<IntercalaireId | null>(null);
+  const [demandes, setDemandes] = useState<Demandes>(SANS_DEMANDE);
+  const [hotePanneaux, setHotePanneaux] = useState<HTMLDivElement | null>(null);
   const [navigateurHorsLigne, setNavigateurHorsLigne] = useState(!navigator.onLine);
   const [instanceHorsLigne, setInstanceHorsLigne] = useState(false);
   const [initiales] = useState<string | null>(initialesDuCompte);
+
+  /** Seul changement d'écran de la coque. */
+  const aller = useCallback((destination: NavId, demande: Partial<Demandes> = {}) => {
+    setDemandes({ ...SANS_DEMANDE, ...demande });
+    setNav(destination);
+    setPanneau("aucun");
+  }, []);
 
   useEffect(() => {
     const surTouche = (event: KeyboardEvent) => {
@@ -121,14 +144,15 @@ export function CoqueApp({
       ) {
         return;
       }
-      setPanneau("aucun");
-      setNav("temps");
+      aller("temps");
     };
     window.addEventListener("keydown", surTouche);
     return () => {
       window.removeEventListener("keydown", surTouche);
     };
-  }, []);
+  }, [aller]);
+
+  useEffect(() => suivreSaisies(), []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolveTheme(themeMode);
@@ -326,9 +350,8 @@ export function CoqueApp({
         .then((vue) => {
           if (!stop) setDossierCharge(vue);
         })
-        .catch(() => {
-          if (!stop) setDossierCharge(null);
-        });
+        // Une lecture manquée garde l'écran : le démonter perdrait les saisies et rejouerait la demande d'ouverture.
+        .catch(() => undefined);
     };
     charger();
     const timer = window.setInterval(charger, 2_000);
@@ -370,6 +393,7 @@ export function CoqueApp({
     };
   }, []);
 
+  const interruption = chrono.interruptions[0];
   const horsLigne = navigateurHorsLigne || instanceHorsLigne;
 
   const sync: SyncEtat = useMemo(() => {
@@ -385,7 +409,7 @@ export function CoqueApp({
       : null;
 
   const ouvrirDossier = useCallback(
-    (id: string, nom: string, chemise: string, reference?: string | null) => {
+    (id: string, nom: string, chemise: string, reference?: string | null, demande: OuvertureDossier | null = null) => {
       const libelle = libelleReferenceDossier(reference);
       setOnglets((prev) => {
         if (prev.some((o) => o.id === id)) {
@@ -396,24 +420,46 @@ export function CoqueApp({
         return [...prev, { id, reference: libelle, nom, chemise }];
       });
       setOngletActifId(id);
-      setNav("dossier");
-      setPanneau("aucun");
+      aller("dossier", { dossier: demande });
     },
-    [],
+    [aller],
   );
 
-  const mailOuvert = useCallback(() => {
-    setMailAOuvrir(null);
-  }, []);
-
-  const ouvrirAgenda = useCallback((ouverture: OuvertureAgenda | null) => {
-    setOuvertureAgenda(ouverture);
-    setNav("agenda");
-  }, []);
-
-  const naviguer = useCallback((id: NavId) => {
-    setOuvertureAgenda(null);
-    setNav(id);
+  const ouvrirAgenda = useCallback(
+    (ouverture: OuvertureAgenda | null) => {
+      aller("agenda", { agenda: ouverture });
+    },
+    [aller],
+  );
+  const ecrire = useCallback(
+    (redaction: DemandeRedaction) => {
+      aller("mails", { mails: { genre: "redaction", redaction } });
+    },
+    [aller],
+  );
+  const nouveauMail = useCallback(() => {
+    ecrire(redactionVierge());
+  }, [ecrire]);
+  const nouveauMailDuDossier = useCallback(
+    (dossierId: string) => {
+      ecrire({ ...redactionVierge(), dossierId });
+    },
+    [ecrire],
+  );
+  const naviguer = useCallback(
+    (id: NavId) => {
+      aller(id);
+    },
+    [aller],
+  );
+  const saisirTemps = useCallback(() => {
+    aller("temps");
+  }, [aller]);
+  const ouvrirAFacturer = useCallback(() => {
+    aller("facturation", { facturation: "a-facturer" });
+  }, [aller]);
+  const nouveauDossier = useCallback(() => {
+    setPanneau("dossier-form");
   }, []);
 
   let contenu: ReactNode;
@@ -423,54 +469,19 @@ export function CoqueApp({
         <GalerieDemoLazy />
       </Suspense>
     );
-  } else if (nav === "journee") {
-    contenu = (
-      <Journee
-        instanceUrl={instanceUrl}
-        onNouveauDossier={() => {
-          setPanneau("dossier-form");
-        }}
-        onNouveauMail={() => {
-          setNav("mails");
-        }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
-        onOuvrirFacturation={() => {
-          setNav("facturation");
-        }}
-        onOuvrirAgenda={ouvrirAgenda}
-      />
-    );
   } else if (nav === "dossiers") {
     contenu = (
       <Dossiers
         instanceUrl={instanceUrl}
         horsLigne={horsLigne}
         onOuvrirDossier={ouvrirDossier}
-        onNouveauDossier={() => {
-          setPanneau("dossier-form");
-        }}
-        onNouveauMail={() => {
-          setNav("mails");
-        }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
+        onNouveauMail={nouveauMail}
+        onNouveauMailDuDossier={nouveauMailDuDossier}
+        onSaisirTemps={saisirTemps}
       />
     );
   } else if (nav === "contacts") {
-    contenu = (
-      <Contacts
-        instanceUrl={instanceUrl}
-        horsLigne={horsLigne}
-        onNouveauMail={() => {
-          setNav("mails");
-        }}
-      />
-    );
+    contenu = <Contacts instanceUrl={instanceUrl} horsLigne={horsLigne} onNouveauMail={nouveauMail} onEcrire={ecrire} />;
   } else if (nav === "temps") {
     contenu = (
       <EcranTemps
@@ -479,6 +490,8 @@ export function CoqueApp({
         moiId={utilisateurCourant()}
         chrono={chrono}
         onChrono={onChrono}
+        onEnregistrerChrono={enregistrerChronometre}
+        onFacturer={ouvrirAFacturer}
       />
     );
   } else if (nav === "reglages") {
@@ -491,35 +504,25 @@ export function CoqueApp({
         onEffacerPoste={onEffacerPoste}
         instanceUrl={instanceUrl}
         horsLigne={horsLigne}
-        onNouveauDossier={() => {
-          setPanneau("dossier-form");
-        }}
-        onNouveauMail={() => {
-          setNav("mails");
-        }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
+        onNouveauDossier={nouveauDossier}
+        onNouveauMail={nouveauMail}
+        onSaisirTemps={saisirTemps}
       />
     );
   } else if (nav === "dossier" && dossierActif) {
     contenu = (
       <DossierOuvert
         dossier={dossierActif}
-        intercalaireInitial={intercalaireInitial ?? undefined}
-        onIntercalaireInitialConsomme={() => {
-          setIntercalaireInitial(null);
-        }}
+        ouverture={demandes.dossier}
         onNouveauMail={() => {
-          setNav("mails");
+          nouveauMailDuDossier(dossierActif.id);
         }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
+        onSaisirTemps={saisirTemps}
         onFacturer={() => {
-          setNav("facturation");
+          aller("dossier", { dossier: { intercalaire: "diligences", preparerFacture: true } });
+        }}
+        onBrouillonCree={() => {
+          aller("facturation", { facturation: "factures" });
         }}
         onCalculerDelai={() => {
           setPanneau("delai");
@@ -530,27 +533,19 @@ export function CoqueApp({
     contenu = (
       <EcranMails
         instanceUrl={instanceUrl}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
+        ouverture={demandes.mails}
+        onSaisirTemps={saisirTemps}
         onOuvrirDossier={ouvrirDossier}
-        ouvrirMessageId={mailAOuvrir}
-        onMessageOuvert={mailOuvert}
       />
     );
   } else if (nav === "agenda") {
     contenu = (
       <EcranAgenda
-        ouverture={ouvertureAgenda}
+        ouverture={demandes.agenda}
         onOuvrirMail={(messageId) => {
-          setMailAOuvrir(messageId);
-          setNav("mails");
+          aller("mails", { mails: { genre: "mail", messageId } });
         }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
+        onSaisirTemps={saisirTemps}
         onOuvrirDossier={ouvrirDossier}
       />
     );
@@ -558,19 +553,12 @@ export function CoqueApp({
     contenu = (
       <EcranFacturation
         instanceUrl={instanceUrl}
-        onNouveauDossier={() => {
-          setPanneau("dossier-form");
-        }}
-        onNouveauMail={() => {
-          setNav("mails");
-        }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
+        ongletInitial={demandes.facturation ?? undefined}
+        onNouveauDossier={nouveauDossier}
+        onNouveauMail={nouveauMail}
+        onSaisirTemps={saisirTemps}
         onOuvrirDossierDiligences={(id, nom, chemise, reference) => {
-          setIntercalaireInitial("diligences");
-          ouvrirDossier(id, nom, chemise, reference);
+          ouvrirDossier(id, nom, chemise, reference, { intercalaire: "diligences", preparerFacture: false });
         }}
       />
     );
@@ -584,19 +572,13 @@ export function CoqueApp({
     contenu = (
       <Journee
         instanceUrl={instanceUrl}
-        onNouveauDossier={() => {
-          setPanneau("dossier-form");
+        onNouveauDossier={nouveauDossier}
+        onNouveauMail={nouveauMail}
+        onOuvrirMails={() => {
+          aller("mails");
         }}
-        onNouveauMail={() => {
-          setNav("mails");
-        }}
-        onSaisirTemps={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
-        onOuvrirFacturation={() => {
-          setNav("facturation");
-        }}
+        onSaisirTemps={saisirTemps}
+        onOuvrirFacturation={ouvrirAFacturer}
         onOuvrirAgenda={ouvrirAgenda}
       />
     );
@@ -608,10 +590,7 @@ export function CoqueApp({
       onProfil={() => {
         setProfilOuvert(true);
       }}
-      onTemps={() => {
-        setNav("temps");
-          setPanneau("aucun");
-      }}
+      onTemps={saisirTemps}
       onReglages={() => {
         naviguer("reglages");
       }}
@@ -631,109 +610,112 @@ export function CoqueApp({
   );
 
   return (
-    <div className="coque-app">
-      <BarreHaut
-        actif={nav === "galerie" ? "journee" : nav}
-        onNaviguer={naviguer}
-        onglets={onglets}
-        ongletActifId={ongletActifId}
-        onOngletActiver={(id) => {
-          setOngletActifId(id);
-          setNav("dossier");
-        }}
-        onOngletFermer={(id) => {
-          setOnglets((prev) => {
-            const next = prev.filter((o) => o.id !== id);
-            if (ongletActifId === id) {
-              const premier = next[0];
-              setOngletActifId(premier?.id ?? null);
-              setNav(premier ? "dossier" : "journee");
-            }
-            return next;
-          });
-        }}
-        sync={sync}
-        mailsCompteur={mailsAClasser}
-        chronoSecondes={chrono.phase === "arrete" ? undefined : chrono.secondes}
-        chronoTitre={
-          chrono.phase === "arrete"
-            ? fr("Aucun chronomètre en cours")
-            : fr(libellePhaseChrono(chrono.phase))
-        }
-        onChrono={() => {
-          setNav("temps");
-          setPanneau("aucun");
-        }}
-        onPalette={() => {
-          setPanneau("palette");
-        }}
-        compteMenu={compteMenu}
-      />
-      <AnnoncesPoste />
-      <div className="coque-workspace">{contenu}</div>
-
-      {profilOuvert ? (
-        <PanneauLateral
-          ouvert
-          titre="Mon profil"
-          sousTitre="Votre identité dans le cabinet."
-          testId="panneau-profil"
-          onFermer={() => {
-            setProfilOuvert(false);
+    <HotePanneaux value={hotePanneaux}>
+      <div className="coque-app">
+        <BarreHaut
+          actif={nav === "galerie" ? "journee" : nav}
+          onNaviguer={naviguer}
+          onglets={onglets}
+          ongletActifId={ongletActifId}
+          onOngletActiver={(id) => {
+            setOngletActifId(id);
+            aller("dossier");
           }}
-        >
-          <MonProfil instanceUrl={instanceUrl} horsLigne={horsLigne} />
-        </PanneauLateral>
-      ) : null}
-
-      {panneau !== "aucun" ? (
-        <div
-          className="panneau-modal"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => {
-            setPanneau("aucun");
+          onOngletFermer={(id) => {
+            const restants = onglets.filter((o) => o.id !== id);
+            setOnglets(restants);
+            if (ongletActifId !== id) return;
+            setOngletActifId(restants[0]?.id ?? null);
+            aller(restants.length > 0 ? "dossier" : "journee");
           }}
-        >
-          <div
-            className="panneau-modal__carte"
-            onClick={(event) => {
-              event.stopPropagation();
+          sync={sync}
+          mailsCompteur={mailsAClasser}
+          chronoSecondes={chrono.phase === "arrete" ? undefined : secondesChrono(chrono)}
+          chronoTitre={
+            chrono.phase === "arrete"
+              ? fr("Aucun chronomètre en cours")
+              : fr(libellePhaseChrono(chrono.phase))
+          }
+          onChrono={saisirTemps}
+          onPalette={() => {
+            setPanneau("palette");
+          }}
+          compteMenu={compteMenu}
+        />
+        <AnnoncesPoste />
+        {interruption !== undefined && nav !== "temps" ? (
+          <div className="annonces-poste">
+            <QuestionInterruption
+              interruption={interruption}
+              onRepondre={(compter) => {
+                onChrono(repondreInterruption(compter));
+              }}
+            />
+          </div>
+        ) : null}
+        <div className="coque-workspace">{contenu}</div>
+
+        {profilOuvert ? (
+          <PanneauLateral
+            ouvert
+            titre="Mon profil"
+            sousTitre="Votre identité dans le cabinet."
+            testId="panneau-profil"
+            onFermer={() => {
+              setProfilOuvert(false);
             }}
           >
-            <button
-              type="button"
-              className="mb-4 text-[length:var(--font-size-dense)] text-graphite"
-              onClick={() => {
-                setPanneau("aucun");
+            <MonProfil instanceUrl={instanceUrl} horsLigne={horsLigne} />
+          </PanneauLateral>
+        ) : null}
+
+        {panneau !== "aucun" ? (
+          <div
+            className="panneau-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => {
+              setPanneau("aucun");
+            }}
+          >
+            <div
+              className="panneau-modal__carte"
+              onClick={(event) => {
+                event.stopPropagation();
               }}
             >
-              {fr("Fermer")}
-            </button>
-            {panneau === "dossier-form" ? (
-              <FormulaireDossier
-                onCree={({ id, nom, chemise, reference }) => {
-                  ouvrirDossier(id, nom, chemise, reference);
-                }}
-              />
-            ) : null}
-            {panneau === "delai" ? <FormulaireDelai dossierId={ongletActifId} /> : null}
-            {panneau === "palette" ? (
-              <PaletteCommandes
-                ouverteParDefaut
-                onChoisirDossier={ouvrirDossier}
-                onNouveauDossier={() => {
-                  setPanneau("dossier-form");
-                }}
-                onOuvrirContacts={() => {
-                  setNav("contacts");
+              <button
+                type="button"
+                className="mb-4 text-[length:var(--font-size-dense)] text-graphite"
+                onClick={() => {
                   setPanneau("aucun");
                 }}
-              />
-            ) : null}
+              >
+                {fr("Fermer")}
+              </button>
+              {panneau === "dossier-form" ? (
+                <FormulaireDossier
+                  onCree={({ id, nom, chemise, reference }) => {
+                    ouvrirDossier(id, nom, chemise, reference);
+                  }}
+                />
+              ) : null}
+              {panneau === "delai" ? <FormulaireDelai dossierId={ongletActifId} /> : null}
+              {panneau === "palette" ? (
+                <PaletteCommandes
+                  ouverteParDefaut
+                  onChoisirDossier={ouvrirDossier}
+                  onNouveauDossier={nouveauDossier}
+                  onOuvrirContacts={() => {
+                    aller("contacts");
+                  }}
+                />
+              ) : null}
+            </div>
           </div>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+        <div className="contents" ref={setHotePanneaux} />
+      </div>
+    </HotePanneaux>
   );
 }

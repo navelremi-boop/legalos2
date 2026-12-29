@@ -496,7 +496,7 @@ async function essaiJetonRefuse(poste) {
   await poste.ouvrirMenu("menu-compte-temps");
   await poste.clic("[data-testid=chrono-demarrer]", { delaiMs: 15_000 });
   await poste.attendre("chronomètre en marche", async () => (await poste.js(`document.querySelector("[data-testid=temps-chrono]")?.dataset.phase`)) === "en-cours", 5_000);
-  // Au moins une seconde écoulée : un chronomètre à zéro n'a rien à perdre, l'avis n'en parle pas.
+  // Au moins une seconde écoulée : un chronomètre à zéro n'a rien à garder, l'avis n'en parle pas.
   await sleep(3_000);
   const nom = await modifierHorsLigne(poste, ctx.public, "revoque");
   const revoques = await sqlServeur(
@@ -511,7 +511,7 @@ async function essaiJetonRefuse(poste) {
   const avis = await poste.texteDe("[data-testid=connexion-avis]");
   verifier("témoin : l'instance a répondu 401", ctx.relais.depuis(repere, (t) => estRenouvellement(t) && t.statut === 401).length > 0);
   verifier("l'avis explique le refus", avis.includes("Le serveur a refusé la session de ce poste") && avis.includes("vos modifications sont conservées"), avis);
-  verifier("l'avis dit que le chronomètre est perdu", avis.includes("Le chronomètre (") && avis.includes("remis à zéro"), avis);
+  verifier("l'avis dit que le temps du chronomètre est conservé", avis.includes("Le temps du chronomètre (") && avis.includes("est conservé"), avis);
   verifier("jeton refusé supprimé du trousseau", entreesPresentes(poste.id).length === 0);
   await poste.attendreBaseLiberee();
   verifier("file conservée", poste.fileDuDisque() === 1);
@@ -519,7 +519,7 @@ async function essaiJetonRefuse(poste) {
   ctx.relais.passer("coupe");
   await redemarrer(poste);
   await verifierRienAffiche(poste, "jeton refusé puis redémarrage, réseau coupé", { depuisLeDemarrage: true });
-  ok("jeton refusé par l'instance : coque démontée, avis avec le chronomètre perdu, file conservée");
+  ok("jeton refusé par l'instance : coque démontée, avis avec le temps conservé, file conservée");
 
   const repereRetour = ctx.relais.repere();
   await ouvrirCoqueA(poste);

@@ -1,3 +1,4 @@
+import type { TypeRattachable } from "@/dossiers/elementsChrono";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type DossierLocal = {
@@ -28,7 +29,7 @@ async function memoriserRevision(id: string, table: string): Promise<void> {
   );
 }
 
-function visibiliteNormalisee(dossier: DossierLocal): { visibilite: string; restreint: number } {
+function visibiliteNormalisee(dossier: Pick<DossierLocal, "restreint" | "visibilite">): { visibilite: string; restreint: number } {
   const restreint = dossier.restreint === 1 || dossier.visibilite === "restreint" ? 1 : 0;
   return {
     restreint,
@@ -90,51 +91,52 @@ export async function renommerIntercalaire(id: string, nom: string): Promise<voi
 }
 
 /**
- * Rattache un élément métier (classement supplémentaire).
- * Types : mail, piece, facture, audience, note.
+ * Rattache un mail, un document ou une facture du dossier (classement supplémentaire : l'élément reste dans le chrono).
+ * Déjà rattaché : rien n'est écrit, l'instance refuserait le second lien.
  */
 export async function rattacherElement(params: {
   intercalaireId: string;
   dossierId: string;
-  typeElement: "mail" | "piece" | "facture" | "audience" | "note";
+  typeElement: TypeRattachable;
   elementId: string;
-}): Promise<string> {
+}): Promise<void> {
   const database = await getPowerSyncDatabase();
-  const parent = await database.getAll<{
-    restreint: number | null;
-    visibilite: string | null;
-  }>(
-    "SELECT restreint, visibilite FROM intercalaires_personnalises WHERE id = ? LIMIT 1",
-    [params.intercalaireId],
-  );
-  const ligne = parent[0];
-  if (!ligne) {
-    throw new Error("Intercalaire introuvable");
-  }
-  const { visibilite, restreint } = visibiliteNormalisee({
-    cabinet_id: "",
-    restreint: ligne.restreint,
-    visibilite: ligne.visibilite,
-  });
-  const id = crypto.randomUUID();
-  const creeLe = new Date().toISOString();
   await database.writeTransaction(async (tx) => {
+    const parent = await tx.getAll<{ restreint: number | null; visibilite: string | null }>(
+      "SELECT restreint, visibilite FROM intercalaires_personnalises WHERE id = ? LIMIT 1",
+      [params.intercalaireId],
+    );
+    const ligne = parent[0];
+    if (!ligne) throw new Error("Intercalaire introuvable");
+    const deja = await tx.getAll<{ id: string }>(
+      "SELECT id FROM intercalaire_elements WHERE intercalaire_id = ? AND type_element = ? AND element_id = ? LIMIT 1",
+      [params.intercalaireId, params.typeElement, params.elementId],
+    );
+    if (deja.length > 0) return;
+    const { visibilite, restreint } = visibiliteNormalisee(ligne);
     await tx.execute(
       `INSERT INTO intercalaire_elements (
         id, intercalaire_id, dossier_id, type_element, element_id,
         revision, visibilite, restreint, cree_le
       ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
       [
-        id,
+        crypto.randomUUID(),
         params.intercalaireId,
         params.dossierId,
         params.typeElement,
         params.elementId,
         visibilite,
         restreint,
-        creeLe,
+        new Date().toISOString(),
       ],
     );
   });
-  return id;
+}
+
+/** Retire un élément de l'intercalaire ; l'élément lui-même n'est pas touché. */
+export async function detacherElement(lienId: string): Promise<void> {
+  const database = await getPowerSyncDatabase();
+  await database.writeTransaction(async (tx) => {
+    await tx.execute("DELETE FROM intercalaire_elements WHERE id = ?", [lienId]);
+  });
 }

@@ -17,10 +17,12 @@ export async function enregistrerTempsRegistre(
     tauxCentimesHeure: number;
     intervenantId: string | null;
     origine: "chronometre" | "mail";
+    /** Jour du travail (AAAA-MM-JJ, Paris) ; absent : aujourd'hui. */
+    jour?: string;
     maintenant?: Date;
   },
 ): Promise<ResultatSaisieTemps> {
-  const { origine, maintenant = new Date(), ...saisie } = entree;
+  const { origine, maintenant = new Date(), jour = jourParis(maintenant), ...saisie } = entree;
   const types = await base.getAll<{ id: string }>(
     "SELECT id FROM types_diligence WHERE code = ? AND actif = 1 LIMIT 1",
     [CODE_TEMPS_PASSE],
@@ -33,7 +35,7 @@ export async function enregistrerTempsRegistre(
   if (!ecrit.ok) return ecrit;
   const diligence = await enregistrerDiligence(base, {
     dossierId: saisie.dossierId,
-    dateDiligence: jourParis(maintenant),
+    dateDiligence: jour,
     typeId,
     quantiteMilli: saisie.minutes * 1_000,
     prixUnitaireCentimes: saisie.tauxCentimesHeure,

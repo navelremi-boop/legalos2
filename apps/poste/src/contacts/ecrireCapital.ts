@@ -1,5 +1,5 @@
 import { controlerExcedent, messageExcedent, type EtatCapital, type Participation } from "@/contacts/capital";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { posterOuLever } from "@/messagerie/appelApi";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type EtatAEcrire = {
@@ -140,33 +140,22 @@ export async function envoyerEtatCapital(
   societeId: string,
   etat: EtatAEcrire,
 ): Promise<void> {
-  const jeton = await assurerJetonAcces();
-  if (jeton === null) throw new Error("La session a expiré. Reconnectez-vous.");
-  const base = instanceUrl.replace(/\/$/, "");
-  const reponse = await fetch(`${base}/api/contacts/${societeId}/capital-etats`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      id: etat.id,
-      idempotence_cle: crypto.randomUUID(),
-      date_effet: etat.dateEffet,
-      montant_centimes: etat.montantCentimes,
-      monnaie: etat.monnaie,
-      capital_variable: etat.capitalVariable,
-      nature_titres: etat.natureTitres,
-      source: etat.source,
-      categories: etat.categories.map((c) => ({
-        id: c.id,
-        libelle: c.libelle,
-        nombre_titres: c.nombreTitres,
-        voix_par_titre: c.voixParTitre,
-      })),
-    }),
+  await posterOuLever(instanceUrl, `/contacts/${societeId}/capital-etats`, {
+    id: etat.id,
+    idempotence_cle: crypto.randomUUID(),
+    date_effet: etat.dateEffet,
+    montant_centimes: etat.montantCentimes,
+    monnaie: etat.monnaie,
+    capital_variable: etat.capitalVariable,
+    nature_titres: etat.natureTitres,
+    source: etat.source,
+    categories: etat.categories.map((c) => ({
+      id: c.id,
+      libelle: c.libelle,
+      nombre_titres: c.nombreTitres,
+      voix_par_titre: c.voixParTitre,
+    })),
   });
-  if (!reponse.ok) {
-    const texte = await reponse.text();
-    throw new Error(texte.slice(0, 300) || "Enregistrement de l'état refusé");
-  }
 }
 
 /** Envoie une participation à l'API (en ligne) ; le refus d'excédent revient en message lisible. */
@@ -175,35 +164,18 @@ export async function envoyerParticipation(
   societeId: string,
   p: ParticipationAEcrire,
 ): Promise<void> {
-  const jeton = await assurerJetonAcces();
-  if (jeton === null) throw new Error("La session a expiré. Reconnectez-vous.");
-  const base = instanceUrl.replace(/\/$/, "");
-  const reponse = await fetch(`${base}/api/contacts/${societeId}/participations`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      id: p.id,
-      idempotence_cle: crypto.randomUUID(),
-      detenteur_id: p.detenteurId,
-      categorie_libelle: p.categorieLibelle,
-      nombre_titres: p.nombreTitres,
-      mode: p.mode,
-      groupe_id: p.groupeId,
-      date_entree: p.dateEntree,
-      date_sortie: p.dateSortie,
-      origine: p.origine,
-      source: p.source,
-      note: p.note,
-    }),
+  await posterOuLever(instanceUrl, `/contacts/${societeId}/participations`, {
+    id: p.id,
+    idempotence_cle: crypto.randomUUID(),
+    detenteur_id: p.detenteurId,
+    categorie_libelle: p.categorieLibelle,
+    nombre_titres: p.nombreTitres,
+    mode: p.mode,
+    groupe_id: p.groupeId,
+    date_entree: p.dateEntree,
+    date_sortie: p.dateSortie,
+    origine: p.origine,
+    source: p.source,
+    note: p.note,
   });
-  if (!reponse.ok) {
-    let message = await reponse.text();
-    try {
-      const corps = JSON.parse(message) as { message?: string };
-      if (corps.message) message = corps.message;
-    } catch {
-      /* garde le texte brut */
-    }
-    throw new Error(message.slice(0, 400) || "Enregistrement de la participation refusé");
-  }
 }

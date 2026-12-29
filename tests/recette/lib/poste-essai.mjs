@@ -170,6 +170,15 @@ export function creerPosteEssai(session, { id, port, instance, mode = "copie" })
       await attendre("interface rechargée", () => js(`typeof window.__legalosRecette?.lireSqlite === "function"`), 60_000);
       return { avant, apres: child.pid };
     },
+    /** Ferme la fenêtre comme par sa croix (WM_CLOSE) et attend la fin de l'application. Rend l'heure de la demande. */
+    async fermerFenetre() {
+      const demande = Date.now();
+      spawnSync("taskkill", ["/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
+      while (child.exitCode === null && Date.now() - demande < 20_000) await sleep(200);
+      if (child.exitCode === null) throw new Error("la fenêtre ne s'est pas fermée");
+      await this.arreter();
+      return demande;
+    },
     async arreter() {
       if (child === null) return;
       page?.ws.close();

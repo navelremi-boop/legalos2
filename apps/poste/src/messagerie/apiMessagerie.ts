@@ -1,6 +1,6 @@
 import type { CorpsRequete, Recu } from "@/api/contrat";
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 import { loadSessionTokens } from "@/lib/session/storage";
 import type { ResultatApi } from "@/messagerie/appelApi";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
@@ -33,7 +33,7 @@ export async function lireJsonSansEchec(reponse: Response): Promise<unknown> {
 
 async function poster(instanceUrl: string, chemin: string, corps?: unknown): Promise<ResultatApi<void>> {
   const jeton = await assurerJetonAcces();
-  if (jeton === null) return { ok: false, statut: 401, message: "La session a expiré. Reconnectez-vous." };
+  if (jeton === null) return { ok: false, ...refusSansJeton() };
   try {
     const reponse = await fetch(apiUrl(instanceUrl, chemin), {
       method: "POST",

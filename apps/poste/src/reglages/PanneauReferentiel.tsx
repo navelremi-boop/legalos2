@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import { fr } from "@/lib/fr";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { appeler, type MethodeApi } from "@/messagerie/appelApi";
 
 const TYPES_ADMIN = [
   { id: "sie", label: "SIE" },
@@ -23,6 +24,9 @@ type InstanceARapprocher = {
   numero_rg?: string | null;
 };
 
+/** Une synchronisation lit tout le référentiel national : elle peut durer. */
+const DELAI_MS = 300_000;
+
 type Props = {
   instanceUrl?: string;
   horsLigne?: boolean;
@@ -38,149 +42,66 @@ export function PanneauReferentiel({ instanceUrl, horsLigne = false }: Props) {
   const [aRapprocher, setARapprocher] = useState<InstanceARapprocher[]>([]);
   const [repriseMsg, setRepriseMsg] = useState("");
 
-  async function charger(): Promise<void> {
+  /** Appel de l'instance ; `null` : l'échec est dit par `dire`. */
+  async function demander<T>(methode: MethodeApi, chemin: string, dire: (texte: string) => void, corps?: unknown): Promise<T | null> {
     if (horsLigne || instanceUrl === undefined) {
-      setMessage("Lecture indisponible hors ligne.");
-      return;
+      dire("Indisponible hors ligne.");
+      return null;
     }
-    const jeton = await assurerJetonAcces();
-    if (jeton === null) {
-      setMessage("La session a expiré. Reconnectez-vous.");
-      return;
-    }
-    const base = instanceUrl.replace(/\/$/, "");
-    const reponse = await fetch(`${base}/api/cabinet/referentiel/prefs`, {
-      headers: { authorization: `Bearer ${jeton}` },
+    const resultat = await appeler(instanceUrl, methode, `/cabinet/referentiel${chemin}`, {
+      ...(corps === undefined ? {} : { corps: JSON.stringify(corps), typeContenu: "application/json" }),
+      delaiMs: DELAI_MS,
+      lire: (json) => json as T,
     });
-    if (!reponse.ok) {
-      setMessage((await reponse.text()).slice(0, 200) || "Lecture refusée");
-      return;
-    }
-    const corps = (await reponse.json()) as Prefs;
-    setPrefs(corps);
-    setTypes(corps.types_administration);
-    setDepartements(corps.departements.join(", "));
+    if (resultat.ok) return resultat.valeur;
+    dire(resultat.message);
+    return null;
+  }
+
+  async function charger(): Promise<void> {
+    const lues = await demander<Prefs>("GET", "/prefs", setMessage);
+    if (lues === null) return;
+    setPrefs(lues);
+    saisieEnregistree(document.getElementById("reglages-referentiel"));
+    setTypes(lues.types_administration);
+    setDepartements(lues.departements.join(", "));
     setMessage("");
   }
 
   async function enregistrer(): Promise<void> {
-    if (horsLigne || instanceUrl === undefined) {
-      setMessage("Enregistrement indisponible hors ligne.");
-      return;
-    }
-    const jeton = await assurerJetonAcces();
-    if (jeton === null) {
-      setMessage("La session a expiré. Reconnectez-vous.");
-      return;
-    }
     const deps = departements
       .split(/[,\s]+/)
       .map((d) => d.trim())
       .filter((d) => d !== "");
-    const base = instanceUrl.replace(/\/$/, "");
-    const reponse = await fetch(`${base}/api/cabinet/referentiel/prefs`, {
-      method: "PATCH",
-      headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        types_administration: types,
-        departements: deps,
-      }),
-    });
-    if (!reponse.ok) {
-      setMessage((await reponse.text()).slice(0, 200) || "Enregistrement refusé");
-      return;
-    }
-    const corps = (await reponse.json()) as Prefs;
-    setPrefs(corps);
+    const ecrites = await demander<Prefs>("PATCH", "/prefs", setMessage, { types_administration: types, departements: deps });
+    if (ecrites === null) return;
+    setPrefs(ecrites);
+    saisieEnregistree(document.getElementById("reglages-referentiel"));
     setMessage("Préférences enregistrées.");
   }
 
   async function synchroniser(): Promise<void> {
-    if (horsLigne || instanceUrl === undefined) {
-      setSyncMsg("Synchronisation indisponible hors ligne.");
-      return;
-    }
-    const jeton = await assurerJetonAcces();
-    if (jeton === null) {
-      setSyncMsg("La session a expiré. Reconnectez-vous.");
-      return;
-    }
     setSyncMsg("Synchronisation en cours…");
-    const base = instanceUrl.replace(/\/$/, "");
-    const reponse = await fetch(`${base}/api/cabinet/referentiel/synchroniser`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${jeton}` },
-    });
-    const texte = await reponse.text();
-    if (!reponse.ok) {
-      setSyncMsg(texte.slice(0, 240) || "Synchronisation refusée");
-      return;
-    }
-    try {
-      const corps = JSON.parse(texte) as { crees: number; mis_a_jour: number; retires: number };
-      setSyncMsg(
-        `Terminé : ${String(corps.crees)} créé(s), ${String(corps.mis_a_jour)} mis à jour, ${String(corps.retires)} retiré(s).`,
-      );
-    } catch {
-      setSyncMsg("Synchronisation terminée.");
-    }
+    const bilan = await demander<{ crees: number; mis_a_jour: number; retires: number }>("POST", "/synchroniser", setSyncMsg);
+    if (bilan === null) return;
+    setSyncMsg(
+      `Terminé : ${String(bilan.crees)} créé(s), ${String(bilan.mis_a_jour)} mis à jour, ${String(bilan.retires)} retiré(s).`,
+    );
   }
 
   async function chargerARapprocher(): Promise<void> {
-    if (horsLigne || instanceUrl === undefined) {
-      setRepriseMsg("Liste indisponible hors ligne.");
-      return;
-    }
-    const jeton = await assurerJetonAcces();
-    if (jeton === null) {
-      setRepriseMsg("La session a expiré. Reconnectez-vous.");
-      return;
-    }
-    const base = instanceUrl.replace(/\/$/, "");
-    const reponse = await fetch(`${base}/api/cabinet/referentiel/a-rapprocher`, {
-      headers: { authorization: `Bearer ${jeton}` },
-    });
-    if (!reponse.ok) {
-      setRepriseMsg((await reponse.text()).slice(0, 200) || "Lecture refusée");
-      return;
-    }
-    setARapprocher((await reponse.json()) as InstanceARapprocher[]);
-    setRepriseMsg("");
+    const lues = await demander<InstanceARapprocher[]>("GET", "/a-rapprocher", setRepriseMsg);
+    if (lues === null) return;
+    setARapprocher(lues);
   }
 
   async function lancerReprise(): Promise<void> {
-    if (horsLigne || instanceUrl === undefined) {
-      setRepriseMsg("Reprise indisponible hors ligne.");
-      return;
-    }
-    const jeton = await assurerJetonAcces();
-    if (jeton === null) {
-      setRepriseMsg("La session a expiré. Reconnectez-vous.");
-      return;
-    }
     setRepriseMsg("Reprise en cours…");
-    const base = instanceUrl.replace(/\/$/, "");
-    const reponse = await fetch(`${base}/api/cabinet/referentiel/reprise-instances`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${jeton}` },
-    });
-    const texte = await reponse.text();
-    if (!reponse.ok) {
-      setRepriseMsg(texte.slice(0, 240) || "Reprise refusée");
-      return;
-    }
-    try {
-      const corps = JSON.parse(texte) as {
-        traitees: number;
-        rapprochees: number;
-        a_rapprocher: number;
-      };
-      setRepriseMsg(
-        `Reprise : ${String(corps.traitees)} traitée(s), ${String(corps.rapprochees)} rapprochée(s), ${String(corps.a_rapprocher)} à rapprocher.`,
-      );
-    } catch {
-      setRepriseMsg("Reprise terminée.");
-    }
+    const bilan = await demander<{ traitees: number; rapprochees: number; a_rapprocher: number }>("POST", "/reprise-instances", setRepriseMsg);
+    if (bilan === null) return;
+    setRepriseMsg(
+      `Reprise : ${String(bilan.traitees)} traitée(s), ${String(bilan.rapprochees)} rapprochée(s), ${String(bilan.a_rapprocher)} à rapprocher.`,
+    );
     await chargerARapprocher();
   }
 
@@ -289,6 +210,7 @@ export function PanneauReferentiel({ instanceUrl, horsLigne = false }: Props) {
             data-testid="referentiel-charger-a-rapprocher"
             disabled={horsLigne}
             onClick={() => {
+              setRepriseMsg("");
               void chargerARapprocher();
             }}
           >

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import {
   IconAlertTriangle,
   IconBuilding,
@@ -12,6 +12,7 @@ import {
   IconUser,
   IconUsers,
 } from "@tabler/icons-react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import {
   compteursFiltres,
   FILTRES_CONTACTS,
@@ -59,7 +60,7 @@ import { designationActe, accordDe } from "@/contacts/designation";
 import { ecrireCoordonnee, type GenreCoordonnee, type UsageCoordonnee } from "@/contacts/ecrireCoordonnee";
 import { avecCommune, communesDuCode, estAdresseFrance } from "@/contacts/codesPostaux";
 import { groupesLiens, type LienAffiche } from "@/contacts/liensContacts";
-import { envoyerRetrait } from "@/contacts/envoyerLien";
+import { envoyerRetrait } from "@/contacts/envoyerRetrait";
 import type { ChampsLienModifies } from "@/contacts/controleLien";
 import type { DirigeantRegistre } from "@/contacts/dirigeants";
 import type { LienAEcrire } from "@/contacts/ecrireLien";
@@ -112,6 +113,8 @@ import {
   optionsCivilite,
   type IdentiteSaisie,
 } from "@/contacts/identiteFiche";
+import { AjouterAuDossier } from "@/contacts/AjouterAuDossier";
+import { Annonce } from "@/coque/Annonce";
 import { BarreActions } from "@/coque/BarreActions";
 import { poserProfession } from "@/contacts/poserProfession";
 import {
@@ -138,6 +141,8 @@ import { PanneauLateral } from "@/coque/PanneauLateral";
 import { libelleCoordonnee } from "@/contacts/libelleCoordonnee";
 import { dateImmatriculation, libelleGreffe, ligneSourceFiche } from "@/contacts/registreFiche";
 import { fr } from "@/lib/fr";
+import { adressesDuContact } from "@/messagerie/correspondants";
+import { redactionVierge, type DemandeRedaction } from "@/messagerie/redactionDemandee";
 import { formatMontantRond } from "@/lib/format";
 import { naissanceLecture, ressortLecture, valeurEtatCivil } from "@/contacts/etatCivilLecture";
 import { phraseMentions } from "@/contacts/mentionsLecture";
@@ -169,7 +174,8 @@ type ContactsProps = {
   anneeCouranteFixe?: number;
   /** Fiche ouverte au premier affichage (galerie) ; sinon la première de la liste. */
   selectionInitiale?: string;
-  onNouveauMail?: () => void;
+  onNouveauMail: () => void;
+  onEcrire: (redaction: DemandeRedaction) => void;
 };
 
 export function Contacts({
@@ -185,7 +191,8 @@ export function Contacts({
   anneeCouranteFixe,
   selectionInitiale,
   onNouveauMail,
-}: ContactsProps = {}) {
+  onEcrire,
+}: ContactsProps) {
   const [lignesSync, setLignesSync] = useState<ContactListe[] | null>(null);
   const [coordsSync, setCoordsSync] = useState<CoordonneeLue[]>(() => [...(coordonneesFixes ?? [])]);
   const [liensSync, setLiensSync] = useState<LienAffiche[]>([]);
@@ -232,7 +239,9 @@ export function Contacts({
   );
   const indexRef = useRef<IndexAnnuaire | null>(null);
   const importRef = useRef<PropositionImportHandle | null>(null);
-  const [messageAction, setMessageAction] = useState("");
+  /** Échec d'une commande de la fiche, affiché jusqu'à la suivante. */
+  const [echecAction, setEchecAction] = useState("");
+  const [ajoutAuDossier, setAjoutAuDossier] = useState(false);
 
   useEffect(() => {
     if (lignesFixes !== undefined) return;
@@ -480,32 +489,49 @@ export function Contacts({
   const retirerChoisi = () => {
     if (choisi === null) return;
     const id = choisi.id;
-    void (async () => {
-      if (instanceUrl !== undefined && propositionFixe === null) {
-        const effet = await envoyerRetrait(instanceUrl, id);
-        if (effet === "supprime") {
-          setRetires((etat) => new Set(etat).add(id));
-        } else {
-          setArchives((etat) => new Set(etat).add(id));
+    setEchecAction("");
+    if (instanceUrl !== undefined && propositionFixe === null) {
+      void envoyerRetrait(instanceUrl, id).then((resultat) => {
+        if (!resultat.ok) {
+          setEchecAction(`La fiche n'a pas été retirée. ${resultat.message}`);
+          return;
         }
-        return;
-      }
-      const lie = liens.some((lien) => lien.sourceId === id || lien.cibleId === id);
-      if (lie) {
-        setArchives((etat) => new Set(etat).add(id));
-        return;
-      }
-      setRetires((etat) => new Set(etat).add(id));
-    })();
+        (resultat.valeur === "supprime" ? setRetires : setArchives)((etat) => new Set(etat).add(id));
+      });
+      return;
+    }
+    const lie = liens.some((lien) => lien.sourceId === id || lien.cibleId === id);
+    (lie ? setArchives : setRetires)((etat) => new Set(etat).add(id));
   };
+
+  /** Montre la valeur tout de suite et l'écrit ; si l'écriture échoue, la valeur enregistrée revient et l'échec est dit. */
+  function poser<T>(
+    changer: Dispatch<SetStateAction<Record<string, T>>>,
+    valeur: T,
+    champ: string,
+    ecrire: (contactId: string) => Promise<void>,
+  ) {
+    if (choisi === null) return;
+    const { id } = choisi;
+    changer((etat) => ({ ...etat, [id]: valeur }));
+    if (lignesFixes !== undefined) return;
+    setEchecAction("");
+    ecrire(id).catch(() => {
+      changer((etat) => Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== id)));
+      setEchecAction(`${champ} : la modification n'a pas pu être enregistrée.`);
+    });
+  }
 
   const contactLie =
     choisi !== null && liens.some((lien) => lien.sourceId === choisi.id || lien.cibleId === choisi.id);
-  const emailsChoisi =
+  const adressesChoisi =
     choisi === null
       ? []
-      : coordsSync.filter((ligne) => ligne.contactId === choisi.id && ligne.genre === "email");
-  const peutEcrire = emailsChoisi.length > 0;
+      : adressesDuContact(
+          choisi.id,
+          libelleListeContact(choisi),
+          coordsSync.filter((ligne) => ligne.genre === "email"),
+        );
   const sirenChoisi = (choisiVu?.siren ?? choisi?.siren)?.trim() ?? "";
   const peutImporter = choisi !== null && choisi.nature === "morale" && sirenChoisi !== "";
   const compteursOnglets: Partial<Record<OngletFicheContact, number>> =
@@ -630,6 +656,7 @@ export function Contacts({
                               data-selected={selectionne ? "true" : "false"}
                               onClick={() => {
                                 setCreation(null);
+                                setEchecAction("");
                                 setSelection(contact.id);
                                 setOnglet("general");
                               }}
@@ -732,14 +759,10 @@ export function Contacts({
                       type="button"
                       className="contacts-act"
                       data-testid="contacts-ecrire"
-                      disabled={!peutEcrire}
-                      title={
-                        peutEcrire
-                          ? undefined
-                          : fr("Aucun e-mail sur cette fiche — l'écriture n'est pas encore branchée.")
-                      }
+                      disabled={adressesChoisi.length === 0}
+                      aria-describedby={adressesChoisi.length === 0 ? "contacts-ecrire-raison" : undefined}
                       onClick={() => {
-                        /* Lot 2 : bouton présent ; messagerie non branchée. */
+                        onEcrire({ ...redactionVierge(), a: adressesChoisi.slice(0, 1), autresAdresses: adressesChoisi.slice(1) });
                       }}
                     >
                       <IconMail size={14} stroke={1.8} aria-hidden />
@@ -750,7 +773,7 @@ export function Contacts({
                       className="contacts-act"
                       data-testid="contacts-ajouter-dossier"
                       onClick={() => {
-                        setMessageAction("À venir");
+                        setAjoutAuDossier(true);
                       }}
                     >
                       <IconFolderPlus size={14} stroke={1.8} aria-hidden />
@@ -770,9 +793,9 @@ export function Contacts({
                     ) : null}
                   </div>
                 </div>
-                {messageAction !== "" ? (
-                  <p className="contacts-action-msg" role="status" data-testid="contacts-action-message">
-                    {fr(messageAction)}
+                {adressesChoisi.length === 0 ? (
+                  <p id="contacts-ecrire-raison" className="contacts-action-msg" data-testid="contacts-ecrire-raison">
+                    {fr("Pour écrire, ajoutez une adresse e-mail à cette fiche.")}
                   </p>
                 ) : null}
                 <div className="contacts-onglets" role="tablist" aria-label={fr("Sections de la fiche")}>
@@ -847,55 +870,35 @@ export function Contacts({
                         recharger();
                       }}
                       onSituation={(code) => {
-                        setSituations((etat) => ({ ...etat, [choisi.id]: code }));
-                        if (lignesFixes !== undefined) return;
-                        void poserSituationFamiliale(choisi.id, code);
+                        poser(setSituations, code, "Situation familiale", (id) => poserSituationFamiliale(id, code));
                       }}
                       onForme={(code) => {
-                        setFormes((etat) => ({ ...etat, [choisi.id]: code }));
-                        if (lignesFixes !== undefined) return;
-                        void poserForme(choisi.id, code);
+                        poser(setFormes, code, "Forme", (id) => poserForme(id, code));
                       }}
                       onCapital={(centimes, monnaie) => {
-                        setCapitaux((etat) => ({ ...etat, [choisi.id]: { centimes, monnaie } }));
-                        if (lignesFixes !== undefined) return;
-                        void poserCapital(choisi.id, centimes, monnaie);
+                        poser(setCapitaux, { centimes, monnaie }, "Capital", (id) => poserCapital(id, centimes, monnaie));
                       }}
                       onGreffe={(valeur) => {
-                        setGreffes((etat) => ({ ...etat, [choisi.id]: valeur }));
-                        if (lignesFixes !== undefined) return;
-                        void poserTexteContact(choisi.id, "greffe_rcs", valeur);
+                        poser(setGreffes, valeur, "Greffe du RCS", (id) => poserTexteContact(id, "greffe_rcs", valeur));
                       }}
                       onActivite={(valeur) => {
-                        setActivites((etat) => ({ ...etat, [choisi.id]: valeur }));
-                        if (lignesFixes !== undefined) return;
-                        void poserTexteContact(choisi.id, "activite", valeur);
+                        poser(setActivites, valeur, "Activité", (id) => poserTexteContact(id, "activite", valeur));
                       }}
                       onProfession={(profession) => {
                         const retenue = retenirMentions(profession);
-                        setProfessions((etat) => ({ ...etat, [choisi.id]: retenue }));
-                        if (lignesFixes !== undefined) return;
-                        void poserProfession(choisi.id, retenue);
+                        poser(setProfessions, retenue, "Profession", (id) => poserProfession(id, retenue));
                       }}
                       onIdentite={(identite) => {
-                        setIdentites((etat) => ({ ...etat, [choisi.id]: identite }));
-                        if (lignesFixes !== undefined) return;
-                        void poserIdentite(choisi.id, identite);
+                        poser(setIdentites, identite, "Identité", (id) => poserIdentite(id, identite));
                       }}
                       onDenomination={(nom) => {
-                        setDenominations((etat) => ({ ...etat, [choisi.id]: nom }));
-                        if (lignesFixes !== undefined) return;
-                        void poserDenomination(choisi.id, nom);
+                        poser(setDenominations, nom, "Dénomination", (id) => poserDenomination(id, nom));
                       }}
                       onTva={(numero) => {
-                        setTvas((etat) => ({ ...etat, [choisi.id]: numero }));
-                        if (lignesFixes !== undefined) return;
-                        void poserTva(choisi.id, numero);
+                        poser(setTvas, numero, "N° TVA", (id) => poserTva(id, numero));
                       }}
                       onSiren={(siren) => {
-                        setSirens((etat) => ({ ...etat, [choisi.id]: siren }));
-                        if (lignesFixes !== undefined) return;
-                        void poserSiren(choisi.id, siren);
+                        poser(setSirens, siren, "SIREN", (id) => poserSiren(id, siren));
                       }}
                     />
                     )}
@@ -1029,12 +1032,20 @@ export function Contacts({
             id: "nouveau-mail",
             label: "Nouveau mail",
             testId: "contacts-nouveau-mail",
-            onClick: () => {
-              onNouveauMail?.();
-            },
+            onClick: onNouveauMail,
           },
         ]}
       />
+      <Annonce texte={echecAction} succes={false} testId="contacts-action-message" />
+      {ajoutAuDossier && choisi !== null ? (
+        <AjouterAuDossier
+          contact={{ id: choisi.id, nom: libelleListeContact(choisi) }}
+          onRelie={recharger}
+          onFermer={() => {
+            setAjoutAuDossier(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1781,7 +1792,7 @@ function FicheGenerale({
   onSiren: (siren: string | null) => void;
 }) {
   const acte = designationActe(contact, { liens, contacts });
-  const [copie, setCopie] = useState(false);
+  const [copie, setCopie] = useState<"" | "faite" | "refusee">("");
   const [genre, setGenre] = useState<GenreCoordonnee>("adresse");
   const [usage, setUsage] = useState<UsageCoordonnee>(contact.nature === "morale" ? "siege" : "domicile");
   const [valeur, setValeur] = useState("");
@@ -1867,16 +1878,16 @@ function FicheGenerale({
             const texte = fr(acte.texte);
             void navigator.clipboard.writeText(texte).then(
               () => {
-                setCopie(true);
+                setCopie("faite");
               },
               () => {
-                setCopie(false);
+                setCopie("refusee");
               },
             );
           }}
         >
           <IconCopy size={14} stroke={1.8} aria-hidden />
-          {fr(copie ? "Copié" : "Copier")}
+          {fr(copie === "faite" ? "Copié" : copie === "refusee" ? "Copie refusée" : "Copier")}
         </button>
       </div>
       <PropositionImport
@@ -2092,7 +2103,7 @@ function FicheGenerale({
         }}
         testId="contacts-panneau-edition"
       >
-        <div ref={corpsPanneau} className="flex flex-col gap-4">
+        <div ref={corpsPanneau} data-rien-a-perdre className="flex flex-col gap-4">
           {contact.nature === "physique" ? (
             <div data-section="identite" className="panneau-lateral__section">
               <IdentitePersonne
@@ -2197,6 +2208,7 @@ function FicheGenerale({
               data-testid="contacts-coordonnee-form"
               onSubmit={(event) => {
                 event.preventDefault();
+                const formulaire = event.currentTarget;
                 setMessage("");
                 void ecrireCoordonnee({
                   contactId: contact.id,
@@ -2208,6 +2220,7 @@ function FicheGenerale({
                 }).then(
                   () => {
                     setValeur("");
+                    saisieEnregistree(formulaire);
                     setMessage("Coordonnée enregistrée.");
                   },
                   () => {

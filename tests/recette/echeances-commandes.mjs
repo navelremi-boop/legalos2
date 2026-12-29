@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Échéances et commandes, partie A : l'application réelle, au vrai clic, contre l'instance locale.
+ * Échéances et commandes, parties A et B : l'application réelle, au vrai clic, contre l'instance locale.
  *
- * Un groupe d'essais par ligne A1 à A7 du PLAN, chacun sur son dossier, dans un cabinet fictif créé pour cette exécution :
+ * Un groupe d'essais par ligne A1 à A7 et B1 à B12 du PLAN, chacun sur son dossier, dans un cabinet fictif créé pour cette exécution :
  * les échéances laissées par d'autres recettes ne changent donc ni l'ordre ni les comptes. Un groupe en échec n'arrête pas
  * les suivants ; la sortie reste 1.
  *
  * Usage : node tests/recette/echeances-commandes.mjs [--build] [--essais=a1,a3] [--captures]
  * `--essais` sert à la mise au point (sortie 3 : ne vaut pas preuve). `--captures` enregistre les écrans, jour et nuit, à
- * 1240 par 800, dans `design/captures/echeances/`. Données fictives ; aucun secret n'est écrit.
+ * 1240 par 800, dans `design/captures/echeances/` et `design/captures/commandes/`. Données fictives ; aucun secret n'est écrit.
  */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -19,6 +19,7 @@ import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 import { effacerPosteLocal, empreintePosteDeveloppement } from "./lib/effacer-poste.mjs";
 import { creerPosteEssai, norme } from "./lib/poste-essai.mjs";
+import { retirerBoitesDuCabinet } from "./lib/retirer-boites.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
 const session = creerSession("echeances-commandes");
@@ -265,13 +266,15 @@ function nouveauPoste(prefixe, port) {
 
 async function ouvrirCoque(poste, email) {
   if (!poste.enMarche()) await poste.demarrer();
-  const ecran = await poste.attendreEcran(["login", "creds", "local"], 60_000, "aucun écran au démarrage");
-  if (ecran !== "local") {
+  const ecran = await poste.attendreEcran(["login", "creds", "verrou", "local"], 60_000, "aucun écran au démarrage");
+  if (ecran === "verrou") verifier("déverrouillage", (await poste.essayerMotDePasse(COLLAB.password)).ecran === "local");
+  if (ecran === "login" || ecran === "creds") {
     const refus = await poste.connecter({ email, password: COLLAB.password, nomAppareil: `Échéances ${marque}` });
     verifier("connexion au cabinet d'essai", refus === null, refus);
   }
   await poste.attendreCoque();
   await poste.lecturesEnEchec(null);
+  await poste.js("(() => { window.__decalage = 0; return true; })()");
 }
 
 const rappels = (poste, titre) => poste.js(`window.__legalosRecette.lireNotifications().filter((n) => n.titre === ${JSON.stringify(titre)}).length`);
@@ -774,6 +777,1021 @@ async function essaiConcurrence(poste) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Partie B : jeux d'essai
+// ---------------------------------------------------------------------------------------------
+
+async function creerPar(chemin, corps, quoi) {
+  const id = corps.id ?? randomUUID();
+  const r = await apiJson(ctx.jeton, "POST", chemin, { id, idempotence_cle: `cmd-${id}`, ...corps });
+  verifier(`création : ${quoi}`, r.status === 200 || r.status === 201, `${String(r.status)} ${r.texte.slice(0, 160)}`);
+  return id;
+}
+
+/** `emails` : la première est la principale. */
+async function creerContact(nom, emails = [], { nature = "morale", ...reste } = {}) {
+  const id = await creerPar("/contacts", { nature, nom, type_client: "professionnel", ...reste }, `contact ${nom}`);
+  for (const [rang, valeur] of emails.entries()) {
+    await creerPar(`/contacts/${id}/coordonnees`, { genre: "email", usage: rang === 0 ? "cabinet" : "facturation", valeur, principale: rang === 0 }, "adresse");
+  }
+  return id;
+}
+
+const qualite = (code) => sqlServeur(`SELECT id FROM qualites WHERE cabinet_id = '${ctx.cabinet}' AND code = '${code}'`);
+const relier = async (dossier, contact, code, rattache_a) =>
+  creerPar(`/dossiers/${dossier}/intervenants`, { contact_id: contact, qualite_id: await qualite(code), rattache_a }, `intervenant ${code}`);
+const compterServeur = async (table, condition) => Number(await sqlServeur(`SELECT COUNT(*) FROM ${table} WHERE ${condition}`));
+
+async function creerDocument(dossier, nom, { corbeille = false } = {}) {
+  const id = randomUUID();
+  await sqlServeur(
+    `INSERT INTO documents (id, cabinet_id, dossier_id, nom, visibilite, dossier_texte${corbeille ? ", supprime_le" : ""})
+     SELECT '${id}', cabinet_id, id, ${lit(nom)}, visibilite, id::text${corbeille ? ", now()" : ""} FROM dossiers WHERE id = '${dossier}'`,
+  );
+  return id;
+}
+
+/** Mail du cabinet, dans une boîte que le poste ne connaît pas : `dossier` le classe, `suggestion` le propose. */
+async function creerMail(objet, { dossier = null, suggestion = null } = {}) {
+  if (ctx.boite === undefined) {
+    // L'instance crée elle-même cette boîte à son prochain passage.
+    await sqlServeur(
+      `INSERT INTO comptes_mail (id, cabinet_id, type_compte, adresse, secret_ref) VALUES ('${randomUUID()}', '${ctx.cabinet}', 'classement', 'classement@cabinet-fictif.example', 'essai') ON CONFLICT DO NOTHING`,
+    );
+    ctx.boite = await sqlServeur(`SELECT id FROM comptes_mail WHERE cabinet_id = '${ctx.cabinet}' AND type_compte = 'classement'`);
+  }
+  const id = randomUUID();
+  ctx.uid = (ctx.uid ?? 0) + 1;
+  const ou = (valeur) => (valeur === null ? "NULL" : `'${valeur}'`);
+  const etat = dossier !== null ? "classe" : suggestion !== null ? "suggestion" : "a_classer";
+  await sqlServeur(
+    `INSERT INTO messages (id, cabinet_id, compte_id, dossier_id, suggestion_dossier_id, message_id, uid_validity, uid, objet, expediteur, etat_classement, date_entete)
+     VALUES ('${id}', '${ctx.cabinet}', '${ctx.boite}', ${ou(dossier)}, ${ou(suggestion)}, '<${id}@example.com>', 1, ${String(ctx.uid)}, ${lit(objet)}, 'greffe@example.com', '${etat}', '2026-11-03 09:15:00+00')`,
+  );
+  return id;
+}
+
+async function creerFacture(dossier, objet) {
+  const id = randomUUID();
+  await sqlServeur(
+    `INSERT INTO factures (id, cabinet_id, dossier_id, type, statut, objet, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, taux_tva_bp)
+     VALUES ('${id}', '${ctx.cabinet}', '${dossier}', 'facture', 'brouillon', ${lit(objet)}, 10000, 2000, 12000, 2000)`,
+  );
+  return id;
+}
+
+async function creerDiligence(dossier, description) {
+  const type = await sqlServeur(`SELECT id FROM types_diligence WHERE cabinet_id = '${ctx.cabinet}' AND code = 'temps_passe'`);
+  return creerPar(
+    "/diligences",
+    { dossier_id: dossier, date_diligence: AUJOURDHUI, type_id: type, quantite_milli: 90_000, prix_unitaire_centimes: 25_000, description },
+    `diligence ${description}`,
+  );
+}
+
+const surLePoste = (poste, table, id) =>
+  poste.attendre(`${table} : ligne sur le poste`, async () => (await poste.sqlite(`SELECT id FROM ${table} WHERE id = '${id}'`)).length === 1, 60_000);
+
+const REDACTION = "[data-testid=mails-redaction]";
+const ACTIONS = "[data-testid=barre-actions] button";
+
+async function redactionOuverte(poste, depuis) {
+  await poste.attendre(`${depuis} : la rédaction s'ouvre`, () => poste.present(REDACTION), 10_000);
+}
+const puces = (poste) => poste.js(`[...document.querySelectorAll("[data-testid=puce-a]")].map((e) => e.dataset.adresse)`);
+const propositions = (poste) => poste.js(`[...document.querySelectorAll("[data-testid=redac-proposition]")].map((e) => e.dataset.adresse)`);
+
+async function ouvrirContact(poste, id, nom) {
+  await surLePoste(poste, "contacts", id);
+  await poste.ouvrir("contacts");
+  await poste.taper("[data-testid=contacts-recherche]", nom);
+  await poste.clic(`[data-testid=contacts-ligne][data-contact-id="${id}"]`, { delaiMs: 30_000 });
+  await poste.attendre("fiche du contact", async () => (await poste.texteDe(".contacts-etq__nom")).includes(nom), 10_000);
+}
+
+const ouvrirIntercalaire = (poste, id) => poste.clic(`[data-testid=intercalaire-${id}]`);
+
+/** L'élément se voit en entier dans la fenêtre, et rien ne le recouvre. */
+async function visibleEnEntier(poste, selecteur) {
+  return poste.js(`(() => {
+    const e = document.querySelector(${JSON.stringify(selecteur)});
+    if (e === null) return "absent";
+    const r = e.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1) return "sans taille";
+    if (r.top < 0 || r.left < 0 || r.bottom > window.innerHeight || r.right > window.innerWidth) return "hors de la fenêtre : " + Math.round(r.top) + " à " + Math.round(r.bottom);
+    const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return t !== null && (t === e || e.contains(t)) ? "" : "recouvert par " + (t?.closest("[data-testid]")?.dataset.testid ?? t?.tagName ?? "rien");
+  })()`);
+}
+const curseur = (poste) => poste.js("document.activeElement?.id ?? ''");
+
+// ---------------------------------------------------------------------------------------------
+// B1. « Nouveau mail » ouvre la rédaction
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB1(poste) {
+  const nom = `Vasseur ${marque}`;
+  const dossier = await creerDossier(nom);
+  const client = await creerContact(`SAS Vasseur ${marque}`, [`vasseur-${marque}@example.com`, `compta-${marque}@example.com`]);
+  const adverse = await creerContact(`SARL Dupuis ${marque}`, [`dupuis-${marque}@example.com`]);
+  const confrere = await creerContact(`Perrin ${marque}`, [`perrin-${marque}@example.com`], { nature: "physique" });
+  const postulant = await creerContact(`Garnier ${marque}`, [`garnier-${marque}@example.com`], { nature: "physique" });
+  const lienClient = await relier(dossier, client, "client");
+  const lienAdverse = await relier(dossier, adverse, "adversaire");
+  await relier(dossier, confrere, "avocat", lienAdverse);
+  const dernier = await relier(dossier, postulant, "avocat_postulant", lienClient);
+  const muet = await creerDossier(`Sans adresse ${marque}`, "lilas");
+  await relier(muet, await creerContact(`Client muet ${marque}`), "client");
+  await surLePoste(poste, "dossier_intervenants", dernier);
+
+  for (const ecran of ["journee", "dossiers", "contacts", "facturation"]) {
+    await poste.ouvrir(ecran);
+    await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+    await redactionOuverte(poste, ecran);
+    verifier(`${ecran} : aucun destinataire, aucun dossier d'office`, (await puces(poste)).length === 0 && (await poste.texteDe("[data-testid=redac-dossier-note]")) === "Aucun dossier choisi");
+  }
+  await poste.ouvrirReglages();
+  await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+  await redactionOuverte(poste, "Réglages");
+  const sansBoite = await poste.texteDe("[data-testid=redac-sans-boite]");
+  verifier("aucune boîte connectée : dit, avec le lieu où en connecter une", sansBoite.includes("Réglages"), sansBoite);
+  ok("B1 : « Nouveau mail » ouvre la rédaction depuis La journée, Dossiers, Contacts, Facturation et Réglages");
+
+  // Une demande consommée ne rejoue pas ; « Ouvrir les mails » ouvre la boîte.
+  await poste.ouvrir("journee");
+  await poste.ouvrir("mails");
+  await sleep(1_500);
+  verifier("de retour dans Mails, la rédaction ne se rouvre pas", !(await poste.present(REDACTION)));
+  await poste.ouvrir("journee");
+  await poste.clic("[data-testid=section-mails] button", { texte: "Ouvrir les mails" });
+  await poste.attendre("Mails", () => poste.present("[data-testid=ecran-mails]"), 10_000);
+  await sleep(1_500);
+  verifier("« Ouvrir les mails » ouvre la boîte, pas un mail neuf", !(await poste.present(REDACTION)));
+
+  await poste.ouvrirDossier(dossier);
+  await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+  await redactionOuverte(poste, "dossier");
+  const { reference } = (await poste.sqlite(`SELECT reference FROM dossiers WHERE id = '${dossier}'`))[0];
+  verifier("dossier choisi", (await poste.texteDe("[data-testid=redac-dossier-note]")).includes(reference));
+  verifier("référence dans l'objet", (await poste.valeur("redac-objet")) === `Dossier ${reference}`, String(await poste.valeur("redac-objet")));
+  await poste.attendre("client et confrère adverse proposés", async () => (await propositions(poste)).length > 0, 10_000);
+  const proposees = await propositions(poste);
+  verifier(
+    "le client et le confrère adverse, ni l'adversaire ni notre postulant",
+    JSON.stringify(proposees) === JSON.stringify([`vasseur-${marque}@example.com`, `perrin-${marque}@example.com`]),
+    JSON.stringify(proposees),
+  );
+  verifier("personne n'est destinataire d'office", (await puces(poste)).length === 0);
+  await poste.clic(`[data-testid=redac-proposition][data-adresse="vasseur-${marque}@example.com"]`);
+  await poste.attendre("le client est ajouté d'un clic, lui seul", async () => JSON.stringify(await puces(poste)) === JSON.stringify([`vasseur-${marque}@example.com`]), 5_000);
+  verifier("le confrère reste proposé", JSON.stringify(await propositions(poste)) === JSON.stringify([`perrin-${marque}@example.com`]));
+  await poste.ouvrirDossier(muet);
+  await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+  await redactionOuverte(poste, "dossier sans adresse");
+  await poste.attendre("client sans adresse : dit", async () => (await poste.texteDe("[data-testid=redac-propositions]")).includes(`Client muet ${marque}`), 10_000);
+  const dit = await poste.texteDe("[data-testid=redac-propositions]");
+  verifier("la phrase dit qu'aucune adresse n'est connue", dit.includes("aucune adresse"), dit);
+  ok("B1 : depuis un dossier, dossier et référence posés, client et confrère adverse proposés, jamais d'office");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B2. Contact, « Écrire »
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB2(poste) {
+  const avec = `Notaire ${marque}`;
+  const sans = `Injoignable ${marque}`;
+  const idAvec = await creerContact(avec, [`etude-${marque}@example.com`, `factures-${marque}@example.com`]);
+  const idSans = await creerContact(sans);
+  await ouvrirContact(poste, idAvec, avec);
+  await poste.clic("[data-testid=contacts-ecrire]");
+  await redactionOuverte(poste, "Écrire");
+  verifier("l'adresse principale est destinataire, elle seule", JSON.stringify(await puces(poste)) === JSON.stringify([`etude-${marque}@example.com`]), JSON.stringify(await puces(poste)));
+  verifier("l'autre adresse est proposée", JSON.stringify(await propositions(poste)) === JSON.stringify([`factures-${marque}@example.com`]), JSON.stringify(await propositions(poste)));
+  await ouvrirContact(poste, idSans, sans);
+  verifier("sans adresse : bouton inactif", (await poste.js(`document.querySelector("[data-testid=contacts-ecrire]").disabled`)) === true);
+  verifier("la raison se lit à l'écran", (await visibleEnEntier(poste, "[data-testid=contacts-ecrire-raison]")) === "", await visibleEnEntier(poste, "[data-testid=contacts-ecrire-raison]"));
+  ok("B2 : « Écrire » ouvre la rédaction avec l'adresse principale, les autres proposées ; sans adresse, la raison est écrite");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B3. Contact, « Ajouter à un dossier »
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB3(poste) {
+  const nom = `Assureur ${marque}`;
+  const contact = await creerContact(nom, [`assureur-${marque}@example.com`]);
+  const nomDossier = `Sinistre ${marque}`;
+  const dossier = await creerDossier(nomDossier, "vert-eau");
+  await surLePoste(poste, "dossiers", dossier);
+  const contactsAvant = await compterServeur("contacts", `cabinet_id = '${ctx.cabinet}'`);
+  const liens = (code) => compterServeur("dossier_intervenants i JOIN qualites q ON q.id = i.qualite_id", `i.dossier_id = '${dossier}' AND i.contact_id = '${contact}' AND q.code = '${code}'`);
+  await ouvrirContact(poste, contact, nom);
+  await poste.clic("[data-testid=contacts-ajouter-dossier]");
+  await sleep(300);
+  const message = await poste.texteDe("[data-testid=contacts-fiche]");
+  verifier("la commande n'est plus « À venir »", !message.includes("À venir"));
+
+  const ajouter = async (code) => {
+    await poste.attendre("choix du dossier", () => poste.present("#contacts-dossier-recherche"), 5_000);
+    await poste.taper("#contacts-dossier-recherche", nomDossier);
+    await presser(poste.send, "Enter", 13, "\r");
+    await poste.choisirOption("contacts-dossier-qualite", await qualite(code));
+    await poste.clic("[data-testid=contacts-dossier-ajouter]");
+  };
+  const reponse = () => poste.texteDe("[data-testid=contacts-dossier-message]");
+  await ajouter("assureur");
+  await poste.attendre("ajout confirmé", async () => (await reponse()).includes(nomDossier), 5_000);
+  await poste.attendre("le contact existant est relié au serveur", async () => (await liens("assureur")) === 1, 60_000);
+  verifier("aucun contact recopié", (await compterServeur("contacts", `cabinet_id = '${ctx.cabinet}'`)) === contactsAvant);
+  await ajouter("assureur");
+  await poste.attendre("déjà relié avec cette qualité : dit", async () => (await reponse()).includes("déjà"), 5_000);
+  await poste.attendre("file vide", async () => (await poste.file()) === 0, 30_000);
+  verifier("rien d'écrit la seconde fois", (await liens("assureur")) === 1);
+
+  // Hors ligne : relié sur le poste, envoyé au retour du réseau.
+  await poste.js("window.__legalosRecette.disconnectSync().then(() => true)");
+  await ajouter("caution");
+  await poste.attendre("hors ligne : relié sur le poste", async () => (await poste.sqlite(`SELECT i.id FROM dossier_intervenants i JOIN qualites q ON q.id = i.qualite_id WHERE i.contact_id = '${contact}' AND q.code = 'caution'`)).length === 1, 5_000);
+  verifier("pas encore au serveur", (await liens("caution")) === 0);
+  await poste.js("window.__legalosRecette.reconnectSync().then(() => true)");
+  await poste.attendre("au retour du réseau, au serveur", async () => (await liens("caution")) === 1, 60_000);
+  await poste.clic(".panneau-lateral:not([hidden]) [data-fermer]");
+  await poste.ouvrirDossier(dossier);
+  await poste.attendre("le dossier montre l'intervenant", async () => (await poste.texteDe("[data-testid=dossier-intervenants]")).includes(nom), 10_000);
+  ok("B3 : contact existant relié avec sa qualité, sans doublon, hors ligne comme en ligne");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B4. Temps, « Voir ce qui reste à facturer »
+// ---------------------------------------------------------------------------------------------
+
+async function ouvrirTemps(poste) {
+  await poste.ouvrir("journee");
+  await poste.clic("[data-testid=section-temps] button", { texte: "Ouvrir le temps" });
+  await poste.attendre("écran Temps", () => poste.present("[data-testid=ecran-temps]"), 10_000);
+}
+
+async function essaiB4(poste) {
+  const AFFAIRE = "[data-testid=facturation-panel-a-facturer]";
+  const commandes = [
+    ["Temps, lien", async () => (await ouvrirTemps(poste), poste.clic("[data-testid=temps-volet] button", { texte: "Voir ce qui reste à facturer" }))],
+    ["Temps, barre d'actions", async () => (await ouvrirTemps(poste), poste.clic(ACTIONS, { texte: "Facturer" }))],
+    ["La journée", async () => (await poste.ouvrir("journee"), poste.clic("[data-testid=journee-non-facture] button"))],
+  ];
+  for (const [nom, ouvrir] of commandes) {
+    await ouvrir();
+    await poste.attendre(`${nom} : « À facturer »`, () => poste.present(AFFAIRE), 10_000);
+  }
+  await poste.ouvrir("journee");
+  await poste.ouvrir("facturation");
+  verifier("de retour dans Facturation, la demande ne rejoue pas", !(await poste.present(AFFAIRE)));
+  ok("B4 : « Voir ce qui reste à facturer » ouvre Facturation, « À facturer »");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B5. Dossier, « Facturer »
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB5(poste) {
+  const dossier = await creerDossier(`Facturable ${marque}`, "jaune-paille");
+  const vide = await creerDossier(`Rien à facturer ${marque}`, "rose-buvard");
+  await creerDiligence(dossier, "Conférence client");
+  const derniere = await creerDiligence(dossier, "Projet de conclusions");
+  const offerte = await creerDiligence(dossier, "Appel offert");
+  await sqlServeur(`UPDATE diligences SET facturable = FALSE, revision = revision + 1 WHERE id = '${offerte}'`);
+  await surLePoste(poste, "diligences", derniere);
+  await poste.attendre("diligence offerte sur le poste", async () => (await poste.sqlite(`SELECT facturable FROM diligences WHERE id = '${offerte}'`))[0]?.facturable === 0, 60_000);
+  const PANNEAU = "[data-testid=diligences-panneau-brouillon]";
+  await poste.ouvrirDossier(dossier);
+  await poste.clic(ACTIONS, { texte: "Facturer" });
+  await poste.attendre("préparation de facture ouverte", () => poste.present(PANNEAU), 10_000);
+  verifier("dans ce dossier", await poste.present(`[data-testid=ecran-dossier][data-dossier-id="${dossier}"]`));
+  const texte = await poste.texteDe(PANNEAU);
+  verifier("les deux diligences libres et facturables", texte.includes("2 diligence") && texte.includes("750,00"), texte);
+  verifier("panneau visible, sa commande aussi", (await visibleEnEntier(poste, "[data-testid=diligences-creer-brouillon]")) === "", await visibleEnEntier(poste, "[data-testid=diligences-creer-brouillon]"));
+  await poste.clic("[data-testid=diligences-panneau-annuler]");
+  await ouvrirIntercalaire(poste, "chrono");
+  await ouvrirIntercalaire(poste, "diligences");
+  await sleep(2_000);
+  verifier("de retour dans les diligences, le panneau ne se rouvre pas", !(await poste.present(PANNEAU)));
+
+  await poste.ouvrirDossier(vide);
+  await poste.clic(ACTIONS, { texte: "Facturer" });
+  await poste.attendre("rien à facturer : dit", async () => (await poste.texteDe("[data-testid=diligences-message]")).includes("Rien à facturer"), 10_000);
+  verifier("sans panneau vide", !(await poste.present(PANNEAU)));
+  ok("B5 : « Facturer » ouvre les diligences du dossier, préparation prête ; rien à facturer : dit, sans panneau");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B6. « Ajouter un élément du chrono »
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB6(poste) {
+  const dossier = await creerDossier(`Pièces ${marque}`, "kraft");
+  const autre = await creerDossier(`Autre ${marque}`, "lilas");
+  const piece = await creerDocument(dossier, `Bail commercial ${marque}.pdf`);
+  const seconde = await creerDocument(dossier, `État des lieux ${marque}.pdf`);
+  const jetee = await creerDocument(dossier, `Brouillon jeté ${marque}.pdf`, { corbeille: true });
+  const ailleurs = await creerDocument(autre, `Pièce d'un autre dossier ${marque}.pdf`);
+  const mail = await creerMail(`Convocation ${marque}`, { dossier });
+  const facture = await creerFacture(dossier, `Provision ${marque}`);
+  const nomIntercalaire = `Annexes ${marque}`.slice(0, 24);
+  const intercalaire = await creerPar(`/dossiers/${dossier}/intercalaires`, { nom: nomIntercalaire }, "intercalaire");
+  const lien = await creerPar(`/intercalaires/${intercalaire}/elements`, { type_element: "piece", element_id: piece }, "rattachement");
+  const refuse = await apiJson(ctx.jeton, "POST", `/intercalaires/${intercalaire}/elements`, { id: randomUUID(), idempotence_cle: randomUUID(), type_element: "piece", element_id: ailleurs });
+  verifier("l'API refuse un élément d'un autre dossier", refuse.status === 404, String(refuse.status));
+  await surLePoste(poste, "intercalaire_elements", lien);
+  await surLePoste(poste, "factures", facture);
+  await surLePoste(poste, "messages", mail);
+
+  await poste.ouvrirDossier(dossier);
+  await poste.clic(`[data-testid=intercalaire-perso-${intercalaire}]`, { delaiMs: 15_000 });
+  const ligne = (element) => `[data-testid=intercalaire-element][data-element-id="${element}"]`;
+  await poste.attendre("élément rattaché affiché", () => poste.present(ligne(piece)), 10_000);
+  const affiche = await poste.texteDe(ligne(piece));
+  verifier("titre et date, pas l'identifiant", affiche.includes(`Bail commercial ${marque}.pdf`) && affiche.includes(AUJOURDHUI.slice(0, 4)) && !affiche.includes(piece.slice(0, 8)), affiche);
+  verifier("plus de note liée à un identifiant tiré au hasard", !(await poste.present("[data-testid=intercalaire-rattacher-note]")));
+
+  await poste.clic("[data-testid=intercalaire-ajouter-element]");
+  const choix = (element) => `[data-testid=choix-element][data-element-id="${element}"]`;
+  await poste.attendre("éléments du dossier proposés", () => poste.present(choix(mail)), 10_000);
+  const proposes = await poste.js(`[...document.querySelectorAll("[data-testid=choix-element]")].map((e) => e.dataset.elementId)`);
+  verifier("mails, documents et factures du dossier, sans la corbeille ni les autres dossiers", JSON.stringify([...proposes].sort()) === JSON.stringify([piece, seconde, mail, facture].sort()) && !proposes.includes(jetee), JSON.stringify(proposes));
+  const texteMail = await poste.texteDe(choix(mail));
+  verifier("titre et date du mail", texteMail.includes(`Convocation ${marque}`) && texteMail.includes("3 novembre 2026"), texteMail);
+  verifier("déjà présent : marqué, sans action", (await poste.texteDe(choix(piece))).includes("Déjà présent") && !(await poste.present(`${choix(piece)} button`)));
+  await poste.taper("[data-testid=choix-element-recherche]", "provision");
+  await poste.attendre("recherche", async () => (await poste.js(`document.querySelectorAll("[data-testid=choix-element]").length`)) === 1, 5_000);
+  await poste.clic(`${choix(facture)} button`);
+  await poste.attendre("facture rattachée au serveur", async () => (await compterServeur("intercalaire_elements", `intercalaire_id = '${intercalaire}' AND type_element = 'facture' AND element_id = '${facture}'`)) === 1, 60_000);
+  await poste.taper("[data-testid=choix-element-recherche]", "");
+  await poste.clic(`${choix(mail)} button`);
+  await poste.attendre("mail rattaché au serveur", async () => (await compterServeur("intercalaire_elements", `intercalaire_id = '${intercalaire}' AND type_element = 'mail' AND element_id = '${mail}'`)) === 1, 60_000);
+  await poste.clic(".panneau-lateral:not([hidden]) [data-fermer]");
+  await poste.attendre("les trois éléments, par leur titre", async () => {
+    const liste = await poste.texteDe("[data-testid=intercalaire-elements]");
+    return ["Bail commercial", "Provision", "Convocation"].every((t) => liste.includes(t));
+  }, 10_000);
+
+  // Audience rattachée par le passé : montrée avec son titre, jamais donnée pour supprimée.
+  const audience = await creerElement(dossier, "audience", `Plaidoirie ${marque}`, dans(30));
+  await sqlServeur(
+    `INSERT INTO intercalaire_elements (id, cabinet_id, intercalaire_id, dossier_id, type_element, element_id, visibilite)
+     VALUES ('${randomUUID()}', '${ctx.cabinet}', '${intercalaire}', '${dossier}', 'audience', '${audience}', 'public')`,
+  );
+  await poste.attendre("audience rattachée : titre affiché", async () => (await poste.texteDe(ligne(audience))).includes(`Plaidoirie ${marque}`), 60_000);
+
+  // Élément supprimé depuis : dit, et retirable.
+  await sqlServeur(`UPDATE documents SET supprime_le = now(), revision = revision + 1 WHERE id = '${piece}'`);
+  await poste.attendre("élément supprimé : dit", async () => (await poste.texteDe(ligne(piece))).includes("Élément supprimé"), 60_000);
+  await poste.clic(`${ligne(piece)} [data-testid=intercalaire-detacher]`);
+  await poste.attendre("retiré au serveur", async () => (await compterServeur("intercalaire_elements", `id = '${lien}'`)) === 0, 60_000);
+  verifier("le document reste dans le dossier", (await compterServeur("documents", `id = '${piece}'`)) === 1);
+  ok("B6 : éléments du chrono choisis par leur titre et leur date ; un élément supprimé est dit et se retire");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B7. Panneaux au-dessus de la barre du haut
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB7(poste) {
+  const nom = `Panneaux ${marque}`;
+  const contact = await creerContact(nom, []);
+  const dossier = await creerDossier(nom, "gris-perle");
+  await surLePoste(poste, "dossiers", dossier);
+  const OUVERT = ".panneau-lateral:not([hidden])";
+  const cas = [
+    ["agenda, « Nouvel élément »", async () => (await poste.ouvrir("agenda"), poste.clic("[data-testid=agenda-creer]"))],
+    ["agenda, « Calculer un délai »", () => poste.clic("[data-testid=agenda-calculer-delai]")],
+    ["dossier, « Parties et dossiers liés »", async () => (await poste.ouvrirDossier(dossier), poste.clic("[data-testid=panneau-parties-ouvrir]"))],
+    ["dossier, « Convention d'honoraires »", () => poste.clic("[data-testid=convention-ouvrir]")],
+    ["contact, « Modifier »", async () => (await ouvrirContact(poste, contact, nom), poste.clic(".fiche-generale .sec-t button", { texte: "Modifier" }))],
+    ["compte, « Mon profil »", async () => (await poste.clic("[data-testid=menu-compte]"), poste.clic("[data-testid=menu-compte-profil]"))],
+  ];
+  const caches = [];
+  for (const [quoi, ouvrir] of cas) {
+    await ouvrir();
+    await poste.attendre(`${quoi} : panneau ouvert`, () => poste.present(OUVERT), 5_000);
+    await sleep(400);
+    for (const [partie, selecteur] of [["titre", ".panneau-lateral__titre"], ["Fermer", "[data-fermer]"]]) {
+      const defaut = await visibleEnEntier(poste, `${OUVERT} ${selecteur}`);
+      if (defaut !== "") caches.push(`${quoi}, ${partie} : ${defaut}`);
+    }
+    if (caches.length > 0) await presser(poste.send, "Escape", 27);
+    else await poste.clic(`${OUVERT} [data-fermer]`);
+    await poste.attendre(`${quoi} : panneau fermé`, async () => !(await poste.present(OUVERT)), 5_000);
+  }
+  verifier("titre et « Fermer » visibles sur chaque panneau", caches.length === 0, caches.join(" ; "));
+  ok("B7 : le titre et « Fermer » de chaque panneau latéral sont au-dessus de la barre du haut");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B8. « Nouveau dossier » avec 40 dossiers
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB8(poste) {
+  let dernier = "";
+  for (let i = 0; i < 40; i += 1) dernier = await creerDossier(`Série ${String(i + 1).padStart(2, "0")} ${marque}`);
+  await surLePoste(poste, "dossiers", dernier);
+  await poste.ouvrir("dossiers");
+  await poste.attendre("40 dossiers à l'écran", async () => (await poste.js(`document.querySelectorAll("[data-testid=liste-dossier]").length`)) >= 40, 15_000);
+  for (const position of ["fin", "début"]) {
+    await poste.js(`(() => {
+      const liste = document.querySelector("[data-testid=dossiers-liste]");
+      const y = ${JSON.stringify(position)} === "fin" ? 100_000 : 0;
+      for (const zone of [liste, document.querySelector(".dossiers-apercu")]) zone.scrollTop = y;
+      window.scrollTo(0, y);
+      return true;
+    })()`);
+    await poste.clic("[data-testid=dossiers-nouveau]");
+    await poste.attendre("formulaire", () => poste.present("#dossier-nom"), 5_000);
+    await sleep(300);
+    const defaut = await visibleEnEntier(poste, "#dossier-nom");
+    verifier(`liste à la ${position} : premier champ visible`, defaut === "", defaut);
+    verifier(`liste à la ${position} : curseur dedans`, (await curseur(poste)) === "dossier-nom", await curseur(poste));
+    await poste.clic("[data-testid=dossiers-annuler]");
+  }
+  await poste.ouvrir("journee");
+  await poste.clic(ACTIONS, { texte: "Nouveau dossier" });
+  await poste.attendre("formulaire depuis La journée", () => poste.present("#dossier-nom"), 5_000);
+  verifier("depuis La journée : visible, curseur dedans", (await visibleEnEntier(poste, "#dossier-nom")) === "" && (await curseur(poste)) === "dossier-nom", await curseur(poste));
+  await poste.clic(".panneau-modal button", { texte: "Fermer" });
+  ok("B8 : avec 40 dossiers, « Nouveau dossier » montre le formulaire et y met le curseur");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B9. Compteurs des intercalaires
+// ---------------------------------------------------------------------------------------------
+
+const STANDARDS = ["chrono", "procedure", "documents", "mails", "diligences", "factures"];
+/** Nombre affiché par intercalaire ; `null` : rien. */
+const compteursAffiches = (poste) =>
+  poste.js(`Object.fromEntries(${JSON.stringify(STANDARDS)}.map((id) => [id, document.querySelector("[data-testid=intercalaire-" + id + "] em")?.textContent ?? null]))`);
+
+async function essaiB9(poste) {
+  const dossier = await creerDossier(`Compteurs ${marque}`, "bleu-classeur");
+  for (const n of [1, 2, 3]) await creerDocument(dossier, `Pièce ${String(n)} ${marque}.pdf`);
+  await creerDocument(dossier, `Jetée ${marque}.pdf`, { corbeille: true });
+  for (const n of [1, 2]) await creerMail(`Mail ${String(n)} ${marque}`, { dossier });
+  await creerDiligence(dossier, "Étude du dossier");
+  const facture = await creerFacture(dossier, `Note d'honoraires ${marque}`);
+  await surLePoste(poste, "factures", facture);
+  await poste.ouvrirDossier(dossier);
+  const attendu = { procedure: null, documents: "3", mails: "2", diligences: "1", factures: "1" };
+  const egal = (vus, voulus) => Object.entries(voulus).every(([id, n]) => vus[id] === n);
+  await poste.attendre("vrais nombres", async () => egal(await compteursAffiches(poste), attendu), 15_000).catch(async (err) => {
+    throw new Error(`${err.message} ; à l'écran : ${JSON.stringify(await compteursAffiches(poste))}`);
+  });
+  for (const [table, id] of [["documents", "documents"], ["factures", "factures"], ["diligences", "diligences"]]) {
+    await poste.lecturesEnEchec(table);
+    await poste.attendre(`${table} illisibles : aucun nombre`, async () => (await compteursAffiches(poste))[id] === null, 10_000);
+  }
+  await poste.lecturesEnEchec("messages");
+  await poste.attendre("mails illisibles : aucun nombre, les autres restent", async () => egal(await compteursAffiches(poste), { ...attendu, mails: null }), 10_000);
+  await poste.lecturesEnEchec(null);
+  await poste.attendre("nombres de retour", async () => egal(await compteursAffiches(poste), attendu), 10_000);
+  ok("B9 : vrais nombres ; lecture en échec ou intercalaire sans contenu : rien");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B10. Tout échec d'une commande s'affiche
+// ---------------------------------------------------------------------------------------------
+
+/** Répond `statut` aux appels de l'interface dont l'adresse contient `motif`, pendant `geste`. */
+async function repondre(poste, methode, motif, statut, geste) {
+  let vus = 0;
+  const surMessage = (evenement) => {
+    const { method, params } = JSON.parse(String(evenement.data));
+    if (method !== "Fetch.requestPaused") return;
+    const { requestId, request } = params;
+    if (request.method !== methode) return void poste.send("Fetch.continueRequest", { requestId });
+    vus += 1;
+    void poste.send("Fetch.fulfillRequest", { requestId, responseCode: statut, responseHeaders: [{ name: "access-control-allow-origin", value: "*" }], body: Buffer.from("{}").toString("base64") });
+  };
+  poste.page.ws.addEventListener("message", surMessage);
+  await poste.send("Fetch.enable", { patterns: [{ urlPattern: `*${motif}*` }] });
+  try {
+    await geste();
+    verifier(`la commande a appelé l'instance (${motif})`, vus > 0);
+  } finally {
+    await poste.send("Fetch.disable");
+    poste.page.ws.removeEventListener("message", surMessage);
+  }
+}
+
+async function essaiB10(poste) {
+  const nom = `Archivable ${marque}`;
+  const contact = await creerContact(nom, []);
+  const dossier = await creerDossier(`Échecs ${marque}`, "vert-amande");
+  await surLePoste(poste, "dossier_intervenants", await relier(dossier, contact, "adversaire"));
+  await creerContact(`Autre ${nom}`, []);
+  const mail = await creerMail(`Mail à classer ${marque}`, { suggestion: dossier });
+  await surLePoste(poste, "messages", mail);
+  const affiche = (texte) => poste.attendre(`« ${texte} » à l'écran`, async () => (await poste.texteAffiche()).includes(texte), 15_000);
+  const echecs = [];
+  const eprouver = async (quoi, geste) => {
+    await geste().catch((err) => echecs.push(`${quoi} (${err.message})`));
+    await poste.lecturesEnEchec(null);
+    await poste.send("Fetch.disable");
+  };
+
+  await eprouver("contact, retrait refusé pour session expirée", async () => {
+    await ouvrirContact(poste, contact, nom);
+    const RETIRER = "[data-testid=contacts-archiver], [data-testid=contacts-supprimer]";
+    await repondre(poste, "DELETE", `/contacts/${contact}`, 401, async () => {
+      await poste.clic(RETIRER);
+      await affiche("La session a expiré. Reconnectez-vous.");
+    });
+    verifier("la fiche n'est pas donnée pour archivée", !(await poste.texteDe(`[data-testid=contacts-ligne][data-contact-id="${contact}"]`)).includes("Archivé"));
+  });
+  await eprouver("La journée, « Classer » refusé", async () => {
+    await poste.ouvrir("journee");
+    const ligne = `[data-testid=section-mails] [data-id="${mail}"]`;
+    await poste.attendre("mail à classer", () => poste.present(ligne), 30_000);
+    await repondre(poste, "POST", `/messages/${mail}/classer`, 500, async () => {
+      await poste.clic(`${ligne} button`, { texte: "Classer" });
+      await affiche("Classement impossible");
+    });
+    verifier("le mail reste à classer", await poste.present(ligne));
+  });
+  await eprouver("dossier, intercalaire impossible à créer", async () => {
+    await poste.ouvrirDossier(dossier);
+    await poste.clic("[data-testid=intercalaire-ajout]");
+    await poste.lecturesEnEchec("restreint, visibilite FROM dossiers");
+    await poste.taper("[data-testid=intercalaire-saisie]", "Perdu");
+    await presser(poste.send, "Enter", 13, "\r");
+    await affiche("L'intercalaire n'a pas pu être créé");
+  });
+  await eprouver("convention, levée de l'alerte impossible", async () => {
+    await poste.ouvrirDossier(dossier);
+    await poste.clic("[data-testid=convention-ouvrir]");
+    await poste.lecturesEnEchec("visibilite FROM dossiers WHERE id");
+    await poste.clic("[data-testid=convention-lever]");
+    await affiche("La levée de l'alerte n'a pas pu être enregistrée");
+  });
+  await presser(poste.send, "Escape", 27);
+  verifier("chaque échec se lit à l'écran", echecs.length === 0, echecs.join(" ; "));
+  ok("B10 : session expirée, refus de l'instance et écriture impossible sont dits, et rien n'est donné pour fait");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B11. Réglages, « Se déconnecter (test) »
+// ---------------------------------------------------------------------------------------------
+
+async function essaiB11(poste) {
+  await poste.ouvrirReglages();
+  verifier("la commande d'essai n'existe plus", !(await poste.texteDuDocument()).includes("Se déconnecter (test)"));
+  await poste.clic("[data-testid=menu-compte]");
+  verifier("« Se déconnecter » reste dans le menu du compte", (await poste.texteAffiche()).includes("Se déconnecter"));
+  await presser(poste.send, "Escape", 27);
+  ok("B11 : « Se déconnecter (test) » retiré des Réglages");
+}
+
+// ---------------------------------------------------------------------------------------------
+// B12. Chronomètre, veille, verrouillage, déconnexion
+// ---------------------------------------------------------------------------------------------
+
+const CHRONO = "[data-testid=temps-chrono]";
+const QUESTION = "[data-testid=chrono-interruption]";
+const BOITE = "[data-testid=dialogue-session]";
+const MINUTE_MS = 60_000;
+
+/**
+ * Décale l'heure lue par la page. D'un battement au suivant l'horloge saute d'autant : ce que voit le chronomètre au
+ * réveil d'un poste en veille, dont les minuteries n'ont pas tourné.
+ */
+const decalerHorloge = (poste, ms) =>
+  poste.js(`(() => {
+    window.__heureReelle ??= Date.now.bind(Date);
+    window.__decalage = (window.__decalage ?? 0) + ${String(ms)};
+    Date.now = () => window.__heureReelle() + window.__decalage;
+    return true;
+  })()`);
+const phaseChrono = (poste) => poste.attribut(CHRONO, "data-phase");
+const dureeChrono = (poste) => poste.texteDe(".temps-chrono__duree");
+/** « 0 h 10 » : une minute de plus est admise, l'essai dure. */
+const dureeEst = async (poste, minutes) => {
+  const ecrite = (n) => (n % 60 === 0 ? `${String(Math.floor(n / 60))} h` : `${String(Math.floor(n / 60))} h ${String(n % 60)}`);
+  return [ecrite(minutes), ecrite(minutes + 1)].includes(await dureeChrono(poste));
+};
+const attendreDuree = (poste, quoi, minutes) =>
+  poste.attendre(`${quoi} : ${String(minutes)} min affichées`, () => dureeEst(poste, minutes), 8_000);
+
+/** Démarre le chronomètre sur un dossier, depuis ce dossier. */
+async function demarrerChronometre(poste, dossier) {
+  await surLePoste(poste, "dossiers", dossier);
+  await poste.ouvrirDossier(dossier);
+  await poste.ouvrirMenu("menu-compte-temps");
+  await poste.attendre("aucun chronomètre avant l'essai", async () => (await phaseChrono(poste)) === "arrete", 10_000);
+  await poste.clic("[data-testid=chrono-demarrer]");
+  await poste.attendre("chronomètre en marche", async () => (await phaseChrono(poste)) === "en-cours", 5_000);
+}
+
+/** Une minute au chronomètre, sans toucher à l'horloge. */
+async function laisserCourir(poste) {
+  await poste.attendre("une minute au chronomètre", async () => (await dureeChrono(poste)) === "0 h 1", 75_000);
+}
+
+async function ouvrirChronometre(poste) {
+  await poste.ouvrirMenu("menu-compte-temps");
+  await poste.attendre("écran Temps", () => poste.present(CHRONO), 10_000);
+}
+
+/** Arrête et enregistre ce qui reste d'un essai : le suivant part d'un chronomètre arrêté. */
+async function enregistrerChronometre(poste, dossier, minutes) {
+  const avant = Number((await poste.sqlite(`SELECT COUNT(*) AS n FROM temps_saisis WHERE dossier_id = '${dossier}'`))[0].n);
+  await poste.clic("[data-testid=chrono-arreter]");
+  await poste.clic("[data-testid=chrono-enregistrer]");
+  await poste.attendre("chronomètre arrêté", async () => (await phaseChrono(poste)) === "arrete", 10_000);
+  const lignes = await poste.sqlite(
+    `SELECT t.minutes, t.intervenant_id, d.id AS diligence FROM temps_saisis t LEFT JOIN diligences d ON d.id = t.id WHERE t.dossier_id = '${dossier}' ORDER BY t.cree_le`,
+  );
+  verifier("un temps de plus, une seule fois", lignes.length === avant + 1, String(lignes.length));
+  const { minutes: lues, diligence } = lignes.at(-1);
+  verifier("la durée enregistrée est juste", Number(lues) === minutes || Number(lues) === minutes + 1, `${String(lues)} au lieu de ${String(minutes)}`);
+  verifier("la diligence l'accompagne", diligence !== null);
+}
+
+/** Demande la déconnexion et attend la boîte prête. */
+async function demanderDeconnexion(poste) {
+  await poste.demander("menu-compte-deconnexion");
+}
+async function confirmerDeconnexion(poste) {
+  await poste.clic("[data-testid=dialogue-confirmer]");
+  await poste.attendreEcran(["login", "creds"], 30_000, "pas d'écran de connexion après la déconnexion");
+}
+const motDePasseAccepte = async (poste) => {
+  verifier("déverrouillage", (await poste.essayerMotDePasse(COLLAB.password)).ecran === "local");
+  await poste.attendreCoque();
+};
+
+/** Le taux du cabinet, sans quoi aucun temps ne s'enregistre depuis le chronomètre. */
+async function assurerTaux(poste) {
+  if (ctx.taux === undefined) {
+    ctx.taux = randomUUID();
+    await sqlServeur(`INSERT INTO taux_horaires (id, cabinet_id, centimes_par_heure) VALUES ('${ctx.taux}', '${ctx.cabinet}', 24000)`);
+  }
+  await surLePoste(poste, "taux_horaires", ctx.taux);
+}
+
+async function essaiB12Veille(poste) {
+  await assurerTaux(poste);
+  const dossier = await creerDossier(`Veille ${marque}`);
+  await demarrerChronometre(poste, dossier);
+
+  const avant = Date.now();
+  await decalerHorloge(poste, 10 * MINUTE_MS);
+  await attendreDuree(poste, "battements suspendus dix minutes", 10);
+  const heures = [0, 1_000, 2_000].map((recul) => {
+    const [debut, fin] = [avant - recul, avant - recul + 10 * MINUTE_MS].map((i) => parisDe(i).heure.replace(/^0?(\d+):/u, "$1 h "));
+    return `de ${debut} à ${fin}`;
+  });
+  const question = await poste.texteDe(QUESTION);
+  verifier("la question nomme l'interruption", heures.some((h) => question.includes(h)), `${question} / ${heures[0]}`);
+  await poste.ouvrir("journee");
+  await sleep(2_500);
+  verifier("la question suit l'utilisateur et reste", await poste.present(QUESTION));
+  await ouvrirChronometre(poste);
+  verifier("rien n'est retiré sans réponse", await dureeEst(poste, 10), await dureeChrono(poste));
+
+  await poste.clic("[data-testid=chrono-arreter]");
+  await poste.attendre("l'arrêt attend la réponse", async () => (await phaseChrono(poste)) === "confirmation", 5_000);
+  verifier("l'arrêt pose la question", await poste.present(QUESTION));
+  verifier("rien ne s'enregistre avant la réponse", !(await poste.present("[data-testid=chrono-enregistrer]")));
+  await poste.clic("[data-testid=chrono-ne-pas-compter]");
+  await attendreDuree(poste, "« Ne pas la compter »", 0);
+  verifier("la question a sa réponse", !(await poste.present(QUESTION)));
+  await poste.clic("[data-testid=chrono-reprendre]");
+
+  await decalerHorloge(poste, 3 * MINUTE_MS);
+  await attendreDuree(poste, "page ralentie trois minutes", 3);
+  verifier("trois minutes sans battement : aucune question", !(await poste.present(QUESTION)));
+
+  await decalerHorloge(poste, 10 * MINUTE_MS);
+  await poste.attendre("seconde interruption", () => poste.present(QUESTION), 5_000);
+  await poste.clic("[data-testid=chrono-compter]");
+  await attendreDuree(poste, "« La compter »", 13);
+
+  await decalerHorloge(poste, -60 * MINUTE_MS);
+  await sleep(2_500);
+  verifier("horloge reculée d'une heure : le temps reste", await dureeEst(poste, 13), await dureeChrono(poste));
+  await decalerHorloge(poste, 2 * MINUTE_MS);
+  await attendreDuree(poste, "après le recul, le compte reprend", 15);
+  await enregistrerChronometre(poste, dossier, 15);
+  ok("B12 : dix minutes sans battement comptées, interruption nommée et tranchée, horloge reculée sans perte");
+}
+
+async function essaiB12Verrou(poste) {
+  const dossier = await creerDossier(`Verrou ${marque}`);
+  await assurerTaux(poste);
+  await demarrerChronometre(poste, dossier);
+  await poste.verrouiller();
+  verifier("l'écran de verrou ne dit rien du chronomètre", !(await poste.texteDuDocument()).includes("Chronomètre"));
+  await decalerHorloge(poste, 4 * MINUTE_MS);
+  await sleep(1_500);
+  await motDePasseAccepte(poste);
+  await ouvrirChronometre(poste);
+  verifier("il a continué", (await phaseChrono(poste)) === "en-cours", await phaseChrono(poste));
+  await attendreDuree(poste, "quatre minutes sous le verrou", 4);
+
+  // Relance sous le verrou : retrouvé au bon mot de passe seulement.
+  await poste.verrouiller();
+  await sleep(6_000);
+  await poste.arreter();
+  await poste.demarrer();
+  await poste.attendreEcran(["verrou"], 60_000, "écran de verrou au démarrage");
+  await motDePasseAccepte(poste);
+  await ouvrirChronometre(poste);
+  verifier("retrouvé après une relance sous le verrou", (await phaseChrono(poste)) === "en-cours", await phaseChrono(poste));
+  await enregistrerChronometre(poste, dossier, 4);
+  ok("B12 : verrouillé, le chronomètre continue ; relancé sous le verrou, il est retrouvé");
+}
+
+async function essaiB12Relance(poste) {
+  const dossier = await creerDossier(`Relance ${marque}`);
+  await assurerTaux(poste);
+
+  // Fenêtre fermée par sa croix, dix minutes plus tôt à l'horloge de la page : l'interruption part de la fermeture.
+  await decalerHorloge(poste, -10 * MINUTE_MS);
+  await demarrerChronometre(poste, dossier);
+  await sleep(20_000);
+  const fermee = (await poste.fermerFenetre()) - 10 * MINUTE_MS;
+  await ouvrirCoque(poste, ctx.titulaire);
+  await poste.attendre("la question se pose dès l'ouverture", () => poste.present(QUESTION), 10_000);
+  const { interruptions } = JSON.parse(await poste.js(`Object.entries(localStorage).find(([c]) => c.startsWith("legalos.chronometre."))[1]`));
+  const ecart = fermee - interruptions[0].debut;
+  verifier("l'interruption part de la fermeture de la fenêtre", Math.abs(ecart) < 5_000, `${String(ecart)} ms`);
+  await ouvrirChronometre(poste);
+  await poste.clic("[data-testid=chrono-ne-pas-compter]");
+  await attendreDuree(poste, "seul le temps d'avant la fermeture reste", 0);
+  await enregistrerChronometre(poste, dossier, 0);
+
+  // Application tuée : même retour.
+  await decalerHorloge(poste, -10 * MINUTE_MS);
+  await demarrerChronometre(poste, dossier);
+  await sleep(7_000);
+  await poste.arreter();
+  await ouvrirCoque(poste, ctx.titulaire);
+  await poste.attendre("la question se pose dès l'ouverture", () => poste.present(QUESTION), 10_000);
+  await ouvrirChronometre(poste);
+  verifier("il tourne toujours", (await phaseChrono(poste)) === "en-cours", await phaseChrono(poste));
+  await attendreDuree(poste, "l'application fermée dix minutes est comptée d'abord", 10);
+  await poste.attendre("dossier retrouvé", async () => (await poste.texteDe("[data-testid=chrono-dossier]")) !== "", 10_000);
+  await poste.clic("[data-testid=chrono-ne-pas-compter]");
+  await attendreDuree(poste, "l'interruption retirée", 0);
+
+  await decalerHorloge(poste, 3 * MINUTE_MS);
+  await attendreDuree(poste, "trois minutes de plus", 3);
+  await poste.clic("[data-testid=chrono-pause]");
+  // Travail commencé deux jours plus tôt : le temps gardé porte ce jour-là.
+  const jourTravail = dans(-2);
+  await poste.js(`(() => {
+    const cle = Object.keys(localStorage).find((c) => c.startsWith("legalos.chronometre."));
+    localStorage.setItem(cle, JSON.stringify({ ...JSON.parse(localStorage.getItem(cle)), commenceLe: ${String(Date.parse(instantParis(jourTravail, "10:00")))} }));
+    return true;
+  })()`);
+  await sleep(7_000);
+  await poste.arreter();
+  await ouvrirCoque(poste, ctx.titulaire);
+  await ouvrirChronometre(poste);
+  verifier("en pause, il le reste", (await phaseChrono(poste)) === "pause", await phaseChrono(poste));
+  await attendreDuree(poste, "le temps d'avant la pause", 3);
+  verifier("une pause n'est pas une interruption", !(await poste.present(QUESTION)));
+  await enregistrerChronometre(poste, dossier, 3);
+  const datees = await poste.sqlite(`SELECT COUNT(*) AS n FROM diligences WHERE dossier_id = '${dossier}' AND date_diligence = '${jourTravail}'`);
+  verifier("la diligence porte le jour du travail", Number(datees[0].n) === 1, String(datees[0].n));
+  ok("B12 : application arrêtée puis relancée, temps, dossier et phase retrouvés, interruption demandée");
+}
+
+async function essaiB12Deconnexion(poste) {
+  const dossier = await creerDossier(`Départ ${marque}`);
+  await assurerTaux(poste);
+  await demarrerChronometre(poste, dossier);
+  await decalerHorloge(poste, 10 * MINUTE_MS);
+  await poste.attendre("interruption", () => poste.present(QUESTION), 5_000);
+  await demanderDeconnexion(poste);
+  const annonce = await poste.texteDe("[data-testid=dialogue-chronometre]");
+  verifier("la boîte dit le temps en cours", /0 h 1[01]/u.test(annonce), annonce);
+  verifier("elle ne parle plus de remise à zéro", !(await poste.texteDe(BOITE)).includes("remis à zéro"));
+  verifier("« Le garder » est choisi d'office", (await poste.attribut("[data-testid=dialogue-temps-garder]", "aria-pressed")) === "true");
+  await poste.clic("[data-testid=dialogue-temps-enregistrer]");
+  verifier("la question se pose avant d'enregistrer", await poste.present(`${BOITE} ${QUESTION}`));
+  verifier("rien ne se confirme sans réponse", await poste.js(`document.querySelector("[data-testid=dialogue-confirmer]").disabled`));
+  await poste.clic(`${BOITE} [data-testid=chrono-compter]`);
+  await confirmerDeconnexion(poste);
+  await poste.attendre(
+    "le temps est écrit avant la fermeture de la base, une fois",
+    () => Number(poste.lireDisque(`SELECT COUNT(*) FROM ps_data__temps_saisis WHERE json_extract(data, '$.dossier_id') = '${dossier}'`)[0][0]) === 1,
+    10_000,
+  );
+  await ouvrirCoque(poste, ctx.titulaire);
+  await poste.attendre(
+    "le temps arrive au serveur",
+    async () => (await sqlServeur(`SELECT string_agg(minutes::text, ',') FROM temps_saisis WHERE dossier_id = '${dossier}'`)).match(/^1[01]$/u) !== null,
+    60_000,
+  );
+  await ouvrirChronometre(poste);
+  verifier("enregistré, il n'est pas gardé aussi", (await phaseChrono(poste)) === "arrete", await phaseChrono(poste));
+
+  // Un enregistrement refusé arrête la déconnexion ; « Le garder » passe toujours.
+  await demarrerChronometre(poste, dossier);
+  await decalerHorloge(poste, 4 * MINUTE_MS);
+  await attendreDuree(poste, "avant l'échec", 4);
+  await poste.lecturesEnEchec("taux_horaires");
+  await demanderDeconnexion(poste);
+  await poste.clic("[data-testid=dialogue-temps-enregistrer]");
+  await poste.clic("[data-testid=dialogue-confirmer]");
+  await poste.attendre("l'échec est dit", () => poste.present("[data-testid=dialogue-erreur]"), 10_000);
+  const erreur = await poste.texteDe("[data-testid=dialogue-erreur]");
+  verifier("la phrase dit quoi faire", erreur.includes("n'a pas pu être enregistré") && erreur.includes("garder"), erreur);
+  verifier("la session tient", (await poste.ecran()) === "local");
+  verifier("rien n'a été écrit", (await poste.sqlite(`SELECT id FROM temps_saisis WHERE dossier_id = '${dossier}'`)).length === 1);
+  await poste.clic("[data-testid=dialogue-temps-garder]");
+  await confirmerDeconnexion(poste);
+  verifier("aucune trace du temps à l'écran de connexion", !(await poste.texteDuDocument()).includes("Chronomètre"));
+  await sleep(2_000);
+  await ouvrirCoque(poste, ctx.titulaire);
+  await ouvrirChronometre(poste);
+  verifier("gardé, il est en pause", (await phaseChrono(poste)) === "pause", await phaseChrono(poste));
+  await attendreDuree(poste, "le temps gardé", 4);
+  verifier("la déconnexion n'est pas une interruption", !(await poste.present(QUESTION)));
+  await enregistrerChronometre(poste, dossier, 4);
+  ok("B12 : déconnexion demandée, temps enregistré ou gardé en pause ; un enregistrement refusé l'arrête et le dit");
+}
+
+async function essaiB12Force(poste) {
+  const dossier = await creerDossier(`Refus ${marque}`);
+  await assurerTaux(poste);
+  // Session neuve, sous un nom d'appareil à elle : le poste à révoquer doit être connu.
+  await poste.deconnecter();
+  const appareil = `Révoqué ${marque}`;
+  verifier("connexion", (await poste.connecter({ email: ctx.titulaire, password: COLLAB.password, nomAppareil: appareil })) === null);
+  await demarrerChronometre(poste, dossier);
+  await laisserCourir(poste);
+  // Une saisie en cours ne retient pas une fermeture forcée.
+  await poste.ouvrirReglages();
+  await poste.clic("[data-testid=reglages-section-cabinet]");
+  await poste.taper("#cabinet-nom", `Jamais enregistré ${marque}`);
+  await sqlServeur(`UPDATE postes SET revoque_le = NOW() WHERE nom_appareil = ${lit(appareil)}`);
+  await poste.clic("[data-testid=se-reconnecter]").catch(() => undefined);
+  await poste.attendreEcran(["login", "creds"], 90_000, "jeton refusé : la coque reste affichée");
+  const avis = await poste.texteDe("[data-testid=connexion-avis]");
+  verifier("l'avis dit que le temps est conservé", /chronomètre \(0 h 0\d\) est conservé/u.test(avis), avis);
+  verifier("il ne dit plus « remis à zéro »", !avis.includes("remis à zéro"), avis);
+  await sleep(2_000);
+  await ouvrirCoque(poste, ctx.titulaire);
+  await ouvrirChronometre(poste);
+  verifier("mis en pause", (await phaseChrono(poste)) === "pause", await phaseChrono(poste));
+  await attendreDuree(poste, "le temps conservé", 1);
+  await enregistrerChronometre(poste, dossier, 1);
+  ok("B12 : jeton refusé, fermeture sans attendre le formulaire ouvert, temps conservé en pause et annoncé");
+}
+
+const clesChrono = (poste) => poste.js(`Object.keys(localStorage).filter((c) => c.startsWith("legalos.chronometre.")).length`);
+
+async function essaiB12Compte(poste) {
+  const nom = `Secret ${marque}`;
+  const dossier = await creerDossier(nom);
+  await assurerTaux(poste);
+  await demarrerChronometre(poste, dossier);
+  await laisserCourir(poste);
+  await poste.attendre("file vide", async () => (await poste.file()) === 0, 60_000);
+  await demanderDeconnexion(poste);
+  await confirmerDeconnexion(poste);
+
+  await poste.js(`localStorage.setItem("legalos.redaction.essai", "reste")`);
+
+  // Tout est envoyé : la base est refaite pour le second compte. Le temps du premier n'y passe pas.
+  verifier("second compte accepté", (await poste.connecter({ email: ctx.collab, password: COLLAB.password, nomAppareil: `Autre ${marque}` })) === null);
+  await poste.attendreCoque();
+  await ouvrirChronometre(poste);
+  verifier("le second compte n'a pas de chronomètre", (await phaseChrono(poste)) === "arrete" && (await dureeChrono(poste)) === "0 h", await dureeChrono(poste));
+  verifier("témoin : le reste de la page a bien été effacé", (await poste.js(`localStorage.getItem("legalos.redaction.essai")`)) === null);
+  verifier("une seule clé, celle du premier compte", (await clesChrono(poste)) === 1, String(await clesChrono(poste)));
+  const sien = await creerDossier(`Second ${marque}`);
+  await demarrerChronometre(poste, sien);
+  await decalerHorloge(poste, 2 * MINUTE_MS);
+  await attendreDuree(poste, "temps du second compte", 2);
+  await poste.attendre("file vide du second", async () => (await poste.file()) === 0, 60_000);
+  await demanderDeconnexion(poste);
+  await confirmerDeconnexion(poste);
+
+  verifier("retour du premier compte", (await poste.connecter({ email: ctx.titulaire, password: COLLAB.password, nomAppareil: `Échéances ${marque}` })) === null);
+  await poste.attendreCoque();
+  await ouvrirChronometre(poste);
+  verifier("le premier compte retrouve le sien, en pause", (await phaseChrono(poste)) === "pause", await phaseChrono(poste));
+  await attendreDuree(poste, "le sien, inchangé", 1);
+  verifier("les deux sont gardés", (await clesChrono(poste)) === 2, String(await clesChrono(poste)));
+  await poste.attendre("son dossier", async () => (await poste.texteDe("[data-testid=chrono-dossier]")) !== "", 30_000);
+  await surLePoste(poste, "taux_horaires", ctx.taux);
+  await enregistrerChronometre(poste, dossier, 1);
+  ok("B12 : deux comptes sur le même poste, chacun son temps, retrouvé après l'effacement des dossiers");
+}
+
+async function essaiB12Dossier(poste) {
+  const perdu = await creerDossier(`Retiré ${marque}`);
+  const autre = await creerDossier(`Repris ${marque}`);
+  await assurerTaux(poste);
+  await surLePoste(poste, "dossiers", autre);
+  await demarrerChronometre(poste, perdu);
+  await laisserCourir(poste);
+  await sqlServeur(`UPDATE dossiers SET restreint = TRUE, visibilite = 'restreint', revision = revision + 1 WHERE id = '${perdu}'`);
+  await poste.attendre("le dossier quitte le poste", async () => (await poste.sqlite(`SELECT id FROM dossiers WHERE id = '${perdu}'`)).length === 0, 60_000);
+  await poste.attendre("l'écran le dit", async () => (await poste.texteDe(CHRONO)).includes("n'est plus accessible"), 10_000);
+  verifier("le temps reste", (await dureeEst(poste, 1)) && (await phaseChrono(poste)) === "en-cours", await dureeChrono(poste));
+  await poste.taper("#chrono-dossier-choix-recherche", `Repris ${marque}`);
+  await presser(poste.send, "Enter", 13, "\r");
+  await poste.attendre("dossier choisi de nouveau", async () => !(await poste.texteDe(CHRONO)).includes("n'est plus accessible"), 5_000);
+  await enregistrerChronometre(poste, autre, 1);
+  ok("B12 : dossier devenu inaccessible, temps conservé, dossier choisi de nouveau");
+}
+
+async function essaiB12Formulaire(poste) {
+  const ouvrirFormulaire = async () => {
+    await poste.ouvrir("dossiers");
+    await poste.clic("[data-testid=dossiers-nouveau]");
+    await poste.attendre("formulaire", () => poste.present("#dossier-nom"), 10_000);
+  };
+  const demanderVerrou = () => poste.ouvrirMenu("menu-compte-verrouiller");
+
+  await ouvrirFormulaire();
+  await poste.verrouiller();
+  await motDePasseAccepte(poste);
+  ok("B12 : formulaire ouvert mais intact, verrou sans question");
+
+  await ouvrirFormulaire();
+  const nom = `Saisie en cours ${marque}`;
+  await poste.taper("#dossier-nom", nom);
+  await demanderVerrou();
+  await poste.attendre("confirmation", () => poste.present(`${BOITE}[data-genre=verrouillage]`), 5_000);
+  verifier("« Rester » a le curseur", (await poste.js("document.activeElement?.dataset.testid")) === "dialogue-annuler");
+  verifier("libellés", (await poste.texteDe("[data-testid=dialogue-annuler]")) === "Rester" && (await poste.texteDe("[data-testid=dialogue-confirmer]")) === "Verrouiller et perdre la saisie");
+  await presser(poste.send, "Enter", 13, "\r");
+  await poste.attendre("« Rester » ferme la boîte", async () => !(await poste.present(BOITE)), 5_000);
+  verifier("la saisie est intacte", (await poste.ecran()) === "local" && (await poste.valeur("dossier-nom")) === nom);
+  await demanderDeconnexion(poste);
+  verifier("la déconnexion le signale aussi", await poste.present("[data-testid=dialogue-saisie]"));
+  await poste.clic("[data-testid=dialogue-annuler]");
+  await demanderVerrou();
+  await poste.clic("[data-testid=dialogue-confirmer]");
+  await poste.attendreEcran(["verrou"], 10_000, "verrou après confirmation");
+  await motDePasseAccepte(poste);
+  ok("B12 : saisie non enregistrée, verrou confirmé, « Rester » par défaut");
+
+  // Enregistrée, elle n'est plus à perdre, même si le formulaire reste affiché.
+  const dossier = await creerDossier(`Saisi ${marque}`);
+  const intercalaire = await creerPar(`/dossiers/${dossier}/intercalaires`, { nom: "Notes" }, "intercalaire");
+  await surLePoste(poste, "dossiers", dossier);
+  await poste.ouvrirDossier(dossier);
+  await poste.clic(`[data-testid=intercalaire-perso-${intercalaire}]`, { delaiMs: 15_000 });
+  await poste.taper("[data-testid=intercalaire-renommer]", "Annexes");
+  await presser(poste.send, "Enter", 13, "\r");
+  await poste.attendre("intercalaire renommé", async () => (await poste.sqlite(`SELECT nom FROM intercalaires_personnalises WHERE id = '${intercalaire}'`))[0]?.nom === "Annexes", 10_000);
+  await poste.verrouiller();
+  await motDePasseAccepte(poste);
+  ok("B12 : intercalaire renommé, verrou sans question");
+  await ouvrirChronometre(poste);
+  await poste.taper("#temps-dossier-recherche", `Saisi ${marque}`, { delaiMs: 15_000 });
+  await presser(poste.send, "Enter", 13, "\r");
+  await poste.taper("#temps-libelle", `Lecture des pièces ${marque}`);
+  await poste.taper("#temps-minutes", "45 min");
+  await poste.taper("#temps-taux", "200");
+  await poste.clic(".temps-formulaire button[type=submit]");
+  await poste.attendre("temps enregistré", async () => (await poste.texteDe("[data-testid=brouillon-hors-ligne]")) === "sans numéro", 10_000);
+  await poste.verrouiller();
+  await motDePasseAccepte(poste);
+  ok("B12 : formulaire enregistré et encore affiché, verrou sans question");
+
+  await poste.ouvrir("journee");
+  await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+  await redactionOuverte(poste, "La journée");
+  await poste.taper("[data-testid=redac-objet]", `Brouillon ${marque}`);
+  await poste.verrouiller();
+  await motDePasseAccepte(poste);
+  ok("B12 : brouillon de mail, déjà gardé, verrou sans question");
+}
+
+async function essaiB12Effacement(poste) {
+  const dossier = await creerDossier(`Effacé ${marque}`);
+  await assurerTaux(poste);
+  await demarrerChronometre(poste, dossier);
+  await poste.attendre("file vide", async () => (await poste.file()) === 0, 60_000);
+  await poste.ouvrirReglages();
+  await poste.clic("[data-testid=effacer-poste]");
+  await poste.attendre("nombre lu", () => poste.present("[data-testid=dialogue-compte][data-lu=oui]"), 30_000);
+  const annonce = await poste.texteDe("[data-testid=dialogue-chronometre]");
+  verifier("la perte du temps est annoncée", annonce.includes("chronomètre") && annonce.includes("perdu"), annonce);
+  await poste.clic("[data-testid=dialogue-confirmer]");
+  await poste.attendreEcran(["login"], 60_000, "pas de connexion après l'effacement");
+  await sleep(2_000);
+  verifier("plus aucun temps gardé", (await clesChrono(poste)) === 0, String(await clesChrono(poste)));
+  await ouvrirCoque(poste, ctx.titulaire);
+  await ouvrirChronometre(poste);
+  verifier("chronomètre à zéro", (await phaseChrono(poste)) === "arrete", await phaseChrono(poste));
+  ok("B12 : effacement des données du poste, temps compris, comme annoncé");
+}
+
+// ---------------------------------------------------------------------------------------------
 // Second poste
 // ---------------------------------------------------------------------------------------------
 
@@ -790,6 +1808,54 @@ async function essaiSecondPoste(poste) {
 // ---------------------------------------------------------------------------------------------
 // Captures
 // ---------------------------------------------------------------------------------------------
+
+/** Écrans à 1240 par 800, jour et nuit, dans `design/captures/<sousDossier>` ; `conclure` échoue sur un bouton recouvert. */
+async function atelier(poste, sousDossier) {
+  const repertoire = join(session.root, "design", "captures", sousDossier);
+  mkdirSync(repertoire, { recursive: true });
+  await poste.send("Emulation.setDeviceMetricsOverride", { width: 1240, height: 800, deviceScaleFactor: 1, mobile: false });
+  const defauts = [];
+  const capturer = async (nom) => {
+    await poste.js("(() => { window.scrollTo(0, 0); return true; })()");
+    for (const [suffixe, theme] of [["jour", "light"], ["nuit", "dark"]]) {
+      await poste.js(`(() => { document.documentElement.dataset.theme = "${theme}"; return true; })()`);
+      await sleep(500);
+      const vue = await poste.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(repertoire, `${nom}-${suffixe}.png`), Buffer.from(vue.result.data, "base64"));
+    }
+    // Texte coupé ou bouton recouvert dans la zone de travail, à l'endroit où l'utilisateur le voit.
+    const vus = await poste.js(`(() => {
+      const sortie = [];
+      const fenetre = { h: window.innerHeight, l: window.innerWidth };
+      // Un panneau ouvert recouvre à dessein le reste de l'écran : seul son contenu compte.
+      const zone = document.querySelector(".dialogue-session") ?? document.querySelector(".panneau-lateral:not([hidden]), [data-testid=diligences-panneau-brouillon]") ?? document.querySelector(".coque-workspace");
+      for (const e of zone.querySelectorAll("*")) {
+        const s = getComputedStyle(e);
+        if (e.closest(".sr-only") || !e.checkVisibility()) continue;
+        if (e.children.length === 0 && s.textOverflow === "ellipsis" && e.scrollWidth > e.clientWidth + 1) sortie.push("coupé : " + e.textContent);
+        if (e.tagName !== "BUTTON" || e.disabled) continue;
+        // La barre d'actions flotte au-dessus du bas : on amène le bouton au milieu, comme le ferait la molette.
+        e.scrollIntoView({ block: "center" });
+        const r = e.getBoundingClientRect();
+        const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+        if (r.width <= 1 || x < 0 || y < 0 || x >= fenetre.l || y >= fenetre.h) continue;
+        const t = document.elementFromPoint(x, y);
+        if (t !== null && t !== e && !e.contains(t)) sortie.push("recouvert : " + e.textContent + " par " + (t.dataset.testid ?? t.className));
+      }
+      return sortie;
+    })()`);
+    for (const d of vus) defauts.push(`${nom} : ${norme(d)}`);
+  };
+  const conclure = async () => {
+    await poste.send("Emulation.clearDeviceMetricsOverride");
+    await poste.js(`(() => { document.documentElement.dataset.theme = "light"; return true; })()`);
+    for (const d of new Set(defauts)) console.log(`echeances-commandes: à regarder — ${d}`);
+    const recouverts = defauts.filter((d) => d.includes("recouvert"));
+    verifier("aucun bouton recouvert", recouverts.length === 0, recouverts.join(" ; "));
+    ok(`captures : ${repertoire}`);
+  };
+  return { capturer, conclure };
+}
 
 async function prendreCaptures(poste) {
   await sqlServeur(`UPDATE agenda_elements SET fait_le = '${new Date().toISOString()}', revision = revision + 1 WHERE cabinet_id = '${ctx.cabinet}' AND fait_le IS NULL`);
@@ -812,42 +1878,7 @@ async function prendreCaptures(poste) {
   await forcer(illisible, "debut = '30/12/2026 14 h'");
   await poste.attendre("jeu des captures sur le poste", async () => (await poste.ligne(illisible))?.debut === "30/12/2026 14 h", 60_000);
 
-  const repertoire = join(session.root, "design", "captures", "echeances");
-  mkdirSync(repertoire, { recursive: true });
-  await poste.send("Emulation.setDeviceMetricsOverride", { width: 1240, height: 800, deviceScaleFactor: 1, mobile: false });
-  const defauts = [];
-  const capturer = async (nom) => {
-    await poste.js("(() => { window.scrollTo(0, 0); return true; })()");
-    for (const [suffixe, theme] of [["jour", "light"], ["nuit", "dark"]]) {
-      await poste.js(`(() => { document.documentElement.dataset.theme = "${theme}"; return true; })()`);
-      await sleep(500);
-      const vue = await poste.send("Page.captureScreenshot", { format: "png" });
-      writeFileSync(join(repertoire, `${nom}-${suffixe}.png`), Buffer.from(vue.result.data, "base64"));
-    }
-    // Texte coupé ou bouton recouvert dans la zone de travail, à l'endroit où l'utilisateur le voit.
-    const vus = await poste.js(`(() => {
-      const sortie = [];
-      const fenetre = { h: window.innerHeight, l: window.innerWidth };
-      // Un panneau ouvert recouvre à dessein le reste de l'écran : seul son contenu compte.
-      const zone = document.querySelector(".panneau-lateral:not([hidden])") ?? document.querySelector(".coque-workspace");
-      for (const e of zone.querySelectorAll("*")) {
-        const s = getComputedStyle(e);
-        if (e.closest(".sr-only") || !e.checkVisibility()) continue;
-        if (e.children.length === 0 && s.textOverflow === "ellipsis" && e.scrollWidth > e.clientWidth + 1) sortie.push("coupé : " + e.textContent);
-        if (e.tagName !== "BUTTON" || e.disabled) continue;
-        // La barre d'actions flotte au-dessus du bas : on amène le bouton au milieu, comme le ferait la molette.
-        e.scrollIntoView({ block: "center" });
-        const r = e.getBoundingClientRect();
-        const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-        if (r.width <= 1 || x < 0 || y < 0 || x >= fenetre.l || y >= fenetre.h) continue;
-        const t = document.elementFromPoint(x, y);
-        if (t !== null && t !== e && !e.contains(t)) sortie.push("recouvert : " + e.textContent + " par " + (t.dataset.testid ?? t.className));
-      }
-      return sortie;
-    })()`);
-    for (const d of vus) defauts.push(`${nom} : ${norme(d)}`);
-  };
-
+  const { capturer, conclure } = await atelier(poste, "echeances");
   await poste.ouvrir("journee");
   await poste.attendre("La journée peuplée", () => poste.present(`[data-testid=journee-ligne][data-id="${calculee}"]`), 15_000);
   await capturer("journee");
@@ -882,12 +1913,123 @@ async function prendreCaptures(poste) {
   await poste.ouvrirDossier(dossier);
   await poste.attendre("jauge lue", async () => (await poste.texteDe(JAUGE)).includes("Audience de mise en état"), 10_000);
   await capturer("dossier");
-  await poste.send("Emulation.clearDeviceMetricsOverride");
-  await poste.js(`(() => { document.documentElement.dataset.theme = "light"; return true; })()`);
-  for (const d of new Set(defauts)) console.log(`echeances-commandes: à regarder — ${d}`);
-  const recouverts = defauts.filter((d) => d.includes("recouvert"));
-  verifier("aucun bouton recouvert", recouverts.length === 0, recouverts.join(" ; "));
-  ok(`captures : ${repertoire}`);
+  await conclure();
+}
+
+async function prendreCapturesCommandes(poste) {
+  await sqlServeur(`UPDATE utilisateurs SET prenom = 'Jeanne', nom = 'Marchal', qualite = 'avocat', revision = revision + 1 WHERE email = ${lit(ctx.titulaire)}`);
+  const dossier = await creerDossier("SCI Les Tilleuls c/ Banque Rhodanienne");
+  const succession = await creerDossier("Succession Moreau", "lilas");
+  const sci = await creerContact("SCI Les Tilleuls", ["gerance@tilleuls.example.com", "comptabilite@tilleuls.example.com"]);
+  const banque = await creerContact("Banque Rhodanienne", ["contentieux@banque.example.com"]);
+  const confrere = await creerContact("Garnier", ["l.garnier@avocats.example.com"], { nature: "physique", civilite: "Monsieur", prenoms: "Lucas" });
+  const muette = await creerContact("Moreau", [], { nature: "physique", civilite: "Madame", prenoms: "Claire" });
+  await relier(dossier, sci, "client");
+  await relier(dossier, confrere, "avocat", await relier(dossier, banque, "adversaire"));
+  await relier(succession, muette, "client");
+  const bail = await creerDocument(dossier, "Bail commercial du 14 mars 2024.pdf");
+  await creerDocument(dossier, "État des lieux de sortie.pdf");
+  const mail = await creerMail("Proposition de protocole d'accord", { dossier });
+  await creerMail("Convocation à l'audience de conciliation", { suggestion: dossier });
+  await creerFacture(dossier, "Provision sur honoraires");
+  await creerDiligence(dossier, "Conférence avec le gérant");
+  await creerDiligence(dossier, "Projet de conclusions en réplique");
+  const intercalaire = await creerPar(`/dossiers/${dossier}/intercalaires`, { nom: "Négociation" }, "intercalaire");
+  await creerPar(`/intercalaires/${intercalaire}/elements`, { type_element: "mail", element_id: mail }, "rattachement");
+  const lien = await creerPar(`/intercalaires/${intercalaire}/elements`, { type_element: "piece", element_id: bail }, "rattachement");
+  await sqlServeur(`UPDATE documents SET supprime_le = now(), revision = revision + 1 WHERE id = '${bail}'`);
+  await surLePoste(poste, "intercalaire_elements", lien);
+  const { capturer, conclure } = await atelier(poste, "commandes");
+
+  await poste.ouvrir("journee");
+  await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+  await redactionOuverte(poste, "La journée");
+  await capturer("mail-vierge");
+  await poste.ouvrirDossier(dossier);
+  await poste.attendre("compteurs", async () => (await compteursAffiches(poste)).factures === "1", 15_000);
+  await capturer("dossier");
+  await poste.clic(ACTIONS, { texte: "Nouveau mail" });
+  await redactionOuverte(poste, "dossier");
+  await poste.attendre("propositions", async () => (await propositions(poste)).length === 2, 10_000);
+  await capturer("mail-depuis-dossier");
+  await poste.ouvrirDossier(dossier);
+  await poste.clic(ACTIONS, { texte: "Facturer" });
+  await poste.attendre("préparation", () => poste.present("[data-testid=diligences-panneau-brouillon]"), 10_000);
+  await capturer("dossier-facturer");
+  await poste.clic("[data-testid=diligences-panneau-annuler]");
+  await poste.clic(`[data-testid=intercalaire-perso-${intercalaire}]`);
+  await poste.attendre("éléments", async () => (await poste.texteDe("[data-testid=intercalaire-elements]")).includes("Élément supprimé"), 60_000);
+  await capturer("intercalaire");
+  await poste.clic("[data-testid=intercalaire-ajouter-element]");
+  await poste.attendre("choix", () => poste.present("[data-testid=choix-element]"), 10_000);
+  await capturer("intercalaire-ajouter");
+  await poste.clic(".panneau-lateral:not([hidden]) [data-fermer]");
+  await poste.ouvrirDossier(succession);
+  await poste.clic(ACTIONS, { texte: "Facturer" });
+  await poste.attendre("rien à facturer", () => poste.present("[data-testid=diligences-message]"), 10_000);
+  await capturer("dossier-rien-a-facturer");
+  await ouvrirIntercalaire(poste, "chrono");
+  await capturer("dossier-vide");
+  await ouvrirContact(poste, muette, "Moreau");
+  await capturer("contact-sans-adresse");
+  await poste.clic("[data-testid=contacts-ajouter-dossier]");
+  await poste.taper("#contacts-dossier-recherche", "tilleuls");
+  await presser(poste.send, "Enter", 13, "\r");
+  await poste.choisirOption("contacts-dossier-qualite", await qualite("caution"));
+  await poste.clic("[data-testid=contacts-dossier-ajouter]");
+  await poste.attendre("ajout", () => poste.present("[data-testid=contacts-dossier-message]"), 5_000);
+  await capturer("contact-ajouter-dossier");
+  await poste.clic(".panneau-lateral:not([hidden]) [data-fermer]");
+  await poste.clic(".fiche-generale .sec-t button", { texte: "Modifier" });
+  await capturer("contact-modifier");
+  await poste.clic(".panneau-lateral:not([hidden]) [data-fermer]");
+  await ouvrirContact(poste, sci, "SCI Les Tilleuls");
+  await repondre(poste, "DELETE", `/contacts/${sci}`, 401, async () => {
+    await poste.clic("[data-testid=contacts-archiver], [data-testid=contacts-supprimer]");
+    await poste.attendre("échec dit", async () => (await poste.texteAffiche()).includes("La session a expiré"), 10_000);
+  });
+  await capturer("contact-echec");
+  await poste.clic("[data-testid=contacts-ecrire]");
+  await redactionOuverte(poste, "contact");
+  await capturer("mail-depuis-contact");
+  await poste.ouvrir("dossiers");
+  await poste.clic("[data-testid=dossiers-nouveau]");
+  await capturer("nouveau-dossier");
+  await ouvrirTemps(poste);
+  await poste.clic("[data-testid=temps-volet] button", { texte: "Voir ce qui reste à facturer" });
+  await poste.attendre("À facturer", () => poste.present("[data-testid=facturation-af-ligne]"), 10_000);
+  await capturer("facturation-a-facturer");
+
+  await assurerTaux(poste);
+  await demarrerChronometre(poste, dossier);
+  await decalerHorloge(poste, 34 * MINUTE_MS);
+  await poste.attendre("interruption", () => poste.present(QUESTION), 5_000);
+  await capturer("temps-interruption");
+  await poste.ouvrir("journee");
+  await capturer("journee-interruption");
+  await demanderDeconnexion(poste);
+  await capturer("deconnexion-temps-garde");
+  await poste.clic("[data-testid=dialogue-temps-enregistrer]");
+  await capturer("deconnexion-temps-enregistre");
+  await poste.clic(`${BOITE} [data-testid=chrono-compter]`);
+  await poste.clic("[data-testid=dialogue-annuler]");
+  await ouvrirChronometre(poste);
+  await poste.clic("[data-testid=chrono-arreter]");
+  await sqlServeur(`UPDATE dossiers SET restreint = TRUE, visibilite = 'restreint', revision = revision + 1 WHERE id = '${dossier}'`);
+  await poste.attendre("dossier perdu", async () => (await poste.texteDe(CHRONO)).includes("n'est plus accessible"), 60_000);
+  await capturer("temps-dossier-inaccessible");
+  await poste.ouvrirReglages();
+  await poste.clic("[data-testid=reglages-section-cabinet]");
+  await poste.taper("#cabinet-nom", "Cabinet Marchal et associés");
+  await poste.ouvrirMenu("menu-compte-verrouiller");
+  await poste.attendre("confirmation du verrou", () => poste.present(BOITE), 5_000);
+  await capturer("verrou-saisie");
+  await poste.clic("[data-testid=dialogue-annuler]");
+  await poste.clic("[data-testid=effacer-poste]");
+  await poste.attendre("nombre lu", () => poste.present("[data-testid=dialogue-compte][data-lu=oui]"), 30_000);
+  await capturer("effacement-temps");
+  await poste.clic("[data-testid=dialogue-annuler]");
+  await conclure();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -904,6 +2046,27 @@ const GROUPES = [
   // Avant « concurrence », dont les éléments du jour encombreraient les écrans.
   ...(captures ? [["captures", "premier", prendreCaptures]] : []),
   ["concurrence", "premier", essaiConcurrence],
+  ["b1", "premier", essaiB1],
+  ["b2", "premier", essaiB2],
+  ["b3", "premier", essaiB3],
+  ["b4", "premier", essaiB4],
+  ["b5", "premier", essaiB5],
+  ["b6", "premier", essaiB6],
+  ["b7", "premier", essaiB7],
+  ["b8", "premier", essaiB8],
+  ["b9", "premier", essaiB9],
+  ["b10", "premier", essaiB10],
+  ["b11", "premier", essaiB11],
+  ["b12-veille", "premier", essaiB12Veille],
+  ["b12-verrou", "premier", essaiB12Verrou],
+  ["b12-relance", "premier", essaiB12Relance],
+  ["b12-deconnexion", "premier", essaiB12Deconnexion],
+  ["b12-force", "premier", essaiB12Force],
+  ["b12-dossier", "premier", essaiB12Dossier],
+  ["b12-formulaire", "premier", essaiB12Formulaire],
+  ["b12-compte", "premier", essaiB12Compte],
+  ["b12-effacement", "premier", essaiB12Effacement],
+  ...(captures ? [["captures-commandes", "premier", prendreCapturesCommandes]] : []),
 ];
 
 async function main() {
@@ -955,6 +2118,10 @@ async function ranger() {
       process.exitCode = 1;
     }
   }
+  await retirerBoitesDuCabinet(sqlServeur, ctx.cabinet).catch((err) => {
+    console.error(`echeances-commandes: boîtes de la recette non retirées : ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+  });
   session.fermer();
 }
 

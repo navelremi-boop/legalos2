@@ -73,6 +73,14 @@ export const EFFACEMENT = {
   enCours: "Effacement en cours",
 } as const;
 
+export const VERROUILLAGE = {
+  titre: "Verrouiller avec une saisie en cours",
+  texte: "Un formulaire a été modifié et n'est pas enregistré. Le verrou ferme l'écran : cette saisie serait perdue.",
+  confirmer: "Verrouiller et perdre la saisie",
+  annuler: "Rester",
+  enCours: "Verrouillage en cours",
+} as const;
+
 /** Ce que fait le poste entre deux écrans. */
 export type PhaseAttente = "demarrage" | "ouverture" | "fermeture";
 export const TEXTE_ATTENTE: Readonly<Record<PhaseAttente, string>> = {
@@ -84,13 +92,40 @@ export const TEXTE_ATTENTE_LONGUE =
   "La synchronisation précédente tarde à s'arrêter. Vos dossiers s'ouvriront ensuite. Vos modifications sont conservées sur ce poste.";
 
 export const TEXTE_COMPTAGE = "Lecture du nombre de modifications non envoyées.";
-export const TEXTE_CHRONOMETRE = "Le chronomètre en cours sera remis à zéro sans être enregistré.";
+export const TEXTE_SAISIE = "Une saisie en cours n'est pas enregistrée : elle sera perdue.";
+export const TEXTE_TEMPS_ENREGISTRE =
+  "Il rejoint les diligences du dossier. S'il n'est pas encore envoyé, il partira à votre prochaine connexion.";
+export const TEXTE_TEMPS_GARDE = "Il reste sur ce poste. Vous le retrouverez, en pause, en vous reconnectant avec ce compte.";
+export const TEXTE_TEMPS_NON_GARDE =
+  "Le temps du chronomètre n'a pas pu être gardé sur ce poste. Enregistrez-le avant de vous déconnecter.";
+
+function dureeEcrite(secondes: number): string {
+  const minutes = Math.floor(secondes / 60);
+  return minutes === 0 ? "moins d'une minute" : formaterDuree(minutes);
+}
+
+export function texteTempsEnCours(secondes: number): string {
+  return `Le chronomètre compte ${dureeEcrite(secondes)}, pas encore enregistré.`;
+}
 
 /** Suite d'un avis de fermeture que l'utilisateur n'a pas demandée. */
-export function texteChronometrePerdu(secondes: number): string {
-  const minutes = Math.floor(secondes / 60);
-  const duree = minutes === 0 ? "moins d'une minute" : formaterDuree(minutes);
-  return `Le chronomètre (${duree}) a été remis à zéro sans être enregistré.`;
+export function texteChronometreFerme({ secondes, garde }: { secondes: number; garde: boolean }): string {
+  const temps = `Le temps du chronomètre (${dureeEcrite(secondes)})`;
+  return garde
+    ? `${temps} est conservé sur ce poste : vous le retrouverez, en pause, en vous reconnectant avec ce compte.`
+    : `${temps} n'a pas pu être conservé sur ce poste.`;
+}
+
+export function texteTempsNonEnregistre(cause: string): string {
+  return `Le temps du chronomètre n'a pas pu être enregistré. ${cause} Vous pouvez aussi le garder.`;
+}
+
+/** Temps de chronomètre que l'effacement supprime, tous comptes confondus. Aucun : pas de phrase. */
+export function texteTempsEffaces(nombre: number): string | null {
+  if (nombre === 0) return null;
+  return nombre === 1
+    ? "Un temps de chronomètre, pas encore enregistré, sera perdu."
+    : `${String(nombre)} temps de chronomètre, pas encore enregistrés, seront perdus.`;
 }
 
 const OPERATIONS_DECONNEXION: Readonly<Record<Operation, string>> = {

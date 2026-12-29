@@ -16,23 +16,20 @@ import { BarreActions } from "@/coque/BarreActions";
 import { chargerChrono } from "@/coque/chrono/chargerChrono";
 import { VueScindee } from "@/coque/chrono/VueScindee";
 import type { ChronoItem } from "@/coque/chrono/types";
-import {
-  creerIntercalaire,
-  rattacherElement,
-  renommerIntercalaire,
-  retirerIntercalaire,
-} from "@/dossiers/ecrireIntercalaire";
+import { LectureEnEchec } from "@/coque/LectureEnEchec";
+import { creerIntercalaire, renommerIntercalaire, retirerIntercalaire } from "@/dossiers/ecrireIntercalaire";
+import { ElementsIntercalaire } from "@/dossiers/ElementsIntercalaire";
+import type { LienIntercalaire } from "@/dossiers/elementsChrono";
+import { compterElementsDossier, type CompteursDossier } from "@/dossiers/lireElementsDossier";
 import { ClasseurDocuments } from "@/documents/ClasseurDocuments";
 import { PanneauConvention } from "@/conventions/PanneauConvention";
 import { CompleterDossier } from "@/dossiers/CompleterDossier";
 import { IntervenantsDossier } from "@/dossiers/IntervenantsDossier";
-import {
-  IntercalaireDiligences,
-  compterDiligencesAFacturer,
-} from "@/diligences/IntercalaireDiligences";
+import { IntercalaireDiligences } from "@/diligences/IntercalaireDiligences";
 import type { IntervenantAffiche } from "@/contacts/intervenants";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
+import { annoncerEchec } from "@/session/annonces";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 export type DossierVue = {
@@ -55,24 +52,25 @@ type IntercalaireLocal = {
   nom: string;
 };
 
-type ElementLocal = {
-  id: string;
-  intercalaire_id: string;
-  type_element: string;
-  element_id: string;
-};
-
 type ConflitLocal = {
   champ: string;
   valeur_remplacee: string | null;
   valeur_appliquee: string | null;
 };
 
+/** Intercalaire demandé par une commande (« Facturer », « À facturer »). Chaque demande est un objet neuf, traité une fois. */
+export type OuvertureDossier = { intercalaire: IntercalaireId; preparerFacture: boolean };
+
+const preparationDe = (ouverture: OuvertureDossier | null) => (ouverture?.preparerFacture === true ? ouverture : null);
+
 type DossierOuvertProps = {
   dossier: DossierVue;
+  ouverture?: OuvertureDossier | null;
   onNouveauMail: () => void;
   onSaisirTemps: () => void;
+  /** Montre les diligences du dossier, préparation de facture ouverte. */
   onFacturer: () => void;
+  onBrouillonCree: () => void;
   onCalculerDelai: () => void;
   /** Jeu de démonstration : galerie et captures seulement, jamais un dossier réel. */
   elementsChrono?: ChronoItem[];
@@ -85,53 +83,56 @@ type DossierOuvertProps = {
   intervenantsFixes?: readonly IntervenantAffiche[];
   /** Agenda figé de la galerie. Sans cela, la jauge lit la base locale. */
   agendaFixe?: LigneAgenda[];
-  /** Intercalaire demandé à l'ouverture (ex. Diligences depuis Facturation → À facturer). */
-  intercalaireInitial?: IntercalaireId;
-  /** Appelé une fois l'intercalaire initial appliqué, pour le consommer côté coque. */
-  onIntercalaireInitialConsomme?: () => void;
 };
 
 export function DossierOuvert({
   dossier,
+  ouverture = null,
   onNouveauMail,
   onSaisirTemps,
   onFacturer,
+  onBrouillonCree,
   onCalculerDelai,
   elementsChrono,
   intercalairesSync = true,
   intervenantsFixes,
   agendaFixe,
-  intercalaireInitial,
-  onIntercalaireInitialConsomme,
 }: DossierOuvertProps) {
-  const [intercalaire, setIntercalaire] = useState<IntercalaireId>(
-    intercalaireInitial ?? "chrono",
-  );
+  const [intercalaire, setIntercalaire] = useState<IntercalaireId>(ouverture?.intercalaire ?? "chrono");
+  const [ouvertureTraitee, setOuvertureTraitee] = useState(ouverture);
+  /** Préparation de facture à ouvrir dans les diligences ; oubliée dès que l'utilisateur change d'intercalaire. */
+  const [preparation, setPreparation] = useState(() => preparationDe(ouverture));
   const [dossierCourantId, setDossierCourantId] = useState(dossier.id);
   const [personnalises, setPersonnalises] = useState<IntercalaireLocal[]>([]);
-  const [elements, setElements] = useState<ElementLocal[]>([]);
+  /** `null` : pas lus. */
+  const [elements, setElements] = useState<LienIntercalaire[] | null>(null);
   const [conflits, setConflits] = useState<ConflitLocal[]>([]);
   const [conflitDossier, setConflitDossier] = useState<ConflitLocal | null>(null);
   const [conflitContact, setConflitContact] = useState<ConflitLocal | null>(null);
   const [historique, setHistorique] = useState<ConflitLocal[]>([]);
   const [brouillonNom, setBrouillonNom] = useState<Record<string, string>>({});
-  const [chronoSync, setChronoSync] = useState<ChronoItem[]>([]);
-  const [compteurDiligences, setCompteurDiligences] = useState(0);
+  /** `undefined` : pas encore lu ; `null` : lecture en échec. */
+  const [chronoSync, setChronoSync] = useState<ChronoItem[] | null | undefined>(undefined);
+  const [tourChrono, setTourChrono] = useState(0);
+  const [compteurs, setCompteurs] = useState<CompteursDossier>({});
   const [infosCompletes, setInfosCompletes] = useState(false);
   const { lignes: agenda, relire: relireAgenda } = useAgenda({ dossierId: dossier.id, fixes: agendaFixe });
 
-  // Changement de dossier ou demande d'intercalaire (À facturer → Diligences) : ajustement pendant le rendu.
+  // Changement de dossier ou nouvelle demande : ajustement pendant le rendu.
   if (dossier.id !== dossierCourantId) {
     setDossierCourantId(dossier.id);
-    setIntercalaire(intercalaireInitial ?? "chrono");
-  } else if (intercalaireInitial && intercalaire !== intercalaireInitial) {
-    setIntercalaire(intercalaireInitial);
+    setOuvertureTraitee(ouverture);
+    setPreparation(preparationDe(ouverture));
+    setIntercalaire(ouverture?.intercalaire ?? "chrono");
+    setPersonnalises([]);
+    setElements(null);
+    setChronoSync(undefined);
+    setCompteurs({});
+  } else if (ouverture !== ouvertureTraitee) {
+    setOuvertureTraitee(ouverture);
+    setPreparation(preparationDe(ouverture));
+    if (ouverture !== null) setIntercalaire(ouverture.intercalaire);
   }
-
-  useEffect(() => {
-    if (!intercalaireInitial) return;
-    onIntercalaireInitialConsomme?.();
-  }, [intercalaireInitial, onIntercalaireInitialConsomme]);
 
   const chronoActif = intercalaire === "chrono";
   const persoActif =
@@ -155,9 +156,9 @@ export function DossierOuvert({
              WHERE dossier_id = ? ORDER BY cree_le ASC, nom ASC`,
             [dossier.id],
           );
-          const liens = await database.getAll<ElementLocal>(
+          const liens = await database.getAll<LienIntercalaire>(
             `SELECT id, intercalaire_id, type_element, element_id
-             FROM intercalaire_elements WHERE dossier_id = ?`,
+             FROM intercalaire_elements WHERE dossier_id = ? ORDER BY cree_le, id`,
             [dossier.id],
           );
           let journaux: ConflitLocal[] = [];
@@ -217,8 +218,7 @@ export function DossierOuvert({
         })
         .catch(() => {
           if (stop) return;
-          setPersonnalises([]);
-          setElements([]);
+          setElements(null);
           setConflits([]);
           setConflitDossier(null);
           setConflitContact(null);
@@ -242,7 +242,7 @@ export function DossierOuvert({
           if (!stop) setChronoSync(items);
         })
         .catch(() => {
-          if (!stop) setChronoSync([]);
+          if (!stop) setChronoSync(null);
         });
     };
     tick();
@@ -251,7 +251,7 @@ export function DossierOuvert({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [dossier.id, elementsChrono]);
+  }, [dossier.id, elementsChrono, tourChrono]);
 
   const chronoItems = elementsChrono ?? chronoSync;
 
@@ -259,13 +259,9 @@ export function DossierOuvert({
     if (!intercalairesSync) return;
     let stop = false;
     const tick = () => {
-      void compterDiligencesAFacturer(dossier.id)
-        .then((n) => {
-          if (!stop) setCompteurDiligences(n);
-        })
-        .catch(() => {
-          if (!stop) setCompteurDiligences(0);
-        });
+      void compterElementsDossier(dossier.id).then((lus) => {
+        if (!stop) setCompteurs(lus);
+      });
     };
     tick();
     const timer = window.setInterval(tick, 1_500);
@@ -276,20 +272,17 @@ export function DossierOuvert({
   }, [dossier.id, intercalairesSync]);
 
   const onglets: IntercalaireItem[] = [
-    ...INTERCALAIRES_STANDARDS.map((s) => {
-      if (s.id === "chrono") return { ...s, compteur: chronoItems.length };
-      if (s.id === "diligences") return { ...s, compteur: compteurDiligences };
-      return { ...s };
-    }),
+    ...INTERCALAIRES_STANDARDS.map((s) => ({
+      ...s,
+      compteur: s.id === "chrono" ? chronoItems?.length : compteurs[s.id as keyof CompteursDossier],
+    })),
     ...personnalises.map((p) => ({
       id: p.id,
       label: p.nom,
-      compteur: elements.filter((e) => e.intercalaire_id === p.id).length,
+      compteur: elements?.filter((e) => e.intercalaire_id === p.id).length,
       personnalise: true as const,
     })),
   ];
-
-  const elementsActifs = elements.filter((e) => e.intercalaire_id === intercalaire);
 
   const titreStandard =
     intercalaire === "procedure"
@@ -366,10 +359,19 @@ export function DossierOuvert({
         <IntervenantsDossier dossierId={dossier.id} lignesFixes={intervenantsFixes} />
       </div>
 
-      <div className="tenue-cadre relative mt-5 min-h-0 flex-1">
-        <Feuille uneColonne={!chronoActif} className="h-full min-h-[360px]">
-          {chronoActif ? (
-            <VueScindee items={chronoItems} />
+      <div className="tenue-cadre relative mt-5 flex min-h-0 flex-1 flex-col">
+        <Feuille uneColonne={!chronoActif} className="min-h-[360px]">
+          {chronoActif && chronoItems === null ? (
+            <div className="p-[22px]">
+              <LectureEnEchec
+                texte="Chrono non lu"
+                onReessayer={() => {
+                  setTourChrono((n) => n + 1);
+                }}
+              />
+            </div>
+          ) : chronoActif ? (
+            <VueScindee items={chronoItems ?? []} />
           ) : persoActif ? (
             <div className="p-[22px] pb-24" data-testid="vue-intercalaire-perso">
               {conflits.length > 0 ? (
@@ -388,6 +390,7 @@ export function DossierOuvert({
               </label>
               <input
                 id="intercalaire-renommer"
+                data-rien-a-perdre
                 className="champ mb-4 max-w-md"
                 data-testid="intercalaire-renommer"
                 value={nomEdition}
@@ -402,7 +405,10 @@ export function DossierOuvert({
                 onBlur={() => {
                   const actuel = personnalises.find((p) => p.id === intercalaire)?.nom ?? "";
                   if (nomEdition.trim() !== "" && nomEdition.trim() !== actuel) {
-                    void renommerIntercalaire(String(intercalaire), nomEdition);
+                    annoncerEchec(
+                      renommerIntercalaire(String(intercalaire), nomEdition),
+                      "Le nom de l'intercalaire n'a pas pu être enregistré.",
+                    );
                   }
                 }}
                 onKeyDown={(event) => {
@@ -416,47 +422,22 @@ export function DossierOuvert({
                   "Intercalaire créé pour ce dossier. Rattachez-y des éléments du chrono : ils resteront aussi visibles dans le chrono.",
                 )}
               </p>
-              <ul className="mb-4 space-y-2" data-testid="intercalaire-elements">
-                {elementsActifs.length === 0 ? (
-                  <li className="text-graphite">{fr("Aucun élément rattaché.")}</li>
-                ) : (
-                  elementsActifs.map((el) => (
-                    <li
-                      key={el.id}
-                      className="liste-element"
-                      data-testid="intercalaire-element"
-                      data-element-id={el.element_id}
-                      data-type={el.type_element}
-                    >
-                      {fr(el.type_element)}{" "}
-                      <span className="text-graphite">{el.element_id.slice(0, 8)}</span>
-                    </li>
-                  ))
-                )}
-              </ul>
-              <button
-                type="button"
-                className="bouton"
-                data-testid="intercalaire-rattacher-note"
-                onClick={() => {
-                  void rattacherElement({
-                    intercalaireId: String(intercalaire),
-                    dossierId: dossier.id,
-                    typeElement: "note",
-                    elementId: crypto.randomUUID(),
-                  });
-                }}
-              >
-                {fr("Rattacher une note")}
-              </button>
+              <ElementsIntercalaire
+                key={intercalaire}
+                intercalaireId={intercalaire}
+                dossierId={dossier.id}
+                liens={elements?.filter((e) => e.intercalaire_id === intercalaire) ?? null}
+              />
             </div>
           ) : intercalaire === "documents" ? (
             <ClasseurDocuments key={dossier.id} dossierId={dossier.id} />
           ) : intercalaire === "diligences" ? (
             <IntercalaireDiligences
+              key={dossier.id}
               dossierId={dossier.id}
               onSaisirTemps={onSaisirTemps}
-              onPreparerFacture={onFacturer}
+              preparation={preparation}
+              onBrouillonCree={onBrouillonCree}
             />
           ) : (
             <div className="p-[22px] pb-24">
@@ -472,7 +453,10 @@ export function DossierOuvert({
         <Intercalaires
           items={onglets}
           actif={intercalaire}
-          onChanger={setIntercalaire}
+          onChanger={(id) => {
+            setPreparation(null);
+            setIntercalaire(id);
+          }}
           onCreer={
             intercalairesSync
               ? async (nom) => {

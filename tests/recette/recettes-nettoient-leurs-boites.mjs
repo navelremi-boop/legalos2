@@ -24,7 +24,7 @@ const EXEMPTEES = new Map([
 ]);
 
 const CREATION = /INSERT INTO comptes_mail|["'`]\/messagerie\/comptes["'`]\s*,\s*[^)]*["']POST["']|POST["'`]?\s*,?\s*["'`]\/messagerie\/comptes["'`]/u;
-const SUPPRESSION = /DELETE FROM comptes_mail|retirerBoites(?:ParAdresse|SansEchec)|retirerComptes\s*\(/u;
+const SUPPRESSION = /DELETE FROM comptes_mail|retirerBoites(?:ParAdresse|SansEchec|DuCabinet)|retirerComptes\s*\(/u;
 
 /** Écart d'une recette, ou `null`. */
 export function ecart(chemin, texte) {
@@ -55,6 +55,7 @@ const essais = [
   ["crée sans supprimer", "await sqlServeur(`INSERT INTO comptes_mail (id) VALUES ('x')`);", true],
   ["supprime hors finally", "await sqlServeur(`INSERT INTO comptes_mail (id) VALUES ('x')`);\nawait sqlServeur(`DELETE FROM comptes_mail WHERE id = 'x'`);", true],
   ["crée et supprime dans un finally", "try { await sqlServeur(`INSERT INTO comptes_mail (id) VALUES ('x')`); } finally { await sqlServeur(`DELETE FROM comptes_mail WHERE id = 'x'`); }", false],
+  ["retire celles de son cabinet dans un finally", "try { await sqlServeur(`INSERT INTO comptes_mail (id) VALUES ('x')`); } finally { await retirerBoitesDuCabinet(sqlServeur, cabinet); }", false],
   ["ne crée aucune boîte", "await sqlServeur(`SELECT 1`);", false],
 ];
 for (const [libelle, source, attendu] of essais) {
@@ -66,4 +67,4 @@ if (erreurs.length > 0) {
   for (const e of erreurs) console.error(`recettes-nettoient-leurs-boites: FAIL — ${e}`);
   process.exit(1);
 }
-console.log(`recettes-nettoient-leurs-boites: OK (${controlees} recettes qui touchent des boîtes, ${EXEMPTEES.size} exemptée, 4 essais)`);
+console.log(`recettes-nettoient-leurs-boites: OK (${controlees} recettes qui touchent des boîtes, ${EXEMPTEES.size} exemptée, 5 essais)`);

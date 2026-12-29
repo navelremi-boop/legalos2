@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { fr } from "@/lib/fr";
+import { annoncerEchec, annoncesDuPoste } from "@/session/annonces";
 
 export type IntercalaireStandardId =
   | "chrono"
@@ -15,32 +16,35 @@ export type IntercalaireId = IntercalaireStandardId | (string & {});
 export type IntercalaireItem = {
   id: IntercalaireId;
   label: string;
+  /** Absent : l'application ne sait pas compter, ou la lecture a échoué. Rien ne s'affiche, jamais 0. */
   compteur?: number;
   /** Présent uniquement pour les intercalaires créés par l’utilisateur. */
   personnalise?: boolean;
 };
 
 export const INTERCALAIRES_STANDARDS: IntercalaireItem[] = [
-  { id: "chrono", label: "Chrono", compteur: 0 },
-  { id: "procedure", label: "Procédure", compteur: 0 },
-  { id: "documents", label: "Documents", compteur: 0 },
-  { id: "mails", label: "Mails", compteur: 0 },
-  { id: "diligences", label: "Diligences", compteur: 0 },
-  { id: "factures", label: "Factures", compteur: 0 },
+  { id: "chrono", label: "Chrono" },
+  { id: "procedure", label: "Procédure" },
+  { id: "documents", label: "Documents" },
+  { id: "mails", label: "Mails" },
+  { id: "diligences", label: "Diligences" },
+  { id: "factures", label: "Factures" },
 ];
 
 export function estIntercalaireStandard(id: IntercalaireId): id is IntercalaireStandardId {
   return INTERCALAIRES_STANDARDS.some((item) => item.id === id);
 }
 
+const RETRAIT_IMPOSSIBLE = "L'intercalaire n'a pas pu être retiré.";
+
 type IntercalairesProps = {
   items?: IntercalaireItem[];
   actif: IntercalaireId;
   onChanger: (id: IntercalaireId) => void;
   /** Création d’un intercalaire personnalisé (nom déjà trimé). */
-  onCreer?: (nom: string) => void | Promise<void>;
+  onCreer?: (nom: string) => Promise<void>;
   /** Retrait d’un intercalaire personnalisé seulement. */
-  onRetirer?: (id: IntercalaireId) => void | Promise<void>;
+  onRetirer?: (id: IntercalaireId) => Promise<void>;
 };
 
 export function Intercalaires({
@@ -71,6 +75,8 @@ export function Intercalaires({
     setEnCours(true);
     try {
       await onCreer(valeur);
+    } catch {
+      annoncesDuPoste.ajouter("L'intercalaire n'a pas pu être créé.");
     } finally {
       setEnCours(false);
     }
@@ -99,6 +105,7 @@ export function Intercalaires({
             aria-selected={estActif}
             data-testid={perso ? `intercalaire-perso-${item.id}` : `intercalaire-${item.id}`}
             data-perso={perso ? "1" : undefined}
+            title={perso ? fr(item.label) : undefined}
             className={[
               "intercalaire",
               estActif ? "intercalaire--actif" : "",
@@ -124,13 +131,13 @@ export function Intercalaires({
                 aria-label={fr("Retirer l'intercalaire")}
                 onClick={(event) => {
                   event.stopPropagation();
-                  void onRetirer(item.id);
+                  annoncerEchec(onRetirer(item.id), RETRAIT_IMPOSSIBLE);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
                     event.stopPropagation();
-                    void onRetirer(item.id);
+                    annoncerEchec(onRetirer(item.id), RETRAIT_IMPOSSIBLE);
                   }
                 }}
               >

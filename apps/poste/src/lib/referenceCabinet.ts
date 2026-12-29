@@ -8,7 +8,7 @@ import {
   MODELE_PAR_DEFAUT,
   type RemiseAZero,
 } from "@/lib/modeleReference";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 
 export type { ErreurReferenceCabinet };
 export { erreurReferenceDepuisCorps };
@@ -98,7 +98,7 @@ export async function chargerReferenceCabinet(
 ): Promise<{ ok: true; etat: EtatReferenceCabinet } | { ok: false; message: string }> {
   const jeton = await assurerJetonAcces();
   if (!jeton) {
-    return { ok: false, message: "Connexion requise." };
+    return { ok: false, message: refusSansJeton().message };
   }
   try {
     const reponse = await fetch(apiUrl(instanceUrl, `/cabinets/${cabinetId}/reference`), {
@@ -124,7 +124,7 @@ export async function enregistrerReferenceCabinet(
 > {
   const jeton = await assurerJetonAcces();
   if (!jeton) {
-    return { ok: false, message: "Connexion requise.", numero_depart_minimal: null };
+    return { ok: false, message: refusSansJeton().message, numero_depart_minimal: null };
   }
   try {
     const reponse = await fetch(apiUrl(instanceUrl, `/cabinets/${cabinetId}/reference`), {

@@ -4,7 +4,8 @@ import {
   texteAnnexes,
   texteAutreCompte,
   texteAutreCompteAnnexes,
-  texteChronometrePerdu,
+  texteChronometreFerme,
+  texteTempsEffaces,
   texteErreurSession,
   texteEssaisRestants,
   texteNonEnvoyeesDeconnexion,
@@ -77,9 +78,16 @@ describe("textes de la session", () => {
     assert.match(textes[2] ?? "", /n'a pas pu être lu/u);
   });
 
-  it("chronomètre perdu : sa durée, sans le dossier", () => {
-    assert.match(texteChronometrePerdu(7_500), /\(2 h 05\) a été remis à zéro/u);
-    assert.match(texteChronometrePerdu(20), /moins d'une minute/u);
+  it("chronomètre fermé : sa durée, sans le dossier, et ce qu'il devient", () => {
+    assert.match(texteChronometreFerme({ secondes: 7_500, garde: true }), /\(2 h 05\) est conservé sur ce poste/u);
+    assert.match(texteChronometreFerme({ secondes: 20, garde: true }), /moins d'une minute/u);
+    assert.match(texteChronometreFerme({ secondes: 7_500, garde: false }), /n'a pas pu être conservé/u);
+  });
+
+  it("effacement : les temps gardés sont comptés, sans dire à qui ils sont", () => {
+    assert.equal(texteTempsEffaces(0), null);
+    assert.match(texteTempsEffaces(1) ?? "", /^Un temps .* sera perdu/u);
+    assert.match(texteTempsEffaces(2) ?? "", /^2 temps .* seront perdus/u);
   });
 
   it("chaque opération en cours a sa phrase, différente à l'effacement", () => {

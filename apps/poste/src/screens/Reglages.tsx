@@ -1,3 +1,4 @@
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import { DocumentsNonEnvoyes } from "@/documents/DocumentsNonEnvoyes";
 import { useEffect, useRef, useState } from "react";
 import { choisirDensite, lireDensite, type Densite } from "@/coque/densite";
@@ -44,9 +45,9 @@ type ReglagesProps = {
   signalementSession?: string | null;
   instanceUrl: string;
   horsLigne: boolean;
-  onNouveauDossier?: () => void;
-  onNouveauMail?: () => void;
-  onSaisirTemps?: () => void;
+  onNouveauDossier: () => void;
+  onNouveauMail: () => void;
+  onSaisirTemps: () => void;
   /** Galerie seulement : la rubrique Messagerie s'affiche avec ces données, sans appeler l'API. */
   messagerieDemo?: DemonstrationMessagerie;
   /** Galerie : qualités livrées, modifications locales. */
@@ -96,6 +97,7 @@ export function Reglages({
     utilisateursDemo === undefined ? null : true,
   );
   const [messageSynchro, setMessageSynchro] = useState("");
+  const [erreurCabinet, setErreurCabinet] = useState("");
   const baseNomRef = useRef("");
   const baseSlugRef = useRef("");
   /** Cabinet du poste (jeton, session, ou seule ligne locale) ; `null` jusqu'à la première synchronisation. */
@@ -230,6 +232,7 @@ export function Reglages({
       numero_depart: numero,
     });
     if (resultat.ok) {
+      saisieEnregistree(document.getElementById("reglages-reference"));
       setModeleReference(resultat.etat.modele);
       setRemiseAZero(resultat.etat.remise_a_zero);
       setNumeroDepart(
@@ -303,7 +306,7 @@ export function Reglages({
               horsLigne={horsLigne}
             />
           </div>
-          <div id="reglages-apparence" hidden={sectionOuverte !== "apparence"}>
+          <div id="reglages-apparence" data-rien-a-perdre hidden={sectionOuverte !== "apparence"}>
             <h2 className="feuille-titre mb-3">
               {fr("Apparence")}
             </h2>
@@ -346,23 +349,35 @@ export function Reglages({
             hidden={sectionOuverte !== "cabinet"}
             onSubmit={(event) => {
               event.preventDefault();
-              const formulaire = new FormData(event.currentTarget);
+              const zone = event.currentTarget;
+              const formulaire = new FormData(zone);
               const nomBrut = formulaire.get("nom");
               const slugBrut = formulaire.get("slug");
               const nomSaisi = typeof nomBrut === "string" ? nomBrut : nom;
               const slugSaisi = typeof slugBrut === "string" ? slugBrut : slug;
-              if (cabinetId === null) return;
+              if (cabinetId === null) {
+                setErreurCabinet(MESSAGE_CABINET_INCONNU);
+                return;
+              }
               const changements: { nom?: string; slug?: string } = {};
               if (nomSaisi !== baseNom) changements.nom = nomSaisi;
               if (slugSaisi !== baseSlug) changements.slug = slugSaisi;
               if (changements.nom === undefined && changements.slug === undefined) return;
-              void enregistrerIdentiteCabinet(cabinetId, changements);
-              setNom(nomSaisi);
-              setSlug(slugSaisi);
-              baseNomRef.current = nomSaisi;
-              baseSlugRef.current = slugSaisi;
-              setBaseNom(nomSaisi);
-              setBaseSlug(slugSaisi);
+              setErreurCabinet("");
+              enregistrerIdentiteCabinet(cabinetId, changements).then(
+                () => {
+                  saisieEnregistree(zone);
+                  setNom(nomSaisi);
+                  setSlug(slugSaisi);
+                  baseNomRef.current = nomSaisi;
+                  baseSlugRef.current = slugSaisi;
+                  setBaseNom(nomSaisi);
+                  setBaseSlug(slugSaisi);
+                },
+                () => {
+                  setErreurCabinet("Le nom du cabinet n'a pas pu être enregistré sur ce poste.");
+                },
+              );
             }}
           >
             <h2 className="feuille-titre mb-1">
@@ -411,6 +426,11 @@ export function Reglages({
             >
               {fr("Enregistrer")}
             </button>
+            {erreurCabinet === "" ? null : (
+              <p className="message-erreur mt-4" role="alert" data-testid="reglages-cabinet-erreur">
+                {fr(erreurCabinet)}
+              </p>
+            )}
           </form>
 
           {sectionOuverte === "modeles" ? <PanneauModeles /> : null}
@@ -581,23 +601,17 @@ export function Reglages({
           {
             id: "nouveau-dossier",
             label: "Nouveau dossier",
-            onClick: () => {
-              onNouveauDossier?.();
-            },
+            onClick: onNouveauDossier,
           },
           {
             id: "nouveau-mail",
             label: "Nouveau mail",
-            onClick: () => {
-              onNouveauMail?.();
-            },
+            onClick: onNouveauMail,
           },
           {
             id: "saisir-temps",
             label: "Saisir du temps",
-            onClick: () => {
-              onSaisirTemps?.();
-            },
+            onClick: onSaisirTemps,
           },
         ]}
       />

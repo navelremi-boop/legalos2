@@ -13,7 +13,7 @@ import type { ContactListe } from "@/contacts/listeContacts";
 import { fr } from "@/lib/fr";
 import { formatDateActe } from "@/lib/format";
 import { jourParisDeTexte } from "@/lib/jourParis";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 
 const COCHES_VIDES: Record<ChampImport, boolean> = {
   denomination: false,
@@ -84,7 +84,7 @@ export const PropositionImport = forwardRef<PropositionImportHandle, Proposition
       void (async () => {
         const jeton = await assurerJetonAcces();
         if (jeton === null) {
-          setMessage("La session a expiré. Reconnectez-vous.");
+          setMessage(refusSansJeton().message);
           return;
         }
         try {
@@ -132,7 +132,7 @@ export const PropositionImport = forwardRef<PropositionImportHandle, Proposition
       void (async () => {
         const jeton = await assurerJetonAcces();
         if (jeton === null) {
-          setMessage("La session a expiré. Reconnectez-vous.");
+          setMessage(refusSansJeton().message);
           return;
         }
         try {

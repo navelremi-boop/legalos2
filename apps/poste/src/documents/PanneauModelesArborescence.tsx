@@ -327,7 +327,7 @@ export function PanneauModelesArborescence({ horsLigne = false }: Props) {
                 {fr("Ajouter une sous-chemise")}
               </button>
 
-              <div className="space-y-3" data-testid="reglages-modele-regles">
+              <div className="space-y-3" data-rien-a-perdre data-testid="reglages-modele-regles">
                 <label className="etiquette-champ block">
                   {fr("Pièces jointes classées depuis un mail")}
                   <select

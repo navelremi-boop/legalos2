@@ -85,7 +85,7 @@ export function PanneauModeles() {
   }
 
   return (
-    <section id="reglages-modeles" className="space-y-3" data-testid="reglages-modeles">
+    <section id="reglages-modeles" data-rien-a-perdre className="space-y-3" data-testid="reglages-modeles">
       <h2 className="text-[length:var(--font-size-section)] font-extrabold text-encre">
         {fr("Modèles de documents")}
       </h2>
@@ -125,10 +125,10 @@ export function PanneauModeles() {
           onChange={(event) => {
             const fichier = event.target.files?.[0];
             if (!fichier) return;
-            void fichier.arrayBuffer().then(async (tampon) => {
-              const octets = new Uint8Array(tampon);
-              const cabinet = cabinetId || (await cabinetLocal());
+            void (async () => {
               try {
+                const octets = new Uint8Array(await fichier.arrayBuffer());
+                const cabinet = cabinetId || (await cabinetLocal());
                 await envoyerModele(genre, octets);
                 enregistrerModele(localStorage, cabinet, genre, octets);
                 setCabinetId(cabinet);
@@ -141,7 +141,7 @@ export function PanneauModeles() {
                 }
                 setMessage(fr("Le modèle n'a pas été accepté."));
               }
-            });
+            })();
           }}
         />
       </label>
@@ -197,15 +197,20 @@ export function PanneauModeles() {
         data-testid="fusion-reprendre"
         className="bouton"
         onClick={() => {
-          void reprendreDepots().then((nombre) => {
-            setMessage(
-              fr(
-                nombre > 0
-                  ? "Les documents en attente sont versés au dossier."
-                  : "Aucun document en attente n'a pu être versé.",
-              ),
-            );
-          });
+          reprendreDepots().then(
+            (nombre) => {
+              setMessage(
+                fr(
+                  nombre > 0
+                    ? "Les documents en attente sont versés au dossier."
+                    : "Aucun document en attente n'a pu être versé.",
+                ),
+              );
+            },
+            () => {
+              setMessage(fr("Les documents en attente n'ont pas pu être relus sur ce poste."));
+            },
+          );
         }}
       >
         {fr("Reprendre les versements")}

@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 
 export type ResultatIrrecouvrable =
   | { ok: true }
@@ -39,7 +39,7 @@ async function appeler(
 ): Promise<ResultatIrrecouvrable> {
   const jeton = await assurerJetonAcces();
   if (!jeton) {
-    return { ok: false, message: "Connexion requise." };
+    return { ok: false, message: refusSansJeton().message };
   }
   try {
     const reponse = await fetch(apiUrl(instanceUrl, chemin), {

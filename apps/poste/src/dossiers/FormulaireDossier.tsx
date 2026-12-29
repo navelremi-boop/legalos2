@@ -120,6 +120,7 @@ export function FormulaireDossier({
       <input
         id="dossier-nom"
         name="nom"
+        autoFocus
         required
         className="champ mt-1 mb-3 w-full"
       />

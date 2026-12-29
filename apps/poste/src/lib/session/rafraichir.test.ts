@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { assurerJetonAcces } from "./rafraichir.ts";
+import { assurerJetonAcces, refusSansJeton } from "./rafraichir.ts";
 import { loadSessionTokens, oublierJetonAcces, saveAccessToken } from "./storage.ts";
 import { installerTauriFictif, type AppelTauri } from "../../__tests__/tauri.ts";
 
@@ -42,6 +42,19 @@ describe("renouvellement du jeton d'accès", () => {
       assert.equal(await assurerJetonAcces(), null, code);
       assert.equal(enMemoire(), null, code);
     }
+  });
+
+  it("sans jeton hors ligne : dit l'instance injoignable, n'invite pas à se reconnecter", async () => {
+    repondre = () => Promise.reject("indisponible");
+    assert.equal(await assurerJetonAcces(), null);
+    assert.deepEqual(refusSansJeton(), { statut: 0, message: "L'instance est injoignable." });
+    repondre = () => Promise.reject("jeton_refuse");
+    assert.equal(await assurerJetonAcces(), null);
+    assert.equal(refusSansJeton().statut, 401);
+    assert.match(refusSansJeton().message, /Reconnectez-vous/u);
+    repondre = () => VALIDE;
+    await assurerJetonAcces();
+    assert.equal(refusSansJeton().statut, 0);
   });
 
   it("essai négatif : une panne n'est pas un refus, le jeton en mémoire reste", async () => {

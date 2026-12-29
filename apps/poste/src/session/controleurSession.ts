@@ -1,3 +1,4 @@
+import type { ResultatEnregistrement, TempsFerme } from "@/facturation/chronometre";
 import { borner } from "@/lib/borner";
 import { codeErreur, type Deverrouillage, type EtatSession } from "@/lib/session/commandes";
 import {
@@ -9,9 +10,11 @@ import {
   TEXTE_RESTE_TROUSSEAU,
   TEXTE_TROP_D_ECHECS,
   TEXTE_TROUSSEAU_ILLISIBLE,
-  texteChronometrePerdu,
+  TEXTE_TEMPS_NON_GARDE,
+  texteChronometreFerme,
   texteErreurSession,
   texteEssaisRestants,
+  texteTempsNonEnregistre,
   type Comptage,
   type PhaseAttente,
 } from "@/lib/session/textesSession";
@@ -31,6 +34,8 @@ const DELAI_OPERATIONS_MS = 30_000;
 /** Attente de la base au-delà de laquelle l'écran propose une issue. */
 const DELAI_ATTENTE_MS = 8_000;
 const DELAI_COMPTAGE_MS = 10_000;
+/** Une base muette ne retient pas la boîte de déconnexion : l'échec s'y affiche. */
+const DELAI_ENREGISTREMENT_MS = 10_000;
 const DELAI_RECONNEXION_MS = 5_000;
 
 export type DependancesSession = {
@@ -53,8 +58,17 @@ export type DependancesSession = {
   arreterSynchro: () => Promise<void>;
   definirCompte: (compte: CompteSession | null) => void;
   oublierJeton: () => void;
-  /** Rend les secondes perdues. */
-  remettreChrono: () => number;
+  /** Reprend le temps gardé de ce compte. */
+  chargerChrono: (compte: CompteSession) => void;
+  /** Écrit le temps dans la base, encore ouverte, puis repart de zéro. */
+  enregistrerChrono: () => Promise<ResultatEnregistrement>;
+  /** Faux si le poste ne peut pas garder le temps. */
+  garderChrono: () => boolean;
+  /** Met le temps en pause, le garde pour son compte et l'oublie en mémoire. */
+  fermerChrono: () => TempsFerme;
+  oublierChrono: () => void;
+  /** Un formulaire est modifié et pas enregistré. */
+  saisieNonEnregistree: () => boolean;
   memoriserInstance: (instance: string) => void;
   /** Un effacement a été demandé depuis le chargement de la page : sa mémoire peut en garder les données. */
   memoirePerimee: () => boolean;
@@ -63,7 +77,9 @@ export type DependancesSession = {
 };
 
 export type DialogueSession = {
-  genre: "deconnexion" | "effacement";
+  genre: "deconnexion" | "effacement" | "verrouillage";
+  /** Une saisie serait perdue. */
+  saisie: boolean;
   /** `null` : lecture en cours. La confirmation attend d'avoir un nombre à annoncer, ou de savoir qu'il est illisible. */
   comptage: Comptage | null;
   enCours: boolean;
@@ -94,12 +110,15 @@ export type ControleurSession = {
   /** L'écran est monté, et le précédent démonté. */
   ecranAffiche: (ecran: EcranPoste) => void;
   syncInitialeTerminee: () => void;
+  /** Verrou demandé par l'utilisateur : une saisie qui serait perdue demande confirmation. */
+  demanderVerrouillage: () => Promise<void>;
   verrouiller: () => Promise<void>;
   deverrouiller: (motDePasse: string) => Promise<void>;
   demanderDeconnexion: () => Promise<void>;
   demanderEffacement: () => Promise<void>;
   annulerDialogue: () => void;
-  confirmerDialogue: () => Promise<void>;
+  /** `enregistrerTemps` : à la déconnexion, écrit d'abord le temps du chronomètre au lieu de le garder. */
+  confirmerDialogue: (enregistrerTemps?: boolean) => Promise<void>;
   /** Le Rust va effacer : il attend l'accusé de fermeture de la base. */
   fermetureDemandee: (demande: number) => Promise<void>;
   /** Rend la phrase à afficher. */
@@ -130,6 +149,10 @@ function avisDuMotif(motif: EtatSession["motif"]): string | null {
   if (motif === "identite_differente") return TEXTE_IDENTITE_DIFFERENTE;
   if (motif === "jeton_refuse") return TEXTE_JETON_REFUSE;
   return null;
+}
+
+function compteDe({ instance, cabinet_id: cabinetId, utilisateur_id: utilisateurId }: EtatSession): CompteSession | null {
+  return instance === null || cabinetId === null || utilisateurId === null ? null : { instance, cabinetId, utilisateurId };
 }
 
 export function creerControleurSession(deps: DependancesSession, derniereInstance: string): ControleurSession {
@@ -213,10 +236,11 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
   function quitter(session: EtatSession["etat"], avis: string | null, demandee = false): void {
     epoque += 1;
     oublierJeton(demandee);
-    const perdues = session === "verrouillee" ? 0 : deps.remettreChrono();
+    const temps = session === "verrouillee" ? null : deps.fermerChrono();
+    const aDire = temps !== null && temps.secondes > 0 && !demandee;
     publier({
       session,
-      avis: perdues > 0 && !demandee ? [avis, texteChronometrePerdu(perdues)].filter(Boolean).join(" ") : avis,
+      avis: aDire ? [avis, texteChronometreFerme(temps)].filter(Boolean).join(" ") : avis,
       baseSynchronisee: null,
       baseSuspendue: false,
       signalement: null,
@@ -246,6 +270,7 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
     await fermetureBase.catch(() => undefined);
     if (debut !== epoque) return;
     deps.definirCompte(compte);
+    deps.chargerChrono(compte);
     deps.memoriserInstance(compte.instance);
     deps.autoriserBase();
     baseOuverte = true;
@@ -288,17 +313,22 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
     if (demandee !== lecture || debut !== epoque) return;
     // Le reste au trousseau revient à chaque lecture : la page n'est rechargée que si elle a connu les données.
     if (lu.motif === "effacement_acheve" || (lu.motif === "effacement_reste_trousseau" && deps.memoirePerimee())) {
-      // Les données de navigation viennent d'être supprimées : l'adresse avec elles.
+      // Les données de navigation viennent d'être supprimées : l'adresse et le temps gardé avec elles.
+      deps.oublierChrono();
       deps.memoriserInstance(interne.instance);
       deps.recharger();
       return;
     }
     if (lu.etat !== "ouverte") {
       if (lu.etat === interne.session) return;
+      // Relancé sous le verrou : le chronomètre y continue, et la déconnexion peut l'annoncer.
+      const compte = lu.etat === "verrouillee" ? compteDe(lu) : null;
+      if (compte !== null) deps.chargerChrono(compte);
       quitter(lu.etat, lu.etat === "verrouillee" ? null : avisDeFermeture(lu, interne.session));
       return;
     }
-    if (lu.instance === null || lu.cabinet_id === null || lu.utilisateur_id === null) {
+    const compte = compteDe(lu);
+    if (compte === null) {
       quitter("absente", TEXTE_IDENTITE_DIFFERENTE);
       return;
     }
@@ -307,7 +337,7 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
       publier({ signalement: lu.message });
       return;
     }
-    await ouvrir({ instance: lu.instance, cabinetId: lu.cabinet_id, utilisateurId: lu.utilisateur_id }, lu.message);
+    await ouvrir(compte, lu.message);
   }
 
   async function verrouiller(): Promise<void> {
@@ -332,6 +362,15 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
         },
       });
     }
+  }
+
+  async function demanderVerrouillage(): Promise<void> {
+    if (interne.session !== "ouverte") return;
+    if (deps.saisieNonEnregistree()) {
+      publier({ dialogue: { genre: "verrouillage", saisie: true, comptage: null, enCours: false, erreur: null } });
+      return;
+    }
+    await verrouiller();
   }
 
   async function deverrouiller(motDePasse: string): Promise<void> {
@@ -368,21 +407,38 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
     return { nonEnvoyees, annexes, operations: deps.operationsEnCours() };
   }
 
-  async function demander(genre: DialogueSession["genre"], erreur: string | null = null): Promise<void> {
-    const demande: DialogueSession = { genre, comptage: null, enCours: false, erreur };
+  async function demander(genre: "deconnexion" | "effacement", erreur: string | null = null): Promise<void> {
+    const demande: DialogueSession = { genre, saisie: deps.saisieNonEnregistree(), comptage: null, enCours: false, erreur };
     publier({ dialogue: demande });
     const comptage = await compter();
     // Annulée, confirmée ou remplacée pendant la lecture.
     if (interne.dialogue === demande) publier({ dialogue: { ...demande, comptage } });
   }
 
-  async function confirmerDeconnexion(dialogue: DialogueSession): Promise<void> {
+  async function confirmerDeconnexion(dialogue: DialogueSession, enregistrerTemps: boolean): Promise<void> {
     const debut = epoque;
+    const echouer = (erreur: string) => {
+      publier({ dialogue: { ...dialogue, enCours: false, erreur } });
+    };
+    // Le temps d'abord : la base est encore ouverte, et un échec laisse la session intacte.
+    if (enregistrerTemps) {
+      const resultat = await borner(deps.enregistrerChrono(), DELAI_ENREGISTREMENT_MS).catch(
+        (): ResultatEnregistrement => ({ ok: false, message: "La base de ce poste ne répond pas." }),
+      );
+      if (debut !== epoque) return;
+      if (!resultat.ok) {
+        echouer(texteTempsNonEnregistre(resultat.message));
+        return;
+      }
+    } else if (!deps.garderChrono()) {
+      echouer(TEXTE_TEMPS_NON_GARDE);
+      return;
+    }
     try {
       await deps.fermer();
     } catch (erreur) {
       if (debut !== epoque) return;
-      publier({ dialogue: { ...dialogue, enCours: false, erreur: texteErreurSession(codeErreur(erreur)) } });
+      echouer(texteErreurSession(codeErreur(erreur)));
       // La session tient toujours : la synchro aussi, ou elle reprend.
       if (interne.session === "ouverte") void connecter();
       return;
@@ -402,6 +458,7 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
       else await lire();
       return;
     }
+    deps.oublierChrono();
     deps.memoriserInstance(instance);
     deps.recharger();
   }
@@ -425,6 +482,7 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
     syncInitialeTerminee() {
       if (interne.session === "ouverte") publier({ baseSynchronisee: true });
     },
+    demanderVerrouillage,
     verrouiller,
     deverrouiller,
     demanderDeconnexion: () => demander("deconnexion"),
@@ -432,11 +490,16 @@ export function creerControleurSession(deps: DependancesSession, derniereInstanc
     annulerDialogue() {
       if (interne.dialogue?.enCours !== true) publier({ dialogue: null });
     },
-    async confirmerDialogue() {
+    async confirmerDialogue(enregistrerTemps = false) {
       const { dialogue } = interne;
-      if (dialogue === null || dialogue.enCours || dialogue.comptage === null) return;
+      if (dialogue === null || dialogue.enCours) return;
+      if (dialogue.genre === "verrouillage") {
+        await verrouiller();
+        return;
+      }
+      if (dialogue.comptage === null) return;
       publier({ dialogue: { ...dialogue, enCours: true, erreur: null } });
-      if (dialogue.genre === "deconnexion") await confirmerDeconnexion(dialogue);
+      if (dialogue.genre === "deconnexion") await confirmerDeconnexion(dialogue, enregistrerTemps);
       else await confirmerEffacement();
     },
     async fermetureDemandee(demande) {

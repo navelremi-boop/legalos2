@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconSend } from "@tabler/icons-react";
 import { fr } from "@/lib/fr";
-import type { Destinataire } from "@/messagerie/adressesRedaction";
+import { ajouterDestinataires, type Destinataire } from "@/messagerie/adressesRedaction";
 import { suggererDestinataires } from "@/messagerie/apiBrouillons";
 import { aUnHistorique } from "@/messagerie/citation";
 import {
@@ -11,6 +11,7 @@ import {
   type ModeleMessage,
   type PlanModele,
 } from "@/messagerie/corpsRedaction";
+import { AdressesProposees } from "@/messagerie/AdressesProposees";
 import { ChampDestinataires } from "@/messagerie/ChampDestinataires";
 import {
   fusionnerSuggestions,
@@ -40,6 +41,8 @@ type VoletRedactionProps = Omit<EntreeBrouillon, "hors"> & {
   compteConnu: string | null;
   /** Comptes depuis lesquels écrire (ma boîte, boîtes partagées) : le choix « De » d'un message neuf. */
   comptesEnvoi: readonly CompteLocal[];
+  /** Autres adresses du contact à qui l'on écrit. */
+  adressesProposees: readonly Destinataire[];
 };
 
 function libelleDossier(dossier: DossierClassement): string {
@@ -60,6 +63,7 @@ export function VoletRedaction({
   signatureActive,
   compteConnu,
   comptesEnvoi,
+  adressesProposees,
   ...entree
 }: VoletRedactionProps) {
   const brouillon = useBrouillon({ ...entree, hors: demonstration });
@@ -139,6 +143,7 @@ export function VoletRedaction({
   return (
     <form
       className="mails-redac"
+      data-rien-a-perdre
       data-testid="mails-redaction"
       data-genre={etat.genre}
       data-brouillon-id={etat.id}
@@ -212,6 +217,13 @@ export function VoletRedaction({
         )}
         <span />
       </div>
+      {etat.genre === "nouveau" && comptesEnvoi.length === 0 ? (
+        <p className="mails-redac__note" role="status" data-testid="redac-sans-boite">
+          {fr(
+            "Aucune boîte n'est connectée à votre nom. Sans boîte d'envoi du cabinet, ce mail ne partira pas : connectez la vôtre dans Réglages, Messagerie.",
+          )}
+        </p>
+      ) : null}
 
       <ChampDestinataires
         champ="a"
@@ -249,6 +261,16 @@ export function VoletRedaction({
           </>
         }
       />
+      {etat.genre === "nouveau" && !demonstration ? (
+        <AdressesProposees
+          dossierId={etat.dossierId}
+          autres={adressesProposees}
+          presents={[...etat.a, ...etat.cc, ...etat.cci]}
+          onAjouter={(destinataire) => {
+            modifier({ a: ajouterDestinataires(etat.a, [destinataire]) });
+          }}
+        />
+      ) : null}
       {ccOuvert ? (
         <ChampDestinataires champ="cc" libelle="Cc" valeur={etat.cc} onChange={changerAdresses("cc")} suggerer={suggerer} />
       ) : null}

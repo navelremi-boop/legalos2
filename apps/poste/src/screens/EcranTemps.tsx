@@ -6,16 +6,19 @@ import { Feuille } from "@/coque/Feuille";
 import { FormulaireTemps } from "@/facturation/FormulaireTemps";
 import {
   basculerPause,
-  chronoArrete,
+  choisirDossierChrono,
   demarrerChrono,
   demanderArret,
   minutesConfirmees,
+  repondreInterruption,
   reprendreChrono,
   libellePhaseChrono,
+  secondesChrono,
   type EtatChrono,
+  type TransitionChrono,
 } from "@/facturation/chronoTemps";
-import { tauxApplicableSansChamp } from "@/facturation/ecrireTemps";
-import { enregistrerTempsRegistre } from "@/facturation/enregistrerTempsRegistre";
+import type { ResultatEnregistrement } from "@/facturation/chronometre";
+import { QuestionInterruption } from "@/facturation/QuestionInterruption";
 import {
   filtrerSaisies,
   grouperParJour,
@@ -28,12 +31,15 @@ import {
   type SaisieTemps,
 } from "@/facturation/listeTemps";
 import { minutesDeTemps } from "@/facturation/nonFacture";
+import { ChoixDossier } from "@/dossiers/ChoixDossier";
+import { lireDossiersChoix } from "@/dossiers/lireDossiersChoix";
+import type { DossierChoix } from "@/dossiers/rechercheDossier";
 import { libelleMembre } from "@/identite/libelleMembre";
 import { isChemiseId } from "@/lib/chemise";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { formatDateCourte, formatDateLongue, formatDuree, formatMontant } from "@/lib/format";
 import { fr } from "@/lib/fr";
-import { aujourdhuiParis } from "@/lib/jourParis";
+import { aujourdhuiParis, jourParis } from "@/lib/jourParis";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type EcranTempsProps = {
@@ -41,8 +47,9 @@ type EcranTempsProps = {
   dossierIdPrefere?: string | null;
   moiId: string | null;
   chrono: EtatChrono;
-  onChrono: (etat: EtatChrono) => void;
-  onFacturer?: () => void;
+  onChrono: (transition: TransitionChrono) => void;
+  onEnregistrerChrono: () => Promise<ResultatEnregistrement>;
+  onFacturer: () => void;
   /** Galerie : liste fixe, sans lecture de la base. */
   lignesFixes?: SaisieTemps[];
 };
@@ -82,6 +89,7 @@ export function EcranTemps({
   moiId,
   chrono,
   onChrono,
+  onEnregistrerChrono,
   onFacturer,
   lignesFixes,
 }: EcranTempsProps) {
@@ -90,6 +98,9 @@ export function EcranTemps({
   const [filtre, setFiltre] = useState<FiltreSaisie>("toutes");
   const [perimetre, setPerimetre] = useState<PerimetreSaisie>("cabinet");
   const [message, setMessage] = useState("");
+  const [enregistrement, setEnregistrement] = useState(false);
+  /** `null` : pas encore lus, ou lecture en échec. */
+  const [dossiers, setDossiers] = useState<DossierChoix[] | null>(null);
   const aujourdhui = aujourdhuiParis();
 
   useEffect(() => {
@@ -149,6 +160,14 @@ export function EcranTemps({
         .catch(() => {
           if (!stop) setLignesSync([]);
         });
+      lireDossiersChoix().then(
+        (lus) => {
+          if (!stop) setDossiers(lus);
+        },
+        () => {
+          if (!stop) setDossiers(null);
+        },
+      );
     };
     charger();
     const timer = window.setInterval(charger, 2_000);
@@ -165,40 +184,20 @@ export function EcranTemps({
   const groupes = useMemo(() => grouperParJour(visibles), [visibles]);
   const resume = useMemo(() => resumeTemps(lignes, aujourdhui), [lignes, aujourdhui]);
   const volet = useMemo(() => voletTemps(lignes, aujourdhui), [lignes, aujourdhui]);
-  const dossierChrono = lignes.find((ligne) => ligne.dossierId === chrono.dossierId && ligne.chemise);
+  const dossierChrono =
+    dossiers?.find((dossier) => dossier.id === chrono.dossierId) ??
+    lignesFixes?.find((ligne) => ligne.dossierId === chrono.dossierId);
+  const dossierAChoisir = chrono.phase !== "arrete" && dossiers !== null && dossierChrono === undefined;
+  const interruption = chrono.interruptions[0];
   const minutesArret = minutesConfirmees(chrono);
+  const jourChrono = jourParis(new Date(chrono.commenceLe));
   const etatChrono = libellePhaseChrono(chrono.phase);
 
   async function enregistrerChrono() {
-    const dossierId = chrono.dossierId ?? dossierIdPrefere ?? "";
-    if (dossierId === "") {
-      setMessage(fr("Choisissez un dossier pour enregistrer le chronomètre."));
-      return;
-    }
-    const database = await getPowerSyncDatabase();
-    const taux = await tauxApplicableSansChamp(database, {
-      dossierId,
-      intervenantId: moiId,
-    });
-    if (!taux.ok) {
-      setMessage(fr(taux.message));
-      return;
-    }
-    const libelle = chrono.libelle.trim() === "" ? fr("Chronomètre") : chrono.libelle.trim();
-    const ecrit = await enregistrerTempsRegistre(database, {
-      dossierId,
-      minutes: minutesArret,
-      libelle,
-      tauxCentimesHeure: taux.centimes,
-      intervenantId: moiId,
-      origine: "chronometre",
-    });
-    if (!ecrit.ok) {
-      setMessage(fr(ecrit.message));
-      return;
-    }
-    onChrono(chronoArrete());
-    setMessage(fr(`${formatDuree(minutesArret * 60)} enregistrées.`));
+    setEnregistrement(true);
+    const resultat = await onEnregistrerChrono();
+    setEnregistrement(false);
+    setMessage(fr(resultat.ok ? `${formatDuree(minutesArret * 60)} enregistrées.` : resultat.message));
   }
 
   return (
@@ -231,7 +230,7 @@ export function EcranTemps({
             <div className="temps-haut">
               <section className="temps-chrono" aria-label={fr("Chronomètre")} data-testid="temps-chrono" data-phase={chrono.phase}>
                 <h2 className="feuille-sous-titre">{fr(etatChrono)}</h2>
-                <p className="temps-chrono__duree">{formatDuree(chrono.secondes)}</p>
+                <p className="temps-chrono__duree">{formatDuree(secondesChrono(chrono))}</p>
                 <div className="flex min-h-6 flex-wrap items-center gap-2">
                   {dossierChrono?.chemise ? (
                     <span className="mails-dos" data-testid="chrono-dossier" data-chemise={dossierChrono.chemise}>
@@ -241,6 +240,37 @@ export function EcranTemps({
                   ) : null}
                   {chrono.libelle !== "" ? <span>{fr(chrono.libelle)}</span> : null}
                 </div>
+                {dossierAChoisir ? (
+                  <div className="mt-2" data-rien-a-perdre>
+                    <label className="etiquette-champ" htmlFor="chrono-dossier-choix-recherche">
+                      {fr(
+                        chrono.dossierId === null
+                          ? "Choisissez le dossier de ce temps."
+                          : "Le dossier de ce temps n'est plus accessible. Choisissez-en un autre.",
+                      )}
+                    </label>
+                    <ChoixDossier
+                      id="chrono-dossier-choix"
+                      name="chrono_dossier"
+                      testId="chrono-dossier-choix"
+                      dossiers={dossiers}
+                      valeur=""
+                      onChange={(id) => {
+                        if (id !== "") onChrono(choisirDossierChrono(id));
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {interruption !== undefined ? (
+                  <div className="mt-3">
+                    <QuestionInterruption
+                      interruption={interruption}
+                      onRepondre={(compter) => {
+                        onChrono(repondreInterruption(compter));
+                      }}
+                    />
+                  </div>
+                ) : null}
                 {chrono.phase === "arrete" ? (
                   <div className="formulaire-actions">
                     <button
@@ -248,7 +278,8 @@ export function EcranTemps({
                       className="bouton bouton--prim"
                       data-testid="chrono-demarrer"
                       onClick={() => {
-                        onChrono(demarrerChrono(dossierIdPrefere ?? ""));
+                        setMessage("");
+                        onChrono(demarrerChrono(dossierIdPrefere ?? null));
                       }}
                     >
                       {fr("Démarrer")}
@@ -262,7 +293,7 @@ export function EcranTemps({
                       className="bouton bouton--prim"
                       data-testid="chrono-pause"
                       onClick={() => {
-                        onChrono(basculerPause(chrono));
+                        onChrono(basculerPause);
                       }}
                     >
                       {fr(chrono.phase === "pause" ? "Reprendre" : "Pause")}
@@ -272,7 +303,7 @@ export function EcranTemps({
                       className="bouton"
                       data-testid="chrono-arreter"
                       onClick={() => {
-                        onChrono(demanderArret(chrono));
+                        onChrono(demanderArret);
                       }}
                     >
                       {fr("Arrêter")}
@@ -281,26 +312,34 @@ export function EcranTemps({
                 ) : null}
                 {chrono.phase === "confirmation" ? (
                   <div className="mt-3">
-                    <p data-testid="chrono-confirmation">
-                      {fr(`Enregistrer ${formatDuree(minutesArret * 60)} ?`)}
-                    </p>
+                    {interruption === undefined ? (
+                      <p data-testid="chrono-confirmation">
+                        {fr(
+                          `Enregistrer ${formatDuree(minutesArret * 60)}${jourChrono === aujourdhui ? "" : ` au ${formatDateLongue(jourChrono)}`} ?`,
+                        )}
+                      </p>
+                    ) : null}
                     <div className="formulaire-actions">
-                      <button
-                        type="button"
-                        className="bouton bouton--prim"
-                        data-testid="chrono-enregistrer"
-                        onClick={() => {
-                          void enregistrerChrono();
-                        }}
-                      >
-                        {fr("Enregistrer")}
-                      </button>
+                      {interruption === undefined ? (
+                        <button
+                          type="button"
+                          className="bouton bouton--prim"
+                          data-testid="chrono-enregistrer"
+                          disabled={enregistrement}
+                          onClick={() => {
+                            void enregistrerChrono();
+                          }}
+                        >
+                          {fr("Enregistrer")}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="bouton"
                         data-testid="chrono-reprendre"
+                        disabled={enregistrement}
                         onClick={() => {
-                          onChrono(reprendreChrono(chrono));
+                          onChrono(reprendreChrono);
                         }}
                       >
                         {fr("Reprendre")}
@@ -424,9 +463,7 @@ export function EcranTemps({
             <button
               type="button"
               className="lien-action mt-2"
-              onClick={() => {
-                onFacturer?.();
-              }}
+              onClick={onFacturer}
             >
               {fr("Voir ce qui reste à facturer")}
             </button>
@@ -491,9 +528,7 @@ export function EcranTemps({
           {
             id: "facturer",
             label: "Facturer",
-            onClick: () => {
-              onFacturer?.();
-            },
+            onClick: onFacturer,
           },
         ]}
       />

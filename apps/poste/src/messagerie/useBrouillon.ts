@@ -486,7 +486,7 @@ export function useBrouillon(entree: EntreeBrouillon): RetourBrouillon {
           await supprimerBrouillon(base, etatRef.current.id);
         }
       } catch {
-        /* rien à retirer */
+        annoncesDuPoste.ajouter("Le brouillon n'a pas pu être supprimé : il reste dans Brouillons.");
       } finally {
         onSupprime();
       }

@@ -65,10 +65,10 @@ type PartieLocale = {
 };
 
 type DossiersProps = {
-  onOuvrirDossier?: (id: string, nom: string, chemise: string, reference?: string | null) => void;
-  onNouveauDossier?: () => void;
-  onNouveauMail?: () => void;
-  onSaisirTemps?: () => void;
+  onOuvrirDossier: (id: string, nom: string, chemise: string, reference?: string | null) => void;
+  onNouveauMail: () => void;
+  onNouveauMailDuDossier: (dossierId: string) => void;
+  onSaisirTemps: () => void;
   instanceUrl?: string;
   horsLigne?: boolean;
   /** Galerie : liste fixe, sans PowerSync. */
@@ -142,6 +142,7 @@ function versBrut(
 export function Dossiers({
   onOuvrirDossier,
   onNouveauMail,
+  onNouveauMailDuDossier,
   onSaisirTemps,
   instanceUrl,
   horsLigne = false,
@@ -453,6 +454,7 @@ export function Dossiers({
                 className="champ champ--court"
                 aria-label={fr("Trier les dossiers")}
                 data-testid="dossiers-tri"
+                data-rien-a-perdre
                 value={tri}
                 onChange={(event) => {
                   const valeur = event.target.value;
@@ -509,7 +511,7 @@ export function Dossiers({
                             }}
                             onClick={() => {
                               setSelection(ligne.id);
-                              onOuvrirDossier?.(ligne.id, ligne.nom, ligne.chemise, ligne.reference);
+                              onOuvrirDossier(ligne.id, ligne.nom, ligne.chemise, ligne.reference);
                             }}
                           >
                             <span
@@ -683,7 +685,7 @@ export function Dossiers({
                   className="bouton bouton--prim"
                   data-testid="dossier-ouvrir"
                   onClick={() => {
-                    onOuvrirDossier?.(choisi.id, choisi.nom, choisi.chemise, choisi.reference);
+                    onOuvrirDossier(choisi.id, choisi.nom, choisi.chemise, choisi.reference);
                   }}
                 >
                   {fr("Ouvrir le dossier")}
@@ -691,8 +693,9 @@ export function Dossiers({
                 <button
                   type="button"
                   className="bouton"
+                  data-testid="dossier-nouveau-mail"
                   onClick={() => {
-                    onNouveauMail?.();
+                    onNouveauMailDuDossier(choisi.id);
                   }}
                 >
                   {fr("Nouveau mail")}
@@ -700,9 +703,7 @@ export function Dossiers({
                 <button
                   type="button"
                   className="bouton"
-                  onClick={() => {
-                    onSaisirTemps?.();
-                  }}
+                  onClick={onSaisirTemps}
                 >
                   {fr("Saisir du temps")}
                 </button>
@@ -728,17 +729,13 @@ export function Dossiers({
             {
               id: "nouveau-mail",
               label: "Nouveau mail",
-              onClick: () => {
-                onNouveauMail?.();
-              },
+              onClick: onNouveauMail,
             },
             {
               id: "saisir-temps",
               label: "Saisir du temps",
               raccourci: "T",
-              onClick: () => {
-                onSaisirTemps?.();
-              },
+              onClick: onSaisirTemps,
             },
           ]}
         />

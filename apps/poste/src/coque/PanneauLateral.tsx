@@ -1,6 +1,13 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { IconX } from "@tabler/icons-react";
 import { fr } from "@/lib/fr";
+
+/**
+ * Racine de la coque, où chaque panneau s'affiche. Rendu à sa place dans l'écran, un panneau ouvert depuis la feuille
+ * resterait sous la barre du haut : la feuille est un plan à part. `null` : la coque n'est pas encore à l'écran.
+ */
+export const HotePanneaux = createContext<HTMLElement | null>(null);
 
 type PanneauLateralProps = {
   ouvert: boolean;
@@ -16,6 +23,7 @@ type PanneauLateralProps = {
  * Le contenu reste monté quand le panneau est fermé : les saisies en cours sont conservées.
  */
 export function PanneauLateral({ ouvert, titre, sousTitre, onFermer, children, testId }: PanneauLateralProps) {
+  const hote = useContext(HotePanneaux);
   const carte = useRef<HTMLDivElement>(null);
   const fermer = useRef(onFermer);
   useEffect(() => {
@@ -35,9 +43,10 @@ export function PanneauLateral({ ouvert, titre, sousTitre, onFermer, children, t
     return () => {
       window.removeEventListener("keydown", touche);
     };
-  }, [ouvert]);
+  }, [ouvert, hote]);
 
-  return (
+  if (hote === null) return null;
+  return createPortal(
     <div
       className="panneau-lateral"
       hidden={!ouvert}
@@ -59,6 +68,7 @@ export function PanneauLateral({ ouvert, titre, sousTitre, onFermer, children, t
         </div>
         <div className="panneau-lateral__corps">{children}</div>
       </div>
-    </div>
+    </div>,
+    hote,
   );
 }

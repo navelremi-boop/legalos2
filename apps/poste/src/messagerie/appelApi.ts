@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 import { lireJsonSansEchec } from "@/messagerie/apiMessagerie";
 import { messageErreurHttp } from "@/messagerie/erreursHttp";
 
@@ -19,7 +19,7 @@ export async function appeler<T>(
   options: { corps?: BodyInit; typeContenu?: string; delaiMs: number; lire: (json: unknown) => T },
 ): Promise<ResultatApi<T>> {
   let jeton = await assurerJetonAcces();
-  if (jeton === null) return { ok: false, statut: 401, message: "La session a expiré. Reconnectez-vous." };
+  if (jeton === null) return { ok: false, ...refusSansJeton() };
   try {
     let reponse = await fetch(apiUrl(instanceUrl, chemin), {
       method: methode,
@@ -32,7 +32,7 @@ export async function appeler<T>(
     });
     if (reponse.status === 401) {
       jeton = await assurerJetonAcces(true);
-      if (jeton === null) return { ok: false, statut: 401, message: "La session a expiré. Reconnectez-vous." };
+      if (jeton === null) return { ok: false, ...refusSansJeton() };
       reponse = await fetch(apiUrl(instanceUrl, chemin), {
         method: methode,
         headers: {
@@ -51,4 +51,15 @@ export async function appeler<T>(
   } catch {
     return { ok: false, statut: 0, message: "L'instance est injoignable." };
   }
+}
+
+/** Même appel, pour une commande dont l'écran attrape l'échec : la phrase est le message de l'erreur levée. */
+export async function posterOuLever<T = unknown>(instanceUrl: string, chemin: string, corps?: unknown): Promise<T> {
+  const resultat = await appeler(instanceUrl, "POST", chemin, {
+    ...(corps === undefined ? {} : { corps: JSON.stringify(corps), typeContenu: "application/json" }),
+    delaiMs: 20_000,
+    lire: (json) => json as T,
+  });
+  if (!resultat.ok) throw new Error(resultat.message);
+  return resultat.valeur;
 }

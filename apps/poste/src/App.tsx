@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { CoqueApp } from "@/coque/CoqueApp";
 import { demarrerRejeu } from "@/documents/rejeuDocuments";
 import { chronometreDuPoste } from "@/facturation/chronometre";
+import { repondreInterruption } from "@/facturation/chronoTemps";
+import { compterTempsGardes } from "@/facturation/tempsGardes";
 import { EcranAttente } from "@/onboarding/EcranAttente";
 import { EcranVerrou } from "@/onboarding/EcranVerrou";
 import { FirstLaunchFlow } from "@/onboarding/FirstLaunchFlow";
@@ -50,9 +52,9 @@ function App() {
       <CoqueApp
         instanceUrl={vue.instance}
         chrono={chrono}
-        onChrono={chronometreDuPoste.modifier}
+        onChrono={chronometreDuPoste.agir}
         signalementSession={vue.signalement}
-        onVerrouiller={() => void sessionDuPoste.verrouiller()}
+        onVerrouiller={() => void sessionDuPoste.demanderVerrouillage()}
         onDeconnecter={demanderDeconnexion}
         onRelancerSynchro={sessionDuPoste.relancerSynchro}
         onEffacerPoste={demanderEffacement}
@@ -96,8 +98,13 @@ function App() {
       {dialogue !== null ? (
         <DialogueSession
           dialogue={dialogue}
-          chronoEnCours={chrono.phase !== "arrete"}
-          onConfirmer={() => void sessionDuPoste.confirmerDialogue()}
+          chrono={chrono}
+          tempsGardes={compterTempsGardes(localStorage)}
+          baseOuverte={ecran === "coque"}
+          onRepondreInterruption={(compter) => {
+            chronometreDuPoste.agir(repondreInterruption(compter));
+          }}
+          onConfirmer={(enregistrerTemps) => void sessionDuPoste.confirmerDialogue(enregistrerTemps)}
           onAnnuler={sessionDuPoste.annulerDialogue}
         />
       ) : null}

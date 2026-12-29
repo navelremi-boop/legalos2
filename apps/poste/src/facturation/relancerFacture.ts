@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 
 export type ApercuRelance = {
   niveau: number;
@@ -18,7 +18,7 @@ type CorpsErreur = { message?: string } | null;
 
 async function jetonOuErreur(): Promise<{ jeton: string } | { ok: false; message: string }> {
   const jeton = await assurerJetonAcces();
-  if (!jeton) return { ok: false, message: "Connexion requise pour envoyer une relance." };
+  if (!jeton) return { ok: false, message: refusSansJeton().message };
   return { jeton };
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { IconGitMerge } from "@tabler/icons-react";
 import { apiUrl } from "@/lib/auth/client";
 import { fr } from "@/lib/fr";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 
 export type DoublonDetecte = { id: string; nom: string; motif: string };
 
@@ -41,7 +41,7 @@ export function DoublonsFiche({ contactId, horsLigne = false, instanceUrl, doubl
       const jeton = await assurerJetonAcces();
       if (arrete()) return;
       if (jeton === null) {
-        setMessage("La session a expiré. Reconnectez-vous.");
+        setMessage(refusSansJeton().message);
         return;
       }
       try {
@@ -74,7 +74,7 @@ export function DoublonsFiche({ contactId, horsLigne = false, instanceUrl, doubl
     void (async () => {
       const jeton = await assurerJetonAcces();
       if (jeton === null) {
-        setMessage("La session a expiré. Reconnectez-vous.");
+        setMessage(refusSansJeton().message);
         return;
       }
       try {

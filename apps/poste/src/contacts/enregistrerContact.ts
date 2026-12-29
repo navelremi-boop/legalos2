@@ -1,5 +1,6 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
+import { annoncesDuPoste } from "@/session/annonces";
 
 export type AdresseAEnvoyer = { usage: "siege" | "domicile"; valeur: string };
 
@@ -21,7 +22,7 @@ export async function enregistrerContact(
   adresse: AdresseAEnvoyer | null,
 ): Promise<void> {
   const jeton = await assurerJetonAcces();
-  if (jeton === null) throw new Error("La session a expiré. Reconnectez-vous.");
+  if (jeton === null) throw new Error(refusSansJeton().message);
   let reponse: Response;
   try {
     reponse = await fetch(apiUrl(instanceUrl, "/contacts"), {
@@ -36,7 +37,7 @@ export async function enregistrerContact(
   const json: unknown = await reponse.json().catch(() => null);
   if (!reponse.ok) throw new Error(messageDe(json, "La fiche n'a pas été créée."));
   if (adresse === null) return;
-  await fetch(apiUrl(instanceUrl, `/contacts/${id}/coordonnees`), {
+  const suite = await fetch(apiUrl(instanceUrl, `/contacts/${id}/coordonnees`), {
     method: "POST",
     headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -48,13 +49,15 @@ export async function enregistrerContact(
       principale: true,
     }),
     signal: AbortSignal.timeout(12_000),
-  }).catch(() => undefined);
+  }).catch(() => null);
+  // La fiche existe : lever ferait recommencer la création, donc un doublon.
+  if (suite?.ok !== true) annoncesDuPoste.ajouter("La fiche est créée, mais son adresse n'a pas été enregistrée : ajoutez-la depuis la fiche.");
 }
 
 /** Interroge le registre ; lève une erreur au message lisible. Retourne le JSON brut. */
 export async function chercherSirenRegistre(instanceUrl: string, siren: string): Promise<unknown> {
   const jeton = await assurerJetonAcces();
-  if (jeton === null) throw new Error("La session a expiré. Reconnectez-vous.");
+  if (jeton === null) throw new Error(refusSansJeton().message);
   const indisponible = "Le registre des entreprises est indisponible. La saisie manuelle reste possible.";
   let reponse: Response;
   try {

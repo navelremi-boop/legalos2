@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
+import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import { codeQualite, effetRetraitQualite } from "@/contacts/intervenants";
-import { apiUrl } from "@/lib/auth/client";
 import { fr } from "@/lib/fr";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { appeler } from "@/messagerie/appelApi";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 export type QualiteReglage = {
@@ -20,6 +20,12 @@ type PanneauQualitesProps = {
   instanceUrl: string;
   horsLigne: boolean;
 };
+
+function messageRefus({ statut, message }: { statut: number; message: string }, phrase: string): string {
+  if (statut === 403) return "La modification est réservée aux administrateurs du cabinet.";
+  if (statut === 409) return "Cette qualité existe déjà.";
+  return `${phrase} ${message}`;
+}
 
 export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualitesProps) {
   const [lignes, setLignes] = useState<QualiteReglage[]>(demo === undefined ? [] : [...demo]);
@@ -77,31 +83,18 @@ export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualite
       appliquer(effetRetraitQualite(ligne.utilisee));
       return;
     }
-    void (async () => {
-      const jeton = await assurerJetonAcces();
-      if (jeton === null) {
-        setMessage("La session a expiré. Reconnectez-vous.");
-        return;
-      }
-      const reponse = await fetch(apiUrl(instanceUrl, `/qualites/${ligne.id}/retrait`), {
-        method: "POST",
-        headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-        body: JSON.stringify({ idempotence_cle: crypto.randomUUID() }),
-      });
-      if (reponse.status === 403) {
-        setMessage("La modification est réservée aux administrateurs du cabinet.");
-        return;
-      }
-      if (!reponse.ok) {
-        setMessage("La qualité n'a pas pu être retirée.");
-        return;
-      }
-      const corps = (await reponse.json()) as { effet?: string };
-      appliquer(corps.effet === "supprime" ? "supprime" : "archive");
-    })();
+    void appeler(instanceUrl, "POST", `/qualites/${ligne.id}/retrait`, {
+      corps: JSON.stringify({ idempotence_cle: crypto.randomUUID() }),
+      typeContenu: "application/json",
+      delaiMs: 12_000,
+      lire: (json) => ((json as { effet?: string } | null)?.effet === "supprime" ? ("supprime" as const) : ("archive" as const)),
+    }).then((resultat) => {
+      if (resultat.ok) appliquer(resultat.valeur);
+      else setMessage(messageRefus(resultat, "La qualité n'a pas pu être retirée."));
+    });
   };
 
-  const ajouter = () => {
+  const ajouter = (formulaire: HTMLFormElement) => {
     let code: string;
     try {
       code = codeQualite(libelle);
@@ -127,39 +120,27 @@ export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualite
       setMessage("Qualité ajoutée.");
       return;
     }
-    void (async () => {
-      const jeton = await assurerJetonAcces();
-      if (jeton === null) {
-        setMessage("La session a expiré. Reconnectez-vous.");
-        return;
-      }
-      const reponse = await fetch(apiUrl(instanceUrl, "/qualites"), {
-        method: "POST",
-        headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          id: ligne.id,
-          idempotence_cle: crypto.randomUUID(),
-          code,
-          libelle: ligne.libelle,
-          admet_rattachement: admet,
-        }),
-      });
-      if (reponse.status === 403) {
-        setMessage("La modification est réservée aux administrateurs du cabinet.");
-        return;
-      }
-      if (reponse.status === 409) {
-        setMessage("Cette qualité existe déjà.");
-        return;
-      }
-      if (!reponse.ok) {
-        setMessage("La qualité n'a pas pu être ajoutée.");
+    void appeler(instanceUrl, "POST", "/qualites", {
+      corps: JSON.stringify({
+        id: ligne.id,
+        idempotence_cle: crypto.randomUUID(),
+        code,
+        libelle: ligne.libelle,
+        admet_rattachement: admet,
+      }),
+      typeContenu: "application/json",
+      delaiMs: 12_000,
+      lire: () => undefined,
+    }).then((resultat) => {
+      if (!resultat.ok) {
+        setMessage(messageRefus(resultat, "La qualité n'a pas pu être ajoutée."));
         return;
       }
       setLignes((etat) => [...etat, ligne]);
       setLibelle("");
+      saisieEnregistree(formulaire);
       setMessage("Qualité ajoutée.");
-    })();
+    });
   };
 
   return (
@@ -195,7 +176,7 @@ export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualite
           data-testid="reglages-qualite-ajout"
           onSubmit={(event) => {
             event.preventDefault();
-            ajouter();
+            ajouter(event.currentTarget);
           }}
         >
           <label className="flex flex-col gap-1">

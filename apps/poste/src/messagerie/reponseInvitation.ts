@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/auth/client";
-import { assurerJetonAcces } from "@/lib/session/rafraichir";
+import { assurerJetonAcces, refusSansJeton } from "@/lib/session/rafraichir";
 import { messageEchecReponse } from "@/messagerie/erreursHttp";
 import { cheminReponseInvitation } from "@/messagerie/invitations";
 
@@ -37,7 +37,7 @@ export async function reponseInvitation(
 ): Promise<void> {
   const jeton = await assurerJetonAcces();
   if (jeton === null) {
-    throw new ErreurReponseInvitation("La session a expiré. Reconnectez-vous.");
+    throw new ErreurReponseInvitation(refusSansJeton().message);
   }
   let resultat: Response;
   try {

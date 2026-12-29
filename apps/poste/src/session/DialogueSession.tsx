@@ -1,31 +1,56 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { secondesChrono, type EtatChrono } from "@/facturation/chronoTemps";
+import { QuestionInterruption } from "@/facturation/QuestionInterruption";
 import { fr } from "@/lib/fr";
 import {
   DECONNEXION,
   EFFACEMENT,
-  TEXTE_CHRONOMETRE,
   TEXTE_COMPTAGE,
+  TEXTE_SAISIE,
+  TEXTE_TEMPS_ENREGISTRE,
+  TEXTE_TEMPS_GARDE,
   texteAnnexes,
   texteNonEnvoyeesDeconnexion,
   texteNonEnvoyeesEffacement,
   texteOperation,
+  texteTempsEffaces,
+  texteTempsEnCours,
+  VERROUILLAGE,
 } from "@/lib/session/textesSession";
 import type { DialogueSession as EtatDialogue } from "@/session/controleurSession";
 
+const TEXTES = { deconnexion: DECONNEXION, effacement: EFFACEMENT, verrouillage: VERROUILLAGE } as const;
+
 type DialogueSessionProps = {
   dialogue: EtatDialogue;
-  chronoEnCours: boolean;
-  onConfirmer: () => void;
+  chrono: EtatChrono;
+  /** Temps gardés sur ce poste, tous comptes confondus : l'effacement les supprime. */
+  tempsGardes: number;
+  /** La base est ouverte : le temps peut y être enregistré. */
+  baseOuverte: boolean;
+  onRepondreInterruption: (compter: boolean) => void;
+  onConfirmer: (enregistrerTemps: boolean) => void;
   onAnnuler: () => void;
 };
 
 /**
- * Confirmation d'une déconnexion ou d'un effacement (docs/design.md, Composants). Le reste de la page est `inert`
+ * Confirmation d'une déconnexion, d'un effacement ou d'un verrou qui perdrait une saisie (docs/design.md, Composants). Le reste de la page est `inert`
  * (App). Le focus s'ouvre sur le bouton sans danger ; Échap annule ; Tab reste dans la boîte.
  */
-export function DialogueSession({ dialogue, chronoEnCours, onConfirmer, onAnnuler }: DialogueSessionProps) {
-  const { genre, comptage, enCours, erreur } = dialogue;
-  const textes = genre === "effacement" ? EFFACEMENT : DECONNEXION;
+export function DialogueSession({
+  dialogue,
+  chrono,
+  tempsGardes,
+  baseOuverte,
+  onRepondreInterruption,
+  onConfirmer,
+  onAnnuler,
+}: DialogueSessionProps) {
+  const { genre, saisie, comptage, enCours, erreur } = dialogue;
+  const textes = TEXTES[genre];
+  const [enregistrerTemps, setEnregistrerTemps] = useState(false);
+  const interruption = enregistrerTemps ? chrono.interruptions[0] : undefined;
+  const perteTemps = genre === "effacement" ? texteTempsEffaces(tempsGardes) : null;
   const carte = useRef<HTMLDivElement>(null);
   const sansDanger = useRef<HTMLButtonElement>(null);
   const annuler = useRef(onAnnuler);
@@ -72,6 +97,7 @@ export function DialogueSession({ dialogue, chronoEnCours, onConfirmer, onAnnule
       : genre === "effacement"
         ? texteNonEnvoyeesEffacement(comptage.nonEnvoyees)
         : texteNonEnvoyeesDeconnexion(comptage.nonEnvoyees);
+  const attente = genre !== "verrouillage" && comptage === null;
 
   return (
     <div className="panneau-modal dialogue-session" data-testid="dialogue-session" data-genre={genre}>
@@ -90,16 +116,54 @@ export function DialogueSession({ dialogue, chronoEnCours, onConfirmer, onAnnule
         </h2>
         <div id={idTexte} className="dialogue-session__texte">
           <p>{fr(textes.texte)}</p>
-          <p data-testid="dialogue-compte" data-lu={comptage === null ? "non" : "oui"} role="status">
-            <b>{fr(nombre)}</b>
-          </p>
+          {genre === "verrouillage" ? null : (
+            <p data-testid="dialogue-compte" data-lu={comptage === null ? "non" : "oui"} role="status">
+              <b>{fr(nombre)}</b>
+            </p>
+          )}
           {annexes !== null ? <p data-testid="dialogue-annexes">{fr(annexes)}</p> : null}
           {comptage?.operations.map((operation) => (
             <p key={operation} data-testid="dialogue-operation">
-              {fr(texteOperation(operation, genre))}
+              {fr(texteOperation(operation, genre === "effacement" ? genre : "deconnexion"))}
             </p>
           ))}
-          {chronoEnCours ? <p data-testid="dialogue-chronometre">{fr(TEXTE_CHRONOMETRE)}</p> : null}
+          {saisie && genre !== "verrouillage" ? <p data-testid="dialogue-saisie">{fr(TEXTE_SAISIE)}</p> : null}
+          {perteTemps !== null ? <p data-testid="dialogue-chronometre">{fr(perteTemps)}</p> : null}
+          {genre === "deconnexion" && chrono.phase !== "arrete" ? (
+            <div className="dialogue-session__temps" data-testid="dialogue-chronometre">
+              <p>{fr(texteTempsEnCours(secondesChrono(chrono)))}</p>
+              {baseOuverte ? (
+                <div className="segment" role="group" aria-label={fr("Temps du chronomètre")}>
+                  <button
+                    type="button"
+                    aria-pressed={!enregistrerTemps}
+                    data-testid="dialogue-temps-garder"
+                    disabled={enCours}
+                    onClick={() => {
+                      setEnregistrerTemps(false);
+                    }}
+                  >
+                    {fr("Le garder")}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={enregistrerTemps}
+                    data-testid="dialogue-temps-enregistrer"
+                    disabled={enCours}
+                    onClick={() => {
+                      setEnregistrerTemps(true);
+                    }}
+                  >
+                    {fr("Enregistrer ce temps")}
+                  </button>
+                </div>
+              ) : null}
+              <p>{fr(enregistrerTemps ? TEXTE_TEMPS_ENREGISTRE : TEXTE_TEMPS_GARDE)}</p>
+              {interruption !== undefined ? (
+                <QuestionInterruption interruption={interruption} onRepondre={onRepondreInterruption} />
+              ) : null}
+            </div>
+          ) : null}
         </div>
         {erreur !== null ? (
           <p className="message-erreur" role="alert" data-testid="dialogue-erreur">
@@ -119,10 +183,12 @@ export function DialogueSession({ dialogue, chronoEnCours, onConfirmer, onAnnule
           </button>
           <button
             type="button"
-            className={genre === "effacement" ? "bouton bouton--danger" : "bouton bouton--prim"}
+            className={genre === "deconnexion" ? "bouton bouton--prim" : "bouton bouton--danger"}
             data-testid="dialogue-confirmer"
-            disabled={enCours || comptage === null}
-            onClick={onConfirmer}
+            disabled={enCours || attente || interruption !== undefined}
+            onClick={() => {
+              onConfirmer(enregistrerTemps);
+            }}
           >
             {fr(enCours ? textes.enCours : textes.confirmer)}
           </button>
