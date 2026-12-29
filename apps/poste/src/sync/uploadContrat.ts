@@ -47,7 +47,7 @@ export const CHAMPS_PAR_TABLE: Record<TableModifiable, readonly string[]> = {
   taux_horaires: ["centimes_par_heure"],
   intercalaires_personnalises: ["nom"],
   contacts: ["nom", "siren", "numero_tva", "type_client"],
-  agenda_elements: ["titre", "debut", "rappel_le", "origine_calcul"],
+  agenda_elements: ["titre", "debut", "rappel_le", "origine_calcul", "fait_le", "debut_manuel", "type_element", "note"],
   repertoires: ["nom", "parent_id", "ordre"],
   documents: ["nom", "repertoire_id"],
 };

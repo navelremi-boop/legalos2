@@ -105,27 +105,35 @@ pub mod essais {
     use powersync::{ConnectionPool, PowerSyncDatabase};
     use std::path::Path;
 
-    /// Rend la base encore ouverte : la laisser tomber la ferme.
-    pub fn base_du_sdk(chemin: &Path, versions: &[(&str, i64, &str)]) -> PowerSyncDatabase {
+    pub fn base_aux_tables(chemin: &Path, tables: Vec<Table>) -> PowerSyncDatabase {
         PowerSyncEnvironment::powersync_auto_extension().expect("extension");
-        let mut schema = Schema::default();
-        schema.tables.push(Table::create(
-            "document_versions",
-            vec![
-                Column::text("document_id"),
-                Column::integer("numero"),
-                Column::text("empreinte"),
-            ],
-            |_| {},
-        ));
-        let pool = ConnectionPool::open(chemin).expect("réserve");
-        let base = PowerSyncDatabase::new(
+        let schema = Schema {
+            tables,
+            ..Schema::default()
+        };
+        PowerSyncDatabase::new(
             PowerSyncEnvironment::custom(
                 reqwest::Client::new(),
-                pool,
+                ConnectionPool::open(chemin).expect("réserve"),
                 PowerSyncEnvironment::tokio(),
             ),
             schema,
+        )
+    }
+
+    /// Rend la base encore ouverte : la laisser tomber la ferme.
+    pub fn base_du_sdk(chemin: &Path, versions: &[(&str, i64, &str)]) -> PowerSyncDatabase {
+        let base = base_aux_tables(
+            chemin,
+            vec![Table::create(
+                "document_versions",
+                vec![
+                    Column::text("document_id"),
+                    Column::integer("numero"),
+                    Column::text("empreinte"),
+                ],
+                |_| {},
+            )],
         );
         futures_lite::future::block_on(async {
             let ecrivain = base.writer().await.expect("écriture");

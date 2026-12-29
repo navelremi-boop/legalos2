@@ -690,7 +690,7 @@ const dossierLiens = new Table(
   { indexes: { dossier: ["dossier_id"], lie: ["lie_a_id"] } },
 );
 
-/** Audiences, rendez-vous et tâches (§ 4.2 n° 4). Les invitations mail sont à part. */
+/** Audiences, rendez-vous, tâches et échéances (§ 4.2 n° 4). Les invitations mail sont à part. */
 const agendaElements = new Table(
   {
     cabinet_id: column.text,
@@ -703,6 +703,13 @@ const agendaElements = new Table(
     jours_calcul: column.integer,
     mois_calcul: column.integer,
     annees_calcul: column.integer,
+    /** Mois ajoutés pour la distance ; NULL : inconnu (lignes antérieures à la migration 089). */
+    augmentation_mois: column.integer,
+    /** Instant où l'élément a été marqué fait ; NULL : à faire. */
+    fait_le: column.text,
+    /** 1 : date d'une échéance calculée changée à la main. */
+    debut_manuel: column.integer,
+    note: column.text,
     revision: column.integer,
     visibilite: column.text,
     restreint: column.integer,

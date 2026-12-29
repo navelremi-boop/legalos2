@@ -124,7 +124,7 @@
             }
           },
           "400": {
-            "description": "Requête invalide (clé d'idempotence, version de base)",
+            "description": "Requête invalide (clé d'idempotence, version de base, instant ou changement de type)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3754,7 +3754,7 @@
             }
           },
           "400": {
-            "description": "Requête invalide (clé d'idempotence, type, titre ou début)",
+            "description": "Requête invalide (clé d'idempotence, type, titre, instant ou augmentation)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9591,19 +9591,42 @@
           "type_element",
           "titre",
           "debut",
+          "debut_manuel",
           "revision"
         ],
         "properties": {
+          "augmentation_mois": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "debut": {
             "type": "string"
+          },
+          "debut_manuel": {
+            "type": "boolean"
           },
           "dossier_id": {
             "type": "string",
             "format": "uuid"
           },
+          "fait_le": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rappel_le": {
             "type": [
@@ -10791,8 +10814,31 @@
             ],
             "format": "int32"
           },
+          "augmentation_mois": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Mois ajoutés au calcul pour la distance (0, 1 ou 2) ; absent : inconnu."
+          },
           "debut": {
-            "type": "string"
+            "type": "string",
+            "description": "Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`)."
+          },
+          "debut_manuel": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Date d'une échéance calculée changée à la main ; absent : non."
+          },
+          "fait_le": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instant RFC 3339 avec décalage ; vide : pas fait."
           },
           "id": {
             "type": "string",
@@ -10815,6 +10861,13 @@
             ],
             "format": "int32"
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Vide : aucune note."
+          },
           "origine_calcul": {
             "type": [
               "string",
@@ -10825,13 +10878,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Instant RFC 3339 avec décalage ; vide : aucun rappel."
           },
           "titre": {
             "type": "string"
           },
           "type_element": {
-            "type": "string"
+            "type": "string",
+            "description": "`audience`, `rendez_vous`, `tache` ou `echeance`."
           }
         }
       },
@@ -14640,10 +14695,31 @@
             "type": [
               "string",
               "null"
+            ],
+            "description": "Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`)."
+          },
+          "debut_manuel": {
+            "type": [
+              "boolean",
+              "null"
             ]
+          },
+          "fait_le": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instant RFC 3339 avec décalage ; `null` ou vide remet l'élément à faire."
           },
           "idempotence_cle": {
             "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` ou vide enlève la note."
           },
           "origine_calcul": {
             "type": [
@@ -14655,13 +14731,21 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Instant RFC 3339 avec décalage ; `null` ou vide enlève le rappel."
           },
           "titre": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "type_element": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Seul changement admis : une tâche saisie à la main devient une échéance (`echeance`)."
           }
         }
       },

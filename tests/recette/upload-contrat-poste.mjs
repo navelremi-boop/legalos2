@@ -35,6 +35,31 @@ const filtre = filtrerChampsModifies("dossiers", {
 });
 assert.deepEqual(filtre, { juridiction: "TJ", nom: "N" });
 
+assert.deepEqual(
+  filtrerChampsModifies("agenda_elements", {
+    titre: "T",
+    debut: "2026-12-30T13:00:00Z",
+    rappel_le: null,
+    origine_calcul: "2026-11-30",
+    fait_le: null,
+    debut_manuel: 0,
+    type_element: "echeance",
+    note: null,
+    augmentation_mois: 1,
+    revision: 2,
+  }),
+  {
+    titre: "T",
+    debut: "2026-12-30T13:00:00Z",
+    rappel_le: null,
+    origine_calcul: "2026-11-30",
+    fait_le: null,
+    debut_manuel: 0,
+    type_element: "echeance",
+    note: null,
+  },
+);
+
 assert.equal(estRefusDefinitif(400), true);
 assert.equal(estRefusDefinitif(403), true);
 assert.equal(estRefusDefinitif(404), true);

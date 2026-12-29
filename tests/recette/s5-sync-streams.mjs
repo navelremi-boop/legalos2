@@ -403,6 +403,24 @@ for (const table of [
 }
 if (!/texte_brut/.test(schema)) fail("AppSchema : texte_brut absent");
 
+// Les deux flux de l'agenda portent exactement les colonnes de la table locale.
+const colonnesLocales = [
+  ...(schema.match(/const agendaElements = new Table\(\s*\{([\s\S]*?)\n  \}/)?.[1] ?? "").matchAll(
+    /^    (\w+): column\./gm,
+  ),
+].map((m) => m[1]);
+if (colonnesLocales.length === 0) fail("AppSchema : colonnes d'agenda_elements illisibles");
+for (const flux of ["agenda_publics", "agenda_restreints"]) {
+  const selection = (blocFlux(flux).match(/SELECT([\s\S]*?)\bFROM\b/i) ?? ["", ""])[1];
+  const colonnes = selection.split(",").map((c) => c.trim().match(/(\w+)$/)?.[1]);
+  const attendues = ["id", ...colonnesLocales];
+  const ecarts = [
+    ...attendues.filter((c) => !colonnes.includes(c)),
+    ...colonnes.filter((c) => !attendues.includes(c)),
+  ];
+  if (ecarts.length > 0) fail(`${flux} et AppSchema diffèrent : ${ecarts.join(", ")}`);
+}
+
 const doc = readFileSync(join(root, "docs/sync-streams.md"), "utf8");
 if (!/edition:\s*3|édition 3/i.test(doc)) fail("docs/sync-streams.md : édition 3 absente");
 

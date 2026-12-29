@@ -2249,11 +2249,16 @@ export interface components {
             tentatives: number;
         };
         AgendaResponse: {
+            /** Format: int32 */
+            augmentation_mois?: number | null;
             debut: string;
+            debut_manuel: boolean;
             /** Format: uuid */
             dossier_id: string;
+            fait_le?: string | null;
             /** Format: uuid */
             id: string;
+            note?: string | null;
             rappel_le?: string | null;
             /** Format: int64 */
             revision: number;
@@ -2597,7 +2602,17 @@ export interface components {
         CreerAgendaRequest: {
             /** Format: int32 */
             annees_calcul?: number | null;
+            /**
+             * Format: int32
+             * @description Mois ajoutés au calcul pour la distance (0, 1 ou 2) ; absent : inconnu.
+             */
+            augmentation_mois?: number | null;
+            /** @description Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`). */
             debut: string;
+            /** @description Date d'une échéance calculée changée à la main ; absent : non. */
+            debut_manuel?: boolean | null;
+            /** @description Instant RFC 3339 avec décalage ; vide : pas fait. */
+            fait_le?: string | null;
             /** Format: uuid */
             id: string;
             idempotence_cle: string;
@@ -2605,9 +2620,13 @@ export interface components {
             jours_calcul?: number | null;
             /** Format: int32 */
             mois_calcul?: number | null;
+            /** @description Vide : aucune note. */
+            note?: string | null;
             origine_calcul?: string | null;
+            /** @description Instant RFC 3339 avec décalage ; vide : aucun rappel. */
             rappel_le?: string | null;
             titre: string;
+            /** @description `audience`, `rendez_vous`, `tache` ou `echeance`. */
             type_element: string;
         };
         CreerBoitePartagee: components["schemas"]["ReglagesEnvoi"] & {
@@ -3739,11 +3758,20 @@ export interface components {
         PatchAgendaRequest: {
             /** Format: int64 */
             base_revision: number;
+            /** @description Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`). */
             debut?: string | null;
+            debut_manuel?: boolean | null;
+            /** @description Instant RFC 3339 avec décalage ; `null` ou vide remet l'élément à faire. */
+            fait_le?: string | null;
             idempotence_cle: string;
+            /** @description `null` ou vide enlève la note. */
+            note?: string | null;
             origine_calcul?: string | null;
+            /** @description Instant RFC 3339 avec décalage ; `null` ou vide enlève le rappel. */
             rappel_le?: string | null;
             titre?: string | null;
+            /** @description Seul changement admis : une tâche saisie à la main devient une échéance (`echeance`). */
+            type_element?: string | null;
         };
         PatchBrouillonRequest: {
             /** Format: int64 */
@@ -4427,7 +4455,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgendaResponse"];
                 };
             };
-            /** @description Requête invalide (clé d'idempotence, version de base) */
+            /** @description Requête invalide (clé d'idempotence, version de base, instant ou changement de type) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7038,7 +7066,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgendaResponse"];
                 };
             };
-            /** @description Requête invalide (clé d'idempotence, type, titre ou début) */
+            /** @description Requête invalide (clé d'idempotence, type, titre, instant ou augmentation) */
             400: {
                 headers: {
                     [name: string]: unknown;

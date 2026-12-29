@@ -598,9 +598,18 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
                 .ok_or_else(|| "dossier de l'agenda absent".to_string())?;
             Ok(format!("/api/dossiers/{dossier_id}/agenda"))
         },
-        champs_modifiables: &["titre", "debut", "rappel_le", "origine_calcul"],
+        champs_modifiables: &[
+            "titre",
+            "debut",
+            "rappel_le",
+            "origine_calcul",
+            "fait_le",
+            "debut_manuel",
+            "type_element",
+            "note",
+        ],
         champs_entiers: &[],
-        champs_booleens: &["restreint"],
+        champs_booleens: &["restreint", "debut_manuel"],
     };
     static PARTICIPATION_GROUPES: Ressource = Ressource {
         table: "participation_groupes",
@@ -1475,7 +1484,8 @@ mod tests {
     use super::*;
     use crate::jeton::essais::{jeton_de, Instance};
     use crate::lieux::essais::Dossier;
-    use crate::non_envoyees::essais::base_du_sdk;
+    use crate::non_envoyees::essais::{base_aux_tables, base_du_sdk};
+    use powersync::schema::{Column, Table};
     use serde_json::json;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -1581,6 +1591,121 @@ mod tests {
             assert!(recues.iter().all(|r| r.contains("Dossier fictif")));
             assert!(ailleurs.recues().is_empty(), "{statut} : écriture partie");
         }
+    }
+
+    /// Corps JSON d'une requête reçue par l'instance d'essai.
+    fn corps_recu(requete: &str) -> Value {
+        let (_, corps) = requete.split_once("\r\n\r\n").expect("corps");
+        serde_json::from_str(corps).expect("json")
+    }
+
+    #[tokio::test]
+    async fn un_element_d_agenda_refuse_est_consigne_et_la_file_continue() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("a");
+        let base = base_aux_tables(
+            &lieux.base(),
+            vec![
+                Table::create(
+                    "agenda_elements",
+                    vec![
+                        Column::text("dossier_id"),
+                        Column::text("debut"),
+                        Column::text("rappel_le"),
+                        Column::text("fait_le"),
+                        Column::integer("debut_manuel"),
+                        Column::text("type_element"),
+                        Column::text("note"),
+                        Column::integer("revision"),
+                    ],
+                    |_| {},
+                ),
+                Table::create(
+                    "refus_sync",
+                    vec![
+                        Column::text("table_cible"),
+                        Column::text("enregistrement_id"),
+                        Column::text("operation"),
+                        Column::integer("statut"),
+                        Column::text("message"),
+                        Column::text("cree_le"),
+                    ],
+                    |table| table.options.local_only = true,
+                ),
+            ],
+        );
+        let ecrire = |sql: &'static str| {
+            let base = base.clone();
+            async move {
+                let ecrivain = base.writer().await.expect("écriture");
+                ecrivain.execute(sql, []).expect(sql);
+            }
+        };
+        let en_attente = || crate::non_envoyees::compter(&lieux).expect("file");
+
+        ecrire("INSERT INTO agenda_elements (id, dossier_id, debut, revision) VALUES ('illisible', 'd', '30/12/2026 14 h', 1)").await;
+        ecrire("INSERT INTO agenda_elements (id, dossier_id, debut, type_element, note, revision) VALUES ('suivant', 'd', '2026-12-30T13:00:00Z', 'echeance', 'Calendrier de procédure', 1)").await;
+        assert_eq!(en_attente(), 2);
+        let refus = r#"{"code":"bad_request","message":"Date de l'élément illisible"}"#;
+        let instance = Instance::repondant("400 Bad Request", "", refus);
+        let banc = Banc::nouveau(&instance.adresse, Ok(jeton_de("cab", "util", "a")));
+        let connecteur = CabinetConnector {
+            db: base.clone(),
+            session: Arc::clone(&banc.session),
+        };
+        connecteur.upload_data().await.expect("file non bloquée");
+        assert_eq!(en_attente(), 0);
+        let recues = instance.recues();
+        assert_eq!(
+            recues.len(),
+            2,
+            "le refus du premier n'arrête pas le second"
+        );
+        let creation = corps_recu(&recues[1]);
+        assert_eq!(creation["type_element"], "echeance");
+        assert_eq!(creation["note"], "Calendrier de procédure");
+        let consignes: Vec<(String, i64, String)> = {
+            let lecteur = base.reader().await.expect("lecture");
+            let mut requete = lecteur
+                .prepare("SELECT enregistrement_id, statut, message FROM refus_sync ORDER BY enregistrement_id")
+                .expect("requête");
+            let lignes = requete
+                .query_map([], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?)))
+                .expect("refus");
+            lignes.collect::<Result<_, _>>().expect("lignes")
+        };
+        let attendu = |id: &str| (id.to_owned(), 400, "Date de l'élément illisible".to_owned());
+        assert_eq!(consignes, [attendu("illisible"), attendu("suivant")]);
+
+        // Marquer fait puis remettre à faire : l'instance reçoit l'instant, un booléen, puis un `null` explicite.
+        ecrire("UPDATE agenda_elements SET fait_le = '2026-12-29T08:30:00Z', debut_manuel = 1 WHERE id = 'suivant'").await;
+        ecrire("UPDATE agenda_elements SET fait_le = NULL, debut_manuel = 0 WHERE id = 'suivant'")
+            .await;
+        let instance = Instance::repondant("200 OK", "", r#"{"revision":2}"#);
+        banc.session.lock().expect("session").instance_url = instance.adresse.clone();
+        connecteur.upload_data().await.expect("envoi");
+        assert_eq!(en_attente(), 0);
+        let corps: Vec<Value> = instance.recues().iter().map(|r| corps_recu(r)).collect();
+        assert_eq!(corps.len(), 2);
+        assert_eq!(corps[0]["fait_le"], "2026-12-29T08:30:00Z");
+        assert_eq!(corps[0]["debut_manuel"], json!(true));
+        assert_eq!(corps[1].get("fait_le"), Some(&Value::Null));
+        assert_eq!(corps[1]["debut_manuel"], json!(false));
+
+        // En faire une échéance avec sa note, puis enlever la note.
+        ecrire("UPDATE agenda_elements SET type_element = 'echeance', note = 'Calendrier de procédure' WHERE id = 'illisible'").await;
+        ecrire("UPDATE agenda_elements SET note = NULL WHERE id = 'illisible'").await;
+        connecteur.upload_data().await.expect("envoi");
+        assert_eq!(en_attente(), 0);
+        let corps: Vec<Value> = instance.recues()[2..]
+            .iter()
+            .map(|r| corps_recu(r))
+            .collect();
+        assert_eq!(corps.len(), 2);
+        assert_eq!(corps[0]["type_element"], "echeance");
+        assert_eq!(corps[0]["note"], "Calendrier de procédure");
+        assert_eq!(corps[1].get("note"), Some(&Value::Null));
+        assert_eq!(corps[1].get("type_element"), None);
     }
 
     /// Une fermeture qui tient le verrou de la synchro finit d'abord : la session est lue après elle.

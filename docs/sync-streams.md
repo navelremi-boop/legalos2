@@ -61,7 +61,7 @@ Fichier déployé : `instance/powersync/sync-config.yaml`, monté via `sync_conf
 | `intercalaires_personnalises` / `intercalaire_elements` | Intercalaires personnalisés (§ 7.4) — flux publics / restreints |
 | `contacts` | Annuaire du cabinet (SIREN, n° TVA, type de client F8) — un flux, pas un seau par dossier |
 | `modeles_arborescence` / `modele_sous_chemises` | Modèles d'arborescence du cabinet (Classeur Documents) — lecture, un flux par table, filtre `cabinet_id` |
-| `agenda_elements` | Audiences, rendez-vous, tâches (§ 4.2 n° 4) — flux publics / restreints |
+| `agenda_elements` | Audiences, rendez-vous, tâches, échéances (§ 4.2 n° 4) — flux publics / restreints |
 | `invitations_agenda` | Invitation reçue par mail — un flux titulaire, sans dossier |
 | `brouillons_message` | Brouillon de message (J11) — propre à son auteur : un flux, un seau par auteur, sans dossier ; écrit par le poste (file d'upload), recopié dans le dossier Brouillons du serveur IMAP par l'API ; les pièces (`brouillons_message_pieces`, binaire) ne sont jamais synchronisées, seul leur résumé `pieces_texte` l'est |
 | `dossier_liens` | Dossiers liés, une ligne par sens — flux public (les deux dossiers publics) ou restreint |
