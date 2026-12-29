@@ -6,6 +6,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_lite::stream;
+use hyper_rustls::HttpsConnector;
+use hyper_util::client::legacy::connect::{proxy::Tunnel, Connect, HttpConnector};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::proxy::matcher::Matcher;
+use hyper_util::rt::TokioExecutor;
+use reqwest::Body;
+use rustls_platform_verifier::BuilderVerifierExt;
+use tauri::http::{header, uri::Scheme, Request, StatusCode};
 use tauri::AppHandle;
 use tokio::time::Instant;
 
@@ -20,28 +28,73 @@ const DELAI_CONNEXION: Duration = Duration::from_secs(15);
 /// Silence toléré : aucun octet accepté ni reçu pendant ce temps.
 const SILENCE: Duration = Duration::from_secs(60);
 const MORCEAU: usize = 64 * 1024;
+/// Tampon d'envoi du système. Sans borne, Linux garde jusqu'à 4 Mo : le dernier morceau est pris bien avant d'être envoyé,
+/// et la fin d'un dépôt lent passe pour un silence. Plus petit, il briderait le débit d'une ligne à latence : 12 Mo/s à
+/// 128 Ko pour un aller-retour de 20 ms, 81 Mo/s à 1 Mo.
+const TAMPON_ENVOI: usize = 1024 * 1024;
 const MODIFIE_PENDANT_LE_DEPOT: &str = "document enregistré pendant le dépôt";
 
-fn preparer_client() -> reqwest::ClientBuilder {
+/// Client des téléchargements. Aucune redirection n'est suivie, sinon le stockage pourrait faire venir le fichier d'une
+/// autre origine. `silence` borne l'attente de chaque lecture.
+fn client_lecture(silence: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(DELAI_CONNEXION)
-}
-
-/// Client des dépôts. L'origine est vérifiée avant l'appel ; aucune redirection n'est suivie, sinon le stockage pourrait
-/// envoyer le fichier, ou le faire venir, d'une autre origine. Le silence est surveillé par `deposer`.
-fn client_depot() -> Result<reqwest::Client, String> {
-    preparer_client()
-        .build()
-        .map_err(|err| format!("client du stockage : {err}"))
-}
-
-/// Client des téléchargements, avec les mêmes règles. `silence` borne l'attente de chaque lecture.
-fn client_lecture(silence: Duration) -> Result<reqwest::Client, String> {
-    preparer_client()
         .read_timeout(silence)
         .build()
         .map_err(|err| format!("client du stockage : {err}"))
+}
+
+/// Certificats vérifiés par le système, comme reqwest.
+fn tls_du_systeme() -> Result<rustls::ClientConfig, rustls::Error> {
+    let fournisseur = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(fournisseur)
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth())
+}
+
+/// Envoie la requête d'un dépôt et rend le statut de la réponse. `reqwest` ne laisse pas régler le tampon d'envoi : la
+/// connexion est montée ici, en HTTP/1.1, avec le mandataire du système pour HTTPS. L'origine est vérifiée avant l'appel ;
+/// ce client ne suit aucune redirection, sinon le stockage pourrait envoyer le fichier à une autre origine.
+async fn envoyer(mandataires: &Matcher, requete: Request<Body>) -> Result<StatusCode, String> {
+    let mut tcp = HttpConnector::new();
+    tcp.enforce_http(false);
+    tcp.set_nodelay(true);
+    tcp.set_connect_timeout(Some(DELAI_CONNEXION));
+    tcp.set_send_buffer_size(Some(TAMPON_ENVOI));
+    let tls = Arc::new(tls_du_systeme().map_err(|err| format!("client du stockage : {err}"))?);
+    let direct = HttpsConnector::from((tcp, Arc::clone(&tls)));
+    let mandataire = (requete.uri().scheme() == Some(&Scheme::HTTPS))
+        .then(|| mandataires.intercept(requete.uri()))
+        .flatten();
+    let Some(mandataire) = mandataire else {
+        return envoyer_par(direct, requete).await;
+    };
+    let mut tunnel = Tunnel::new(mandataire.uri().clone(), direct);
+    if let Some(acces) = mandataire.basic_auth() {
+        tunnel = tunnel.with_auth(acces.clone());
+    }
+    envoyer_par(HttpsConnector::from((tunnel, tls)), requete).await
+}
+
+async fn envoyer_par<C>(connexion: C, requete: Request<Body>) -> Result<StatusCode, String>
+where
+    C: Connect + Clone + Send + Sync + 'static,
+{
+    Client::builder(TokioExecutor::new())
+        .build(connexion)
+        .request(requete)
+        .await
+        .map(|reponse| reponse.status())
+        .map_err(|err| {
+            let cause = if err.is_connect() {
+                "connexion au stockage impossible"
+            } else {
+                "envoi interrompu"
+            };
+            format!("dépôt : {cause}")
+        })
 }
 
 /// Lit un objet du stockage. L'appelant a vérifié l'origine de `url`.
@@ -75,8 +128,8 @@ fn verifier_depot(
     url_origine_autorisee(url, origine)
 }
 
-/// Dépose `octets`. Le délai de lecture de reqwest court dès le début de l'envoi : il couperait un long dépôt qui avance.
-/// Le silence est donc compté depuis le dernier morceau pris par le réseau.
+/// Dépose `octets`. Le silence est compté depuis le dernier morceau pris par le système ; le premier n'est demandé qu'une
+/// fois la connexion établie, d'où le délai de connexion jusque-là.
 async fn deposer(
     url: &str,
     octets: Vec<u8>,
@@ -84,34 +137,35 @@ async fn deposer(
     silence: Duration,
 ) -> Result<(), String> {
     let taille = octets.len();
-    let avance = Arc::new(Mutex::new(Instant::now()));
-    let vue = Arc::clone(&avance);
+    let echeance = Arc::new(Mutex::new(Instant::now() + DELAI_CONNEXION.min(silence)));
+    let vue = Arc::clone(&echeance);
     let morceaux = (0..taille.div_ceil(MORCEAU)).map(move |rang| {
-        *vue.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        *vue.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + silence;
         let debut = rang * MORCEAU;
         let fin = taille.min(debut + MORCEAU);
         Ok::<_, std::io::Error>(octets[debut..fin].to_vec())
     });
-    let mut requete = client_depot()?
-        .put(url)
-        .header(reqwest::header::CONTENT_LENGTH, taille)
-        .body(reqwest::Body::wrap_stream(stream::iter(morceaux)));
+    let mut requete = Request::put(url).header(header::CONTENT_LENGTH, taille);
     for (cle, valeur) in entetes {
         requete = requete.header(cle, valeur);
     }
-    let mut envoi = std::pin::pin!(requete.send());
-    let reponse = loop {
-        let echeance = *avance.lock().unwrap_or_else(PoisonError::into_inner) + silence;
+    let requete = requete
+        .body(Body::wrap_stream(stream::iter(morceaux)))
+        .map_err(|err| format!("dépôt : {err}"))?;
+    let mandataires = Matcher::from_system();
+    let mut envoi = std::pin::pin!(envoyer(&mandataires, requete));
+    let statut = loop {
+        let echeance = *echeance.lock().unwrap_or_else(PoisonError::into_inner);
         if echeance <= Instant::now() {
             return Err("dépôt : le stockage ne répond plus".to_owned());
         }
         tokio::select! {
-            reponse = &mut envoi => break reponse.map_err(|err| format!("dépôt : {err}"))?,
+            statut = &mut envoi => break statut?,
             () = tokio::time::sleep_until(echeance) => {}
         }
     };
-    if !reponse.status().is_success() {
-        return Err(format!("dépôt HTTP {}", reponse.status()));
+    if !statut.is_success() {
+        return Err(format!("dépôt HTTP {statut}"));
     }
     Ok(())
 }
@@ -336,6 +390,46 @@ mod tests {
         .expect("dépôt");
         assert!(debut.elapsed() > COURT * 2, "{:?}", debut.elapsed());
         assert!(recu.recv().expect("corps") == octets, "corps différent");
+    }
+
+    /// Cabinet derrière un serveur mandataire : le dépôt HTTPS passe par lui, dans un tunnel, avec son accès.
+    #[tokio::test]
+    async fn un_depot_https_passe_par_le_mandataire_du_systeme() {
+        let ecoute = TcpListener::bind("127.0.0.1:0").expect("écoute");
+        let adresse = format!(
+            "http://essai:essai@{}",
+            ecoute.local_addr().expect("adresse")
+        );
+        let demande = std::thread::spawn(move || {
+            let (mut flux, _) = ecoute.accept().expect("connexion");
+            let mut recu = Vec::new();
+            let mut tampon = [0u8; 1024];
+            while !recu.ends_with(b"\r\n\r\n") {
+                let lus = flux.read(&mut tampon).expect("demande");
+                assert!(lus > 0, "demande coupée");
+                recu.extend_from_slice(&tampon[..lus]);
+            }
+            let _ = flux.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n");
+            String::from_utf8(recu).expect("texte").to_lowercase()
+        });
+        let requete = Request::put("https://stockage.exemple.test/objet")
+            .body(Body::from("contenu fictif"))
+            .expect("requête");
+        let mandataires = Matcher::builder().https(adresse).build();
+        assert_eq!(
+            envoyer(&mandataires, requete).await,
+            Err("dépôt : connexion au stockage impossible".to_owned())
+        );
+        let demande = demande.join().expect("mandataire");
+        assert!(
+            demande.starts_with("connect stockage.exemple.test:443 http/1.1\r\n"),
+            "{demande}"
+        );
+        assert!(
+            demande.contains("\r\nproxy-authorization: basic "),
+            "{demande}"
+        );
+        assert!(!demande.contains("contenu fictif"), "{demande}");
     }
 
     #[test]
