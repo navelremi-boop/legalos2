@@ -70,6 +70,21 @@ if (autorisees.size === 0) fail("BLOCAGES.md : tableau « Actions tierces autori
 const essai = erreurAction("evil/action@v1", autorisees);
 if (!essai.includes("evil/action")) fail("essai négatif des actions tierces muet");
 
+/** pnpm/action-setup refuse une version différente de `packageManager` : la CI s'arrêterait avant tout contrôle. */
+function ecartPnpm(document, packageManager) {
+  const versions = Object.values(document?.jobs ?? {})
+    .flatMap((job) => job?.steps ?? [])
+    .filter((etape) => String(etape?.uses ?? "").startsWith("pnpm/action-setup@"))
+    .map((etape) => String(etape.with?.version ?? ""));
+  const ecart = versions.find((version) => version !== "" && `pnpm@${version}` !== packageManager);
+  return ecart === undefined ? null : `pnpm ${ecart} dans le workflow, ${packageManager} dans package.json`;
+}
+
+const avecPnpm = (version) => ({ jobs: { essai: { steps: [{ uses: "pnpm/action-setup@abc", with: { version } }] } } });
+if (ecartPnpm(avecPnpm("12.6.0"), "pnpm@12.19.0") === null) fail("essai négatif des versions de pnpm muet");
+if (ecartPnpm(avecPnpm("12.6.0"), "pnpm@12.6.0") !== null) fail("versions de pnpm : faux écart");
+const { packageManager } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
 const yaml = chargerJsYaml();
 const fichiers = readdirSync(dossierWorkflows).filter((nom) => /\.ya?ml$/.test(nom));
 if (fichiers.length === 0) fail("aucun workflow dans .github/workflows");
@@ -88,6 +103,8 @@ for (const nom of fichiers) {
       fail(`${nom} : job « ${job} » sans étape`);
     }
   }
+  const pnpm = ecartPnpm(document, packageManager);
+  if (pnpm !== null) fail(`${nom} : ${pnpm}`);
   if (nom === "ci.yml") {
     if (document.permissions?.contents !== "read") {
       fail("ci.yml : permissions.contents doit être read");
