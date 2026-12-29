@@ -13,7 +13,7 @@ Vérifiées le **2026-09-26** (mise à jour Node / Rust image) et le **2026-09-2
 | @tauri-apps/cli | **2.13.1** (exacte) | https://www.npmjs.com/package/@tauri-apps/cli — vérifié npm le 2026-12-25, publiée le 2026-12-12 |
 | React | **19.3.0** (lockfile) | https://www.npmjs.com/package/react |
 | TypeScript | **5.8.3** | https://www.npmjs.com/package/typescript |
-| Vite | **8.3.0** | https://www.npmjs.com/package/vite |
+| Vite | **8.4.6** | https://www.npmjs.com/package/vite — montée de 8.3.0 le 2026-12-29 (GHSA-p4f5-76q4-ffq7, corrigée en 8.3.7) ; publiée le 2026-12-24 (registre npm) |
 | Tailwind CSS | **4.3.3** | https://www.npmjs.com/package/tailwindcss |
 | @powersync/tauri-plugin | **0.0.6** | https://www.npmjs.com/package/@powersync/tauri-plugin — revérifié le 2026-10-04 : `latest` reste 0.0.6, aucune 0.1 publiée. Le crate Rust est monté à part. |
 | @powersync/common | **2.0.0** | dépendance exacte de `@powersync/tauri-plugin` 0.0.6 (npm, 2026-09-25) |
@@ -34,7 +34,7 @@ Vérifiées le **2026-09-26** (mise à jour Node / Rust image) et le **2026-09-2
 | rustls-platform-verifier | **0.7.1** (dernière, déjà tirée par reqwest) | https://crates.io/crates/rustls-platform-verifier/0.7.1 et https://docs.rs/rustls-platform-verifier/0.7.1 — vérifié le 2026-12-29 (API crates.io), publiée le 2026-09-24, non retirée ; MIT OR Apache-2.0 ; certificats vérifiés par le système, comme reqwest |
 | powersync_core | **0.5.3** | https://crates.io/crates/powersync_core — version exigée par `powersync` 0.1.1 (`=0.5.3`). La 0.5.4 (2026-10-16) n'est pas sélectionnée par une publication du SDK. La copie locale qui forçait 0.5.4 est retirée. Le crash `0xC0000374` reste signalé (`docs/signalements/powersync-native-c0000374.md`). |
 | SDK web `@powersync/web` | **écart** : utilisé à tort jusqu'au 2026-09-25 ; retiré (cahier § 2.1) | https://docs.powersync.com/client-sdks/reference/tauri |
-| pnpm | **12.6.0** | `packageManager` racine |
+| pnpm | **12.19.0** | `packageManager` racine — montée de 12.6.0 le 2026-12-29 (GHSA-jg5c-8mvg-5wph, corrigée en 12.10.0) ; publiée le 2026-11-10 (registre npm) |
 | Node.js (poste dev) | **24 LTS** (24.21.0 observé sur le poste) | https://nodejs.org — CI `actions/setup-node` alignée sur **24** |
 | ESLint (flat config) | **9.39.x** (lockfile) | https://www.npmjs.com/package/eslint |
 | typescript-eslint | **8.46.x** (lockfile) | https://www.npmjs.com/package/typescript-eslint |
