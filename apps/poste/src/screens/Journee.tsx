@@ -1,9 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { IconCheck } from "@tabler/icons-react";
+import { datesIllisibles, libelleAutres, libelleEcart } from "@/agenda/aSurveiller";
+import { DatesIllisibles } from "@/agenda/DatesIllisibles";
+import type { OuvertureAgenda } from "@/agenda/EcranAgenda";
+import { marquerFait } from "@/agenda/ecrireAgenda";
+import { useAgenda } from "@/agenda/useAgenda";
+import { AnneauJours } from "@/coque/AnneauJours";
+import { LectureEnEchec } from "@/coque/LectureEnEchec";
 import { LignesFantomes } from "@/coque/LignesFantomes";
 import { Feuille } from "@/coque/Feuille";
 import { ChoixDossier } from "@/dossiers/ChoixDossier";
 import { BarreActions } from "@/coque/BarreActions";
-import { composantesAffichees } from "@/agenda/fuseauParis";
 import { aujourdhuiParis, minutesMaintenantParis } from "@/lib/jourParis";
 import { classerMessage } from "@/messagerie/apiMessagerie";
 import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
@@ -16,58 +23,32 @@ import type { DonneesJournee, LigneJournee } from "@/screens/typesJournee";
 import { formatDateLongue, formatDuree, formatMontant } from "@/lib/format";
 import { getPowerSyncDatabase } from "@/sync/database";
 import {
-  delaiAffiche,
-  libelleEcart,
-  libelleHeure,
+  assemblerAgenda,
   libelleProchainRendezVous,
-  ligneDelai,
   ligneMail,
   ligneTemps,
   minutesDepuisLibelle,
-  partAnneau,
 } from "@/screens/assemblerJournee";
+
 type JourneeProps = {
   onNouveauDossier: () => void;
   onNouveauMail: () => void;
   onSaisirTemps: () => void;
   onOuvrirFacturation?: () => void;
-  onOuvrirAgenda?: () => void;
+  /** `null` : aujourd'hui ; sinon la fiche d'un élément, ou la liste des échéances. */
+  onOuvrirAgenda?: (ouverture: OuvertureAgenda | null) => void;
   /** Jeu figé (galerie, tests). Sans cela, les quatre sections viennent de la base locale. */
   donnees?: DonneesJournee;
   instanceUrl?: string;
 };
 
-function AnneauJours({ jours }: { jours: number }) {
-  const rayon = 14;
-  const tour = 2 * Math.PI * rayon;
-  const part = partAnneau(jours);
-  return (
-    <svg
-      width="38"
-      height="38"
-      viewBox="0 0 38 38"
-      aria-hidden
-      data-testid="journee-anneau"
-      data-jours={jours}
-    >
-      <circle cx="19" cy="19" r={rayon} fill="none" stroke="var(--arc-piste)" strokeWidth="4.2" />
-      <circle
-        cx="19"
-        cy="19"
-        r={rayon}
-        fill="none"
-        stroke="var(--encre)"
-        strokeWidth="4.2"
-        strokeLinecap="round"
-        strokeDasharray={`${String(tour * part)} ${String(tour)}`}
-        transform="rotate(-90 19 19)"
-      />
-      <text x="19" y="23" textAnchor="middle" fontSize="12" fontWeight="800" fill="var(--encre)">
-        {String(jours)}
-      </text>
-    </svg>
-  );
-}
+/** Ce qui ne vient pas de l'agenda. `null` : la lecture a échoué. */
+type Reste = {
+  dossiers: { id: string; nom: string; chemise: string; reference: string | null }[] | null;
+  mails: LigneJournee[] | null;
+  temps: LigneJournee[] | null;
+  nonFacture: DonneesJournee["nonFacture"] | null;
+};
 
 function Pastille({ chemise, reference }: { chemise: ChemiseId; reference?: string | null }) {
   if (reference) {
@@ -101,9 +82,12 @@ function Section({
   choixOuvert,
   onAutre,
   onAnnulerChoix,
-  faites,
   onBasculerTache,
+  onOuvrirElement,
   annonce,
+  echec,
+  autres = 0,
+  onAutres,
 }: {
   id: string;
   titre: string;
@@ -117,9 +101,14 @@ function Section({
   choixOuvert?: string | null;
   onAutre?: (id: string) => void;
   onAnnulerChoix?: () => void;
-  faites?: ReadonlySet<string>;
-  onBasculerTache?: (id: string) => void;
+  onBasculerTache?: (id: string, faite: boolean) => void;
+  onOuvrirElement?: (id: string, jour: string) => void;
   annonce?: ReactNode;
+  /** La lecture a échoué : dit à la place de « rien ». */
+  echec?: { texte: string; onReessayer: () => void };
+  /** Lignes qui ne sont pas affichées. */
+  autres?: number;
+  onAutres?: () => void;
 }) {
   const evenements = lignes.filter((ligne) => !ligne.tache);
   const taches = lignes.filter((ligne) => ligne.tache);
@@ -134,7 +123,9 @@ function Section({
         ) : null}
       </h2>
       {annonce}
-      {lignes.length === 0 ? (
+      {echec ? (
+        <LectureEnEchec texte={echec.texte} onReessayer={echec.onReessayer} />
+      ) : lignes.length === 0 ? (
         <p className="etat-vide">{fr(vide)}</p>
       ) : (
         <ul className="flex flex-col gap-1">
@@ -142,17 +133,21 @@ function Section({
             <li
               key={ligne.id}
               className={`ligne-journee${ligne.urgent ? " ligne-journee--urgent" : ""}`}
+              data-testid="journee-ligne"
+              data-id={ligne.id}
+              data-urgent={ligne.urgent ? "true" : "false"}
             >
-              {ligne.jours !== undefined ? <AnneauJours jours={ligne.jours} /> : null}
+              {ligne.jours !== undefined ? (
+                <AnneauJours jours={ligne.jours} urgent={ligne.urgent ?? false} testId="journee-anneau" />
+              ) : null}
               {ligne.heure ? (
                 <span className="shrink-0 whitespace-nowrap font-bold" data-testid="journee-heure">
                   {fr(ligne.heure)}
                 </span>
               ) : null}
               {ligne.dossier ? <Pastille chemise={ligne.dossier.chemise} reference={ligne.dossier.reference} /> : null}
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-bold">{fr(ligne.titre)}</div>
-                <div className="truncate text-[length:var(--font-size-dense)] text-graphite">
+              <CorpsLigne ligne={ligne} onOuvrir={onOuvrirElement}>
+                <div className="text-[length:var(--font-size-dense)] text-graphite">
                   {fr(ligne.meta)}
                   {ligne.calcule ? (
                     <span className="pastille-calcule" data-testid="journee-calcule">
@@ -165,7 +160,7 @@ function Section({
                     {fr(ligne.extrait)}
                   </p>
                 ) : null}
-              </div>
+              </CorpsLigne>
               {ligne.classer ? (
                 <button
                   type="button"
@@ -219,7 +214,7 @@ function Section({
                 </button>
               ) : null}
               {ligne.jours !== undefined ? (
-                <span className="shrink-0 text-right font-bold" data-testid="journee-dans">
+                <span className="shrink-0 whitespace-nowrap text-right font-bold" data-testid="journee-dans">
                   {fr(libelleEcart(ligne.jours))}
                 </span>
               ) : null}
@@ -241,7 +236,7 @@ function Section({
             <li className="feuille-sous-titre mt-4 mb-1 list-none">{fr("À faire aujourd'hui")}</li>
           ) : null}
           {taches.map((ligne) => {
-            const faite = faites?.has(ligne.id) ?? false;
+            const faite = ligne.faite ?? false;
             return (
               <li key={ligne.id} className="ligne-journee">
                 <button
@@ -250,22 +245,67 @@ function Section({
                   aria-checked={faite}
                   aria-label={fr(`Marquer comme faite : ${ligne.titre}`)}
                   data-testid="journee-tache"
+                  data-id={ligne.id}
                   className="case-tache"
                   onClick={() => {
-                    onBasculerTache?.(ligne.id);
+                    onBasculerTache?.(ligne.id, !faite);
                   }}
-                />
+                >
+                  {faite ? <IconCheck size={14} stroke={3} aria-hidden /> : null}
+                </button>
                 {ligne.dossier ? <Pastille chemise={ligne.dossier.chemise} reference={ligne.dossier.reference} /> : null}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-bold">{fr(ligne.titre)}</div>
-                  <div className="truncate text-[length:var(--font-size-dense)] text-graphite">{fr(ligne.meta)}</div>
-                </div>
+                <CorpsLigne ligne={ligne} onOuvrir={onOuvrirElement}>
+                  <div className="text-[length:var(--font-size-dense)] text-graphite">
+                    {fr(faite ? "Faite" : ligne.meta)}
+                  </div>
+                </CorpsLigne>
               </li>
             );
           })}
         </ul>
       )}
+      {autres > 0 ? (
+        <button type="button" className="lien-action mt-1 ml-[10px]" data-testid="journee-autres" onClick={onAutres}>
+          {fr(libelleAutres(autres))}
+        </button>
+      ) : null}
     </section>
+  );
+}
+
+/** Titre et détail d'une ligne ; celle d'un élément d'agenda ouvre sa fiche. */
+function CorpsLigne({
+  ligne,
+  onOuvrir,
+  children,
+}: {
+  ligne: LigneJournee;
+  onOuvrir?: (id: string, jour: string) => void;
+  children: ReactNode;
+}) {
+  const { id, jour } = ligne;
+  if (jour === undefined || onOuvrir === undefined) {
+    return (
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-bold">{fr(ligne.titre)}</div>
+        {children}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="ligne-journee__ouvrir"
+      data-testid="journee-ouvrir"
+      onClick={() => {
+        onOuvrir(id, jour);
+      }}
+    >
+      <div className="font-bold" data-testid="journee-titre">
+        {fr(ligne.titre)}
+      </div>
+      {children}
+    </button>
   );
 }
 
@@ -294,6 +334,82 @@ function ChoixClassement({
   );
 }
 
+/** La galerie donne ses lignes déjà assemblées : son agenda ne se lit pas. */
+const AGENDA_FIGE: [] = [];
+
+function pastilleDe(dossier: { nom: string; chemise: string; reference: string | null } | undefined): LigneJournee["dossier"] {
+  if (!dossier || !isChemiseId(dossier.chemise)) return undefined;
+  return { nom: dossier.nom, chemise: dossier.chemise, reference: dossier.reference };
+}
+
+/** Chaque lecture échoue seule : une table illisible ne vide pas les autres sections. */
+async function lireReste(): Promise<Reste> {
+  const lire = async <T,>(lecture: (database: Awaited<ReturnType<typeof getPowerSyncDatabase>>) => Promise<T>) => {
+    try {
+      return await lecture(await getPowerSyncDatabase());
+    } catch {
+      return null;
+    }
+  };
+  const [dossiers, aClasser, classes, registre] = await Promise.all([
+    lire((database) =>
+      database.getAll<{ id: string; nom: string; chemise: string; reference: string | null }>(
+        "SELECT id, nom, chemise, reference FROM dossiers",
+      ),
+    ),
+    lire((database) =>
+      database.getAll<{
+        id: string;
+        objet: string | null;
+        expediteur: string | null;
+        extrait_texte: string | null;
+        suggestion_dossier_id: string | null;
+      }>(
+        `SELECT id, objet, expediteur, extrait_texte, suggestion_dossier_id FROM messages
+         WHERE ${CONDITION_SQL_A_CLASSER} ORDER BY cree_le DESC, id LIMIT 8`,
+      ),
+    ),
+    lire((database) =>
+      database.getAll<{ id: string; dossier_id: string }>(
+        `SELECT id, dossier_id FROM messages
+         WHERE etat_classement = 'classe' AND dossier_id IS NOT NULL ORDER BY cree_le DESC, id LIMIT 5`,
+      ),
+    ),
+    lire(lireRegistre),
+  ]);
+  const parId = new Map((dossiers ?? []).map((dossier) => [dossier.id, dossier]));
+  const champsDossier = (id: string | null) => {
+    const dossier = id === null ? undefined : pastilleDe(parId.get(id));
+    return { dossierNom: dossier?.nom, reference: dossier?.reference, chemise: dossier?.chemise };
+  };
+  const proposition = propositionTemps([]);
+  return {
+    dossiers,
+    mails:
+      aClasser?.map((ligne) =>
+        ligneMail({
+          id: ligne.id,
+          objet: ligne.objet ?? "",
+          expediteur: ligne.expediteur ?? "",
+          extrait: ligne.extrait_texte,
+          suggestionDossierId: ligne.suggestion_dossier_id,
+          ...champsDossier(ligne.suggestion_dossier_id),
+        }),
+      ) ?? null,
+    temps:
+      classes?.map((ligne) =>
+        ligneTemps({
+          id: ligne.id,
+          libelle: proposition.libelle,
+          minutes: proposition.minutes,
+          origine: "mail",
+          ...champsDossier(ligne.dossier_id),
+        }),
+      ) ?? null,
+    nonFacture: registre === null ? null : calculerNonFacture(registre).total,
+  };
+}
+
 export function Journee({
   onNouveauDossier,
   onNouveauMail,
@@ -304,186 +420,67 @@ export function Journee({
   instanceUrl,
 }: JourneeProps) {
   const fixe = donnees ?? null;
-  const [reelles, setReelles] = useState<DonneesJournee | null>(null);
-  const jeu = fixe ?? reelles;
-  const audiences = jeu?.audiences ?? [];
-  const delais = jeu?.delais ?? [];
-  const mails = jeu?.mails ?? [];
-  const temps = jeu?.temps ?? [];
-  const nonFacture = jeu?.nonFacture ?? { minutes: 0, htCentimes: 0 };
-  const [faites, setFaites] = useState<Set<string>>(() => new Set());
+  const { lignes: agenda, relire: relireAgenda } = useAgenda({ fixes: fixe ? AGENDA_FIGE : undefined });
+  const [reste, setReste] = useState<Reste | null>(null);
+  const [tour, setTour] = useState(0);
+  const relireReste = useCallback(() => {
+    setTour((n) => n + 1);
+  }, []);
+  const aujourdhui = fixe?.jourPage ?? aujourdhuiParis();
+  const dossiersLus = reste?.dossiers;
+  const jourAgenda = useMemo(() => {
+    const parId = new Map((dossiersLus ?? []).map((dossier) => [dossier.id, dossier]));
+    return assemblerAgenda(agenda ?? [], (id) => pastilleDe(parId.get(id)), aujourdhui);
+  }, [agenda, dossiersLus, aujourdhui]);
+  const { audiences, delais, autresDelais } = fixe ?? jourAgenda;
+  const mails = fixe?.mails ?? reste?.mails ?? [];
+  const temps = fixe?.temps ?? [
+    ...(reste?.temps ?? []),
+    ...audiences
+      .filter((ligne) => ligne.tache)
+      .map((ligne) =>
+        ligneTemps({
+          id: `agenda-${ligne.id}`,
+          libelle: ligne.titre,
+          minutes: 0,
+          origine: "agenda",
+          dossierNom: ligne.dossier?.nom,
+          reference: ligne.dossier?.reference,
+          chemise: ligne.dossier?.chemise,
+        }),
+      ),
+  ];
+  const nonFacture = fixe?.nonFacture ?? reste?.nonFacture ?? null;
+  const fige = fixe !== null;
+  const charge = fige || (agenda !== undefined && reste !== null);
+  const [erreurTache, setErreurTache] = useState("");
   const [choixOuvert, setChoixOuvert] = useState<string | null>(null);
-  const [dossiersSync, setDossiersSync] = useState<{ id: string; nom: string }[]>([]);
   const dossiersChoix = fixe
     ? [
         { id: "ferrand", nom: "Ferrand Métal" },
         { id: "lilas", nom: "SCI des Lilas" },
         { id: "martin", nom: "Martin / Assurances Loire" },
       ]
-    : dossiersSync;
+    : (reste?.dossiers ?? []);
 
-  function basculerTache(id: string) {
-    setFaites((actuel) => {
-      const suivant = new Set(actuel);
-      if (suivant.has(id)) suivant.delete(id);
-      else suivant.add(id);
-      return suivant;
+  function basculerTache(id: string, faite: boolean) {
+    setErreurTache("");
+    marquerFait(id, faite).then(relireAgenda, () => {
+      setErreurTache("La tâche n'a pas pu être enregistrée.");
     });
   }
 
+  function ouvrirElement(id: string, jour: string | null) {
+    onOuvrirAgenda?.({ id, jour });
+  }
+
   useEffect(() => {
-    if (fixe) return;
+    if (fige) return;
     let stop = false;
     const charger = () => {
-      const aujourd = aujourdhuiParis();
-      void getPowerSyncDatabase()
-        .then(async (database) => {
-          const [agendas, dossiers, aClasser, classes, registre] = await Promise.all([
-            database.getAll<{
-              id: string;
-              titre: string;
-              type_element: string;
-              debut: string;
-              origine_calcul: string | null;
-              dossier_id: string;
-            }>(
-              "SELECT id, titre, type_element, debut, origine_calcul, dossier_id FROM agenda_elements",
-            ),
-            database.getAll<{ id: string; nom: string; chemise: string; reference: string | null }>(
-              "SELECT id, nom, chemise, reference FROM dossiers",
-            ),
-            database.getAll<{
-              id: string;
-              objet: string | null;
-              expediteur: string | null;
-              extrait_texte: string | null;
-              suggestion_dossier_id: string | null;
-            }>(
-              `SELECT id, objet, expediteur, extrait_texte, suggestion_dossier_id FROM messages
-               WHERE ${CONDITION_SQL_A_CLASSER} LIMIT 8`,
-            ),
-            database.getAll<{ id: string; dossier_id: string }>(
-              "SELECT id, dossier_id FROM messages WHERE etat_classement = 'classe' AND dossier_id IS NOT NULL LIMIT 5",
-            ),
-            lireRegistre(database),
-          ]);
-          const parId = new Map(dossiers.map((dossier) => [dossier.id, dossier]));
-          const chemiseDe = (id: string) => {
-            const dossier = parId.get(id);
-            if (!dossier || !isChemiseId(dossier.chemise)) return undefined;
-            return { nom: dossier.nom, chemise: dossier.chemise, reference: dossier.reference };
-          };
-          const duJour = agendas.filter((ligne) => {
-            const quand = composantesAffichees(ligne.debut);
-            return (
-              quand?.jour === aujourd &&
-              (ligne.type_element === "audience" ||
-                ligne.type_element === "rendez_vous" ||
-                ligne.type_element === "tache")
-            );
-          });
-          const proposition = propositionTemps([]);
-          const journee = {
-            audiences: duJour.map((ligne) => {
-              const dossier = chemiseDe(ligne.dossier_id);
-              const quand = composantesAffichees(ligne.debut);
-              const heure =
-                quand && quand.heure !== null && quand.minute !== null
-                  ? libelleHeure(quand.heure, quand.minute)
-                  : undefined;
-              const tache = ligne.type_element === "tache";
-              return {
-                id: ligne.id,
-                titre: ligne.titre,
-                meta: tache ? "À faire aujourd'hui" : "",
-                heure: tache ? undefined : heure,
-                tache,
-                dossier: dossier
-                  ? { nom: dossier.nom, chemise: dossier.chemise, reference: dossier.reference }
-                  : undefined,
-              };
-            }),
-            delais: agendas
-              .filter((ligne) => {
-                if (!ligne.origine_calcul) return false;
-                const quand = composantesAffichees(ligne.debut);
-                return quand !== null && quand.jour >= aujourd;
-              })
-              .slice(0, 4)
-              .map((ligne) => {
-                const dossier = chemiseDe(ligne.dossier_id);
-                const quand = composantesAffichees(ligne.debut);
-                const affiche = quand ? delaiAffiche(aujourd, quand.jour) : null;
-                return ligneDelai({
-                  id: ligne.id,
-                  titre: ligne.titre,
-                  origineCalcul: ligne.origine_calcul,
-                  jours: affiche?.jours ?? null,
-                  dateLibelle: affiche?.libelle,
-                  dossierNom: dossier?.nom,
-                  reference: dossier?.reference,
-                  chemise: dossier?.chemise,
-                });
-              }),
-            mails: aClasser.map((ligne) => {
-              const suggere = ligne.suggestion_dossier_id;
-              const dossier = suggere ? chemiseDe(suggere) : undefined;
-              return ligneMail({
-                id: ligne.id,
-                objet: ligne.objet ?? "",
-                expediteur: ligne.expediteur ?? "",
-                extrait: ligne.extrait_texte,
-                suggestionDossierId: suggere,
-                dossierNom: dossier?.nom,
-                reference: dossier?.reference,
-                chemise: dossier?.chemise,
-              });
-            }),
-            temps: [
-              ...classes.map((ligne) => {
-                const dossier = chemiseDe(ligne.dossier_id);
-                return ligneTemps({
-                  id: ligne.id,
-                  libelle: proposition.libelle,
-                  minutes: proposition.minutes,
-                  origine: "mail",
-                  dossierNom: dossier?.nom,
-                  reference: dossier?.reference,
-                  chemise: dossier?.chemise,
-                });
-              }),
-              ...duJour
-                .filter((ligne) => ligne.type_element === "tache")
-                .map((ligne) => {
-                  const dossier = chemiseDe(ligne.dossier_id);
-                  return ligneTemps({
-                    id: `agenda-${ligne.id}`,
-                    libelle: ligne.titre,
-                    minutes: 0,
-                    origine: "agenda",
-                    dossierNom: dossier?.nom,
-                    reference: dossier?.reference,
-                    chemise: dossier?.chemise,
-                  });
-                }),
-            ],
-            nonFacture: calculerNonFacture(registre).total,
-          } satisfies DonneesJournee;
-          return {
-            journee,
-            dossiers: dossiers.map((dossier) => ({ id: dossier.id, nom: dossier.nom })),
-          };
-        })
-        .then((suivant) => {
-          if (stop) return;
-          setReelles(suivant.journee);
-          setDossiersSync(suivant.dossiers);
-        })
-        .catch(() => {
-          if (!stop) {
-            setReelles({ audiences: [], delais: [], mails: [], temps: [], nonFacture: { minutes: 0, htCentimes: 0 } });
-          }
-        });
+      void lireReste().then((lu) => {
+        if (!stop) setReste(lu);
+      });
     };
     charger();
     const timer = window.setInterval(charger, 2_000);
@@ -491,13 +488,13 @@ export function Journee({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [fixe]);
+  }, [fige, tour]);
 
   function classer(messageId: string, dossierId: string) {
     if (!instanceUrl || messageId === "" || dossierId === "") return;
     void classerMessage(instanceUrl, messageId, dossierId).then(() => {
-      setReelles((actuel) =>
-        actuel ? { ...actuel, mails: actuel.mails.filter((ligne) => ligne.id !== messageId) } : actuel,
+      setReste((actuel) =>
+        actuel?.mails ? { ...actuel, mails: actuel.mails.filter((ligne) => ligne.id !== messageId) } : actuel,
       );
       // Pièces jointes : dépôt GED côté serveur (octets IMAP) lors du POST /classer.
     });
@@ -516,39 +513,58 @@ export function Journee({
         <div>
           <h1 className="ecran-tete__titre">{fr("La journée")}</h1>
           <p className="ecran-tete__sous-titre journee-date">
-            {fr(`${formatDateLongue(jeu?.jourPage ?? aujourdhuiParis())} ${(jeu?.jourPage ?? aujourdhuiParis()).slice(0, 4)}`)}
+            {fr(`${formatDateLongue(aujourdhui)} ${aujourdhui.slice(0, 4)}`)}
           </p>
         </div>
         <p className="ecran-tete__aside font-bold" data-testid="journee-prochain">
           {fr(
-            libelleProchainRendezVous(
-              minutesMaintenantParis(),
-              audiences.flatMap((ligne) => {
-                if (ligne.tache || !ligne.heure) return [];
-                const minutes = minutesDepuisLibelle(ligne.heure);
-                return minutes === null ? [] : [minutes];
-              }),
-            ),
+            agenda === null
+              ? "Agenda non lu"
+              : libelleProchainRendezVous(
+                  minutesMaintenantParis(),
+                  audiences.flatMap((ligne) => {
+                    if (ligne.tache || !ligne.heure) return [];
+                    const minutes = minutesDepuisLibelle(ligne.heure);
+                    return minutes === null ? [] : [minutes];
+                  }),
+                ),
           )}
         </p>
       </header>
+      <DatesIllisibles
+        lignes={datesIllisibles(agenda ?? [])}
+        nomDossier={(id) => reste?.dossiers?.find((dossier) => dossier.id === id)?.nom}
+        onOuvrir={(id) => {
+          ouvrirElement(id, null);
+        }}
+      />
       <Feuille uneColonne className="min-h-[420px]">
-        {jeu === null ? (
+        {!charge ? (
           <div className="grid gap-8 p-[22px] pb-24 md:grid-cols-2">
             <LignesFantomes nombre={3} />
             <LignesFantomes nombre={3} />
           </div>
         ) : null}
-        <div className="grid gap-8 p-[22px] pb-24 md:grid-cols-2" hidden={jeu === null}>
+        <div className="grid gap-8 p-[22px] pb-24 md:grid-cols-2" hidden={!charge}>
           <Section
             id="audiences"
             titre="Aujourd'hui"
             lignes={audiences}
             vide="Aucune audience ni rendez-vous aujourd'hui."
             lien="Ouvrir l'agenda"
-            onLien={onOuvrirAgenda}
-            faites={faites}
+            onLien={() => {
+              onOuvrirAgenda?.(null);
+            }}
             onBasculerTache={basculerTache}
+            onOuvrirElement={ouvrirElement}
+            echec={agenda === null ? { texte: "Agenda non lu", onReessayer: relireAgenda } : undefined}
+            annonce={
+              erreurTache === "" ? null : (
+                <p className="message-erreur mb-2" role="alert">
+                  {fr(erreurTache)}
+                </p>
+              )
+            }
           />
           <Section
             id="delais"
@@ -556,7 +572,15 @@ export function Journee({
             lignes={delais}
             vide="Aucun délai à surveiller pour le moment."
             lien="Voir tous les délais"
-            onLien={onOuvrirAgenda}
+            onLien={() => {
+              onOuvrirAgenda?.("echeances");
+            }}
+            onOuvrirElement={ouvrirElement}
+            echec={agenda === null ? { texte: "Échéances non lues", onReessayer: relireAgenda } : undefined}
+            autres={autresDelais}
+            onAutres={() => {
+              onOuvrirAgenda?.("echeances");
+            }}
           />
           <Section
             id="mails"
@@ -566,6 +590,7 @@ export function Journee({
             lien="Ouvrir les mails"
             onLien={onNouveauMail}
             onClasser={classer}
+            echec={!fige && reste?.mails === null ? { texte: "Mails à classer non lus", onReessayer: relireReste } : undefined}
             dossiersChoix={dossiersChoix}
             choixOuvert={choixOuvert}
             onAutre={setChoixOuvert}
@@ -581,11 +606,14 @@ export function Journee({
             lien="Ouvrir le temps"
             onLien={onSaisirTemps}
             onSaisir={onSaisirTemps}
+            echec={!fige && reste?.temps === null ? { texte: "Temps à saisir non lu", onReessayer: relireReste } : undefined}
             annonce={
               <p className="mb-2 flex flex-wrap items-baseline gap-3" data-testid="journee-non-facture">
                 <span>
                   {fr(
-                    `Non facturé : ${formatDuree(nonFacture.minutes * 60)}, soit ${formatMontant(nonFacture.htCentimes)} HT`,
+                    nonFacture === null
+                      ? "Non facturé : non lu"
+                      : `Non facturé : ${formatDuree(nonFacture.minutes * 60)}, soit ${formatMontant(nonFacture.htCentimes)} HT`,
                   )}
                 </span>
                 <button

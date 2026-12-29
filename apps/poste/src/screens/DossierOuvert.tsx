@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
+import { useAgenda } from "@/agenda/useAgenda";
 import { EtiquetteDossier } from "@/coque/EtiquetteDossier";
 import { InfosDossier } from "@/coque/InfosDossier";
 import { JaugeEcheance } from "@/coque/JaugeEcheance";
@@ -32,9 +34,6 @@ import type { IntervenantAffiche } from "@/contacts/intervenants";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
 import { getPowerSyncDatabase } from "@/sync/database";
-import { decalerJour } from "@/agenda/navigationAgenda";
-import { aujourdhuiParis } from "@/lib/jourParis";
-import { formatDateCourte } from "@/lib/format";
 
 export type DossierVue = {
   id: string;
@@ -49,13 +48,6 @@ export type DossierVue = {
   typeDossier?: string;
   etape?: string;
   lies?: string;
-  /** Présente uniquement pour le jeu de démonstration / galerie. */
-  echeanceDemo?: {
-    joursRestants: number;
-    partEcoulee: number;
-    intitule: string;
-    dateLibelle: string;
-  };
 };
 
 type IntercalaireLocal = {
@@ -91,6 +83,8 @@ type DossierOuvertProps = {
   intercalairesSync?: boolean;
   /** Jeu figé de la galerie. Sans cela, les intervenants sont lus dans la base locale. */
   intervenantsFixes?: readonly IntervenantAffiche[];
+  /** Agenda figé de la galerie. Sans cela, la jauge lit la base locale. */
+  agendaFixe?: LigneAgenda[];
   /** Intercalaire demandé à l'ouverture (ex. Diligences depuis Facturation → À facturer). */
   intercalaireInitial?: IntercalaireId;
   /** Appelé une fois l'intercalaire initial appliqué, pour le consommer côté coque. */
@@ -106,6 +100,7 @@ export function DossierOuvert({
   elementsChrono,
   intercalairesSync = true,
   intervenantsFixes,
+  agendaFixe,
   intercalaireInitial,
   onIntercalaireInitialConsomme,
 }: DossierOuvertProps) {
@@ -123,6 +118,7 @@ export function DossierOuvert({
   const [chronoSync, setChronoSync] = useState<ChronoItem[]>([]);
   const [compteurDiligences, setCompteurDiligences] = useState(0);
   const [infosCompletes, setInfosCompletes] = useState(false);
+  const { lignes: agenda, relire: relireAgenda } = useAgenda({ dossierId: dossier.id, fixes: agendaFixe });
 
   // Changement de dossier ou demande d'intercalaire (À facturer → Diligences) : ajustement pendant le rendu.
   if (dossier.id !== dossierCourantId) {
@@ -329,20 +325,7 @@ export function DossierOuvert({
             lies={dossier.lies}
             plus={infosCompletes}
           />
-          {dossier.echeanceDemo ? (
-            <JaugeEcheance
-              joursRestants={dossier.echeanceDemo.joursRestants}
-              partEcoulee={dossier.echeanceDemo.partEcoulee}
-              intitule={dossier.echeanceDemo.intitule}
-              dateLibelle={dossier.echeanceDemo.dateLibelle}
-            />
-          ) : (
-            <div className="jauge-echeance" data-testid="jauge-echeance" role="status">
-              <p className="text-[length:var(--font-size-dense)] text-sur-chemise opacity-75">
-                {fr("Aucune échéance à afficher")}
-              </p>
-            </div>
-          )}
+          <JaugeEcheance lignes={agenda} onReessayer={relireAgenda} />
         </div>
         <div className="dossier-tete__actions">
           <PanneauConvention dossierId={dossier.id} />
@@ -532,12 +515,6 @@ export function DossierOuvert({
 /** Jeu de démonstration pour la galerie et les captures (trois chemises du prototype). */
 export type DossierDemo = DossierVue;
 
-/** Échéance de démonstration à `jours` du jour courant, pour des captures toujours datées dans le futur. */
-function echeanceDemo(jours: number, partEcoulee: number, intitule: string): DossierVue["echeanceDemo"] {
-  const jour = decalerJour(aujourdhuiParis(), jours);
-  return { joursRestants: jours, partEcoulee, intitule, dateLibelle: `échéance le ${formatDateCourte(jour)}` };
-}
-
 export const DOSSIERS_DEMO: DossierDemo[] = [
   {
     id: "demo-kraft",
@@ -552,7 +529,6 @@ export const DOSSIERS_DEMO: DossierDemo[] = [
     typeDossier: "contentieux",
     etape: "instruction",
     lies: "2026-019, recouvrement Ferrand Métal",
-    echeanceDemo: echeanceDemo(5, 0.62, "Conclusions en réplique"),
   },
   {
     id: "demo-bleu",
@@ -566,7 +542,6 @@ export const DOSSIERS_DEMO: DossierDemo[] = [
     confrere: "Me Anne Perrin",
     typeDossier: "contentieux",
     etape: "plaidoirie",
-    echeanceDemo: echeanceDemo(2, 0.8, "Appel incident"),
   },
   {
     id: "demo-amande",
@@ -580,7 +555,6 @@ export const DOSSIERS_DEMO: DossierDemo[] = [
     confrere: "Me Sophie Roche",
     typeDossier: "conseil",
     etape: "ouverture",
-    echeanceDemo: echeanceDemo(12, 0.35, "Mémoire en réponse"),
   },
   {
     id: "demo-lilas",
@@ -594,6 +568,5 @@ export const DOSSIERS_DEMO: DossierDemo[] = [
     confrere: "Me Lucas Garnier",
     typeDossier: "conseil",
     etape: "instruction",
-    echeanceDemo: echeanceDemo(8, 0.45, "Projet d'acte de partage"),
   },
 ];

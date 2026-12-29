@@ -1,9 +1,10 @@
-import { dateCivile } from "@/lib/format";
+import type { EtatEcheances } from "@/agenda/aSurveiller";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
 
 export type FiltreDossier = "actifs" | "proche" | "restreints" | "clos";
 export type TriDossier = "echeance" | "activite" | "reference";
 
-/** Dossier tel que la liste le reçoit, échéance déjà réduite à la prochaine date future. */
+/** Dossier tel que la liste le reçoit, agenda déjà réduit à ce qui est à surveiller. */
 export type DossierBrut = {
   id: string;
   nom: string;
@@ -17,13 +18,13 @@ export type DossierBrut = {
   rgsInstances?: string[];
   restreint: boolean;
   creeLe: string | null;
-  echeance: string | null;
-  echeanceTitre: string | null;
+  echeances: EtatEcheances<LigneAgenda>;
   parties: string;
 };
 
 export type DossierVue = DossierBrut & {
   clos: boolean;
+  /** Jours civils jusqu'à la prochaine échéance ou audience ; négatif si elle est dépassée ; `null` : aucune connue. */
   jours: number | null;
 };
 
@@ -42,25 +43,25 @@ export type GroupeDossiers = {
 const JOURS_PROCHE = 14;
 const JOURS_SEMAINE = 7;
 
-/** Écart en jours civils. Négatif si l'échéance est passée. */
-export function joursEntre(aujourdhui: string, echeance: string): number | null {
-  const depart = dateCivile(aujourdhui);
-  const arrivee = dateCivile(echeance);
-  if (!depart || !arrivee) return null;
-  const ms =
-    Date.UTC(arrivee.annee, arrivee.mois - 1, arrivee.jour) -
-    Date.UTC(depart.annee, depart.mois - 1, depart.jour);
-  return Math.round(ms / 86_400_000);
-}
-
-export function vueDossier(dossier: DossierBrut, aujourdhui: string): DossierVue {
-  const brut = dossier.echeance === null ? null : joursEntre(aujourdhui, dossier.echeance);
-  const jours = brut === null || brut < 0 ? null : brut;
+export function vueDossier(dossier: DossierBrut): DossierVue {
   return {
     ...dossier,
     clos: dossier.etape === "clos",
-    jours,
+    jours: dossier.echeances.etat === "prochaine" ? dossier.echeances.prochaine.jours : null,
   };
+}
+
+/** « 12 dossiers actifs, 3 échéances cette semaine, 1 dépassée ». `lues` : faux si l'agenda n'a pas pu être lu. */
+export function resumeListe(liste: readonly DossierVue[], lues: boolean): string {
+  const actifs = liste.filter((dossier) => !dossier.clos);
+  const compter = (nombre: number, un: string, plusieurs: string) => `${String(nombre)} ${nombre > 1 ? plusieurs : un}`;
+  const semaine = actifs.filter(({ jours }) => jours !== null && jours >= 0 && jours <= JOURS_SEMAINE).length;
+  const depassees = actifs.filter(({ jours }) => jours !== null && jours < 0).length;
+  return [
+    compter(actifs.length, "dossier actif", "dossiers actifs"),
+    ...(lues ? [compter(semaine, "échéance cette semaine", "échéances cette semaine")] : ["échéances non lues"]),
+    ...(depassees > 0 ? [compter(depassees, "dépassée", "dépassées")] : []),
+  ].join(", ");
 }
 
 export function compteurs(liste: readonly DossierVue[]): CompteursDossiers {
@@ -130,14 +131,19 @@ function parReference(a: DossierVue, b: DossierVue): number {
 export function grouper(liste: readonly DossierVue[], tri: TriDossier): GroupeDossiers[] {
   if (tri === "activite") return [{ titre: "", dossiers: [...liste].sort(parActivite) }];
   if (tri === "reference") return [{ titre: "", dossiers: [...liste].sort(parReference) }];
-  const semaine = liste.filter((d) => !d.clos && d.jours !== null && d.jours <= JOURS_SEMAINE).sort(parJours);
+  const depassees = liste.filter((d) => !d.clos && d.jours !== null && d.jours < 0).sort(parJours);
+  const semaine = liste.filter((d) => !d.clos && d.jours !== null && d.jours >= 0 && d.jours <= JOURS_SEMAINE).sort(parJours);
   const ensuite = liste.filter((d) => !d.clos && d.jours !== null && d.jours > JOURS_SEMAINE).sort(parJours);
-  const sans = liste.filter((d) => !d.clos && d.jours === null).sort(parActivite);
+  const sansDate = (etat: DossierVue["echeances"]["etat"]) =>
+    liste.filter((d) => !d.clos && d.echeances.etat === etat).sort(parActivite);
   const clos = liste.filter((d) => d.clos).sort(parActivite);
   const groupes: GroupeDossiers[] = [
+    { titre: "Date illisible, à corriger", dossiers: sansDate("illisible") },
+    { titre: "Échéance dépassée", dossiers: depassees },
     { titre: "Cette semaine", dossiers: semaine },
     { titre: "Dans les semaines qui viennent", dossiers: ensuite },
-    { titre: "Sans échéance", dossiers: sans },
+    { titre: "Sans échéance", dossiers: sansDate("aucune") },
+    { titre: "Échéances non lues", dossiers: sansDate("non-lues") },
     { titre: "Clos", dossiers: clos },
   ];
   return groupes.filter((groupe) => groupe.dossiers.length > 0);

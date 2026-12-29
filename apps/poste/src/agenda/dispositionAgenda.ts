@@ -1,14 +1,14 @@
+import { estEcheance } from "@/agenda/aSurveiller";
+import { composantesAffichees } from "@/agenda/fuseauParis";
+
 export type CategorieAgenda = "audience" | "rendez_vous" | "tache" | "echeance";
 
 export const CATEGORIES_AGENDA: CategorieAgenda[] = ["audience", "rendez_vous", "tache", "echeance"];
 
-/** Une échéance calculée se filtre à part, même si elle a aussi un type d'élément. */
+/** Une échéance calculée se filtre avec les échéances, même enregistrée sous un autre type. */
 export function categorieAgenda(typeElement: string, origineCalcul: string | null): CategorieAgenda {
-  if (origineCalcul) return "echeance";
-  if (typeElement === "audience" || typeElement === "rendez_vous" || typeElement === "tache") {
-    return typeElement;
-  }
-  return "tache";
+  if (estEcheance({ type_element: typeElement, origine_calcul: origineCalcul })) return "echeance";
+  return typeElement === "audience" || typeElement === "rendez_vous" ? typeElement : "tache";
 }
 
 /** Grille horaire de la maquette : 8 h à 19 h, 48 px par heure. */
@@ -27,6 +27,17 @@ export function positionGrille(
   const top = ((debutMinute - debut) / 60) * HAUTEUR_HEURE;
   const hauteur = Math.max(24, ((finElement - debutMinute) / 60) * HAUTEUR_HEURE - 4);
   return { top, hauteur };
+}
+
+/** Placé à son heure dans la grille ; sinon, avec les éléments sans heure, pour rester visible. */
+export function dansLaGrille(debutMinute: number | null): debutMinute is number {
+  return debutMinute !== null && debutMinute >= GRILLE_DEBUT * 60 && debutMinute < GRILLE_FIN * 60;
+}
+
+/** Jours qui portent un élément ou une invitation : un samedi occupé garde sa colonne dans la semaine. */
+export function joursOccupes(lignes: readonly { debut: string }[], invitations: readonly { jour: string }[]): Set<string> {
+  const jours = lignes.map((ligne) => composantesAffichees(ligne.debut)?.jour);
+  return new Set([...jours, ...invitations.map((invitation) => invitation.jour)].filter((jour) => jour !== undefined));
 }
 
 export type Creneau = {
@@ -76,14 +87,6 @@ export function placerSimultanes(creneaux: readonly Creneau[]): CreneauPlace[] {
   return resultat;
 }
 
-export type EcheanceProchaine = {
-  id: string;
-  jour: string;
-  debutMinute: number;
-  /** Seules les échéances (pas les audiences ni les rendez-vous) entrent dans la liste. */
-  echeance: boolean;
-};
-
 /** « 1 audience, 1 rendez-vous aujourd'hui », ou « Rien de prévu cette semaine ». */
 export function sousTitrePeriode(
   comptes: { audience: number; rendez_vous: number; echeance: number },
@@ -98,16 +101,4 @@ export function sousTitrePeriode(
   ajouter(comptes.rendez_vous, "rendez-vous", "rendez-vous");
   ajouter(comptes.echeance, "échéance", "échéances");
   return `${morceaux.length > 0 ? morceaux.join(", ") : "Rien de prévu"} ${quand}`;
-}
-
-/** Les prochaines dates à partir d'aujourd'hui, les plus proches d'abord. */
-export function prochainesEcheances<T extends EcheanceProchaine>(
-  lignes: readonly T[],
-  aujourdhui: string,
-  limite = 5,
-): T[] {
-  return [...lignes]
-    .filter((ligne) => ligne.echeance && ligne.jour >= aujourdhui)
-    .sort((a, b) => a.jour.localeCompare(b.jour) || a.debutMinute - b.debutMinute || a.id.localeCompare(b.id))
-    .slice(0, limite);
 }

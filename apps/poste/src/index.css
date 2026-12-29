@@ -6749,3 +6749,161 @@
     }
   }
 }
+
+@layer components {
+  /* --- Échéances : urgence, lecture en échec, dates illisibles --- */
+  .texte-ecart[data-urgent="true"],
+  [data-urgent="true"] .texte-ecart {
+    color: var(--echeance);
+  }
+
+  .lecture-en-echec {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--espace-1) var(--espace-3);
+    padding: var(--espace-2) 0;
+    font-size: var(--font-size-dense);
+    font-weight: 700;
+  }
+
+  .jauge-echeance .lecture-en-echec {
+    padding: 0;
+  }
+
+  .jauge-echeance .lien-action {
+    color: inherit;
+  }
+
+  .dates-illisibles {
+    margin-bottom: var(--espace-4);
+    padding: var(--espace-2) var(--espace-3);
+    border-radius: var(--radius-control);
+    background: var(--echeance-fond);
+    font-size: var(--font-size-dense);
+  }
+
+  .dates-illisibles__titre {
+    margin: 0;
+    color: var(--echeance);
+    font-size: var(--font-size-dense);
+    font-weight: 800;
+  }
+
+  .dates-illisibles__ligne {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--espace-3);
+    padding: 4px var(--espace-2);
+    margin-inline: calc(-1 * var(--espace-2));
+    border-radius: var(--radius-control);
+    color: var(--encre);
+    text-align: left;
+  }
+
+  .dates-illisibles__ligne:hover {
+    background: var(--survol);
+  }
+
+  /* --- La journée : une ligne d'agenda ouvre sa fiche --- */
+  .ligne-journee__ouvrir {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .ligne-journee__ouvrir:hover [data-testid="journee-titre"] {
+    text-decoration: underline;
+    text-decoration-color: var(--champ-bord);
+    text-underline-offset: 3px;
+  }
+
+  /* --- Agenda : bande sans heure, liste des échéances, fiche --- */
+  .agenda-sans-heure__bouton {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--espace-2);
+    background: var(--chemise-teinte, var(--feuille-2));
+    box-shadow: inset 3px 0 0 var(--chemise-accent, var(--graphite));
+    color: var(--chemise-texte, var(--encre));
+    text-align: left;
+  }
+
+  .agenda-sans-heure__bouton[data-selected="true"] {
+    box-shadow:
+      inset 3px 0 0 var(--chemise-accent, var(--graphite)),
+      0 0 0 2px var(--encre);
+  }
+
+  .agenda-sans-heure__titre {
+    min-width: 0;
+    font-weight: 700;
+    hyphens: auto;
+    overflow-wrap: anywhere;
+  }
+
+  [data-testid="agenda-vue-semaine-contenu"] .agenda-sans-heure__bouton {
+    padding: 3px 6px;
+    font-size: var(--font-size-meta);
+  }
+
+  .case-tache {
+    display: grid;
+    place-items: center;
+    color: var(--feuille);
+  }
+
+  .agenda-sans-heure__bouton[data-urgent="true"] .agenda-sans-heure__titre,
+  .agenda-bloc[data-urgent="true"] .agenda-bloc__titre,
+  .agenda-prochaines__ligne[data-urgent="true"] .agenda-prochaines__date {
+    color: var(--echeance);
+  }
+
+  .agenda-sans-heure__bouton[data-faite="true"] .agenda-sans-heure__titre {
+    text-decoration: line-through;
+  }
+
+  .agenda-echeances > li + li {
+    border-top: 1px solid var(--filet);
+  }
+
+  .agenda-echeances__ligne {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: var(--espace-3);
+    padding: var(--espace-2);
+    border-radius: var(--radius-control);
+    font-size: var(--font-size-dense);
+    text-align: left;
+  }
+
+  .agenda-echeances__ligne:hover,
+  .agenda-echeances__ligne[data-selected="true"] {
+    background: var(--survol);
+  }
+
+  .agenda-fiche__quand {
+    margin: var(--espace-1) 0 0;
+    font-weight: 700;
+  }
+
+  .agenda-fiche__quand::first-letter {
+    text-transform: uppercase;
+  }
+
+  .agenda-carte {
+    padding: var(--espace-3);
+    border-radius: var(--radius-control);
+    background: var(--feuille-2);
+    font-size: var(--font-size-dense);
+  }
+
+  .agenda-carte__titre {
+    margin: 0 0 var(--espace-1);
+    font-size: var(--font-size-dense);
+    font-weight: 800;
+  }
+}

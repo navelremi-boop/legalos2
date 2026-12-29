@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { formatDateJourMois, formatDuree, formatMontant, formatMontantRond } from "./format.ts";
+import { formatDateJourMois, formatDuree, formatJourColonne, formatMontant, formatMontantRond } from "./format.ts";
 
 const lisible = (texte: string) => texte.replace(/[\u00a0\u202f]/gu, " ");
 
@@ -22,6 +22,14 @@ describe("formatDateJourMois", () => {
     assert.equal(formatDateJourMois("2026-10-01T08:30:00Z", 2026), "1er octobre");
     assert.equal(formatDateJourMois("2025-10-14", 2026), "14 octobre 2025");
     assert.equal(formatDateJourMois("illisible", 2026), "");
+  });
+});
+
+describe("formatJourColonne", () => {
+  it("écrit le jour d'une colonne étroite, « 1er » compris", () => {
+    assert.equal(lisible(formatJourColonne("2026-12-28")), "lun. 28");
+    assert.equal(lisible(formatJourColonne("2027-01-01")), "ven. 1er");
+    assert.equal(formatJourColonne("illisible"), "");
   });
 });
 

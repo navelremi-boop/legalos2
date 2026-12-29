@@ -18,7 +18,7 @@ import { MenuCompte } from "@/coque/MenuCompte";
 import { PanneauLateral } from "@/coque/PanneauLateral";
 import { MonProfil } from "@/identite/MonProfil";
 import { FormulaireDelai } from "@/delais/FormulaireDelai";
-import { EcranAgenda } from "@/agenda/EcranAgenda";
+import { EcranAgenda, type OuvertureAgenda } from "@/agenda/EcranAgenda";
 import { emettreRappelsEchus } from "@/agenda/rappels";
 import { emettreNotificationsArrivee } from "@/messagerie/notificationsArrivee";
 import { EcranFacturation } from "@/facturation/EcranFacturation";
@@ -102,6 +102,8 @@ export function CoqueApp({
   const [mailsAClasser, setMailsAClasser] = useState(0);
   /** Message-ID du mail à ouvrir dans l'écran Mails (lien « Ouvrir le mail » d'une invitation de l'Agenda). */
   const [mailAOuvrir, setMailAOuvrir] = useState<string | null>(null);
+  /** Élément ou liste que l'Agenda montre en s'ouvrant ; `null` : aujourd'hui. */
+  const [ouvertureAgenda, setOuvertureAgenda] = useState<OuvertureAgenda | null>(null);
   /** Intercalaire à ouvrir au prochain affichage du dossier (ex. Diligences depuis « À facturer »). */
   const [intercalaireInitial, setIntercalaireInitial] = useState<IntercalaireId | null>(null);
   const [navigateurHorsLigne, setNavigateurHorsLigne] = useState(!navigator.onLine);
@@ -404,7 +406,13 @@ export function CoqueApp({
     setMailAOuvrir(null);
   }, []);
 
+  const ouvrirAgenda = useCallback((ouverture: OuvertureAgenda | null) => {
+    setOuvertureAgenda(ouverture);
+    setNav("agenda");
+  }, []);
+
   const naviguer = useCallback((id: NavId) => {
+    setOuvertureAgenda(null);
     setNav(id);
   }, []);
 
@@ -432,9 +440,7 @@ export function CoqueApp({
         onOuvrirFacturation={() => {
           setNav("facturation");
         }}
-        onOuvrirAgenda={() => {
-          setNav("agenda");
-        }}
+        onOuvrirAgenda={ouvrirAgenda}
       />
     );
   } else if (nav === "dossiers") {
@@ -536,6 +542,7 @@ export function CoqueApp({
   } else if (nav === "agenda") {
     contenu = (
       <EcranAgenda
+        ouverture={ouvertureAgenda}
         onOuvrirMail={(messageId) => {
           setMailAOuvrir(messageId);
           setNav("mails");
@@ -590,9 +597,7 @@ export function CoqueApp({
         onOuvrirFacturation={() => {
           setNav("facturation");
         }}
-        onOuvrirAgenda={() => {
-          setNav("agenda");
-        }}
+        onOuvrirAgenda={ouvrirAgenda}
       />
     );
   }

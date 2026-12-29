@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { composantesAffichees } from "@/agenda/fuseauParis";
+import { etatEcheances, libelleDate, libelleEcart, type EtatEcheances } from "@/agenda/aSurveiller";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
+import { useAgenda } from "@/agenda/useAgenda";
+import { AnneauJours } from "@/coque/AnneauJours";
+import { LectureEnEchec } from "@/coque/LectureEnEchec";
 import { LignesFantomes } from "@/coque/LignesFantomes";
 import { BarreActions } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
@@ -8,11 +12,9 @@ import { BlocInstances, type InstanceLue } from "@/dossiers/BlocInstances";
 import { creerInstanceDossier } from "@/dossiers/ecrireInstance";
 import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
 import type { ContactListe } from "@/contacts/listeContacts";
-import { partAnneau } from "@/screens/assemblerJournee";
 import {
   derniersElements,
   etapesProcedure,
-  libelleJoursRestants,
   nomsParties,
   nonLusParDossier,
   resumeFacturation,
@@ -29,6 +31,7 @@ import {
   filtrer,
   grouper,
   panneauDroit,
+  resumeListe,
   vueDossier,
   type DossierBrut,
   type FiltreDossier,
@@ -36,7 +39,7 @@ import {
 } from "@/dossiers/listeDossiers";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
-import { formatDateCourte, formatDuree, formatMontant } from "@/lib/format";
+import { formatDuree, formatMontant } from "@/lib/format";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { getPowerSyncDatabase } from "@/sync/database";
 
@@ -51,16 +54,8 @@ type LigneDossier = {
   numero_rg?: string | null;
   restreint?: number | null;
   cree_le?: string | null;
-  echeance_debut?: string | null;
-  echeance_titre?: string | null;
   non_lus?: number;
   parties?: { role: string; nom: string }[];
-};
-
-type EcheanceLocale = {
-  dossier_id: string;
-  titre: string | null;
-  debut: string | null;
 };
 
 type PartieLocale = {
@@ -78,30 +73,38 @@ type DossiersProps = {
   horsLigne?: boolean;
   /** Galerie : liste fixe, sans PowerSync. */
   lignesFixes?: LigneDossier[];
+  agendaFixe?: LigneAgenda[];
 };
 
-function AnneauEcheance({ jours }: { jours: number }) {
-  const rayon = 15;
-  const tour = 2 * Math.PI * rayon;
-  const part = partAnneau(jours);
+/** Prochaine échéance ou audience du dossier : la même que sa jauge, avec la même couleur. */
+function EcheanceDossier({ echeances }: { echeances: EtatEcheances<LigneAgenda> }) {
+  if (echeances.etat !== "prochaine") {
+    const texte = {
+      "non-lues": "Échéances non lues",
+      illisible: "Date illisible, à corriger",
+      aucune: "Aucune échéance",
+    }[echeances.etat];
+    return (
+      <span className="shrink-0 text-[length:var(--font-size-meta)] text-graphite" data-testid="dossier-echeance">
+        {fr(texte)}
+      </span>
+    );
+  }
+  const { ligne, jour, jours, urgent } = echeances.prochaine;
   return (
-    <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden data-testid="dossier-anneau" data-jours={jours}>
-      <circle cx="19" cy="19" r={rayon} fill="none" stroke="var(--arc-piste)" strokeWidth="4" />
-      <circle
-        cx="19"
-        cy="19"
-        r={rayon}
-        fill="none"
-        stroke="var(--encre)"
-        strokeWidth="4"
-        strokeLinecap="round"
-        strokeDasharray={`${String(tour * part)} ${String(tour)}`}
-        transform="rotate(-90 19 19)"
-      />
-      <text x="19" y="23" textAnchor="middle" fontSize="12" fontWeight="800" fill="var(--encre)">
-        {String(jours)}
-      </text>
-    </svg>
+    <span
+      className="texte-ecart flex items-center gap-2"
+      data-testid="dossier-echeance"
+      data-urgent={urgent ? "true" : "false"}
+    >
+      <AnneauJours jours={jours} urgent={urgent} testId="dossier-anneau" rayon={15} />
+      <span className="text-[length:var(--font-size-meta)]">
+        <span className="block font-bold">{fr(ligne.titre)}</span>
+        <span className={urgent ? "block" : "block text-graphite"}>
+          {fr(`${libelleDate(ligne, jour)}, ${libelleEcart(jours)}`)}
+        </span>
+      </span>
+    </span>
   );
 }
 
@@ -114,12 +117,11 @@ const FILTRES: { id: FiltreDossier; label: string }[] = [
 
 function versBrut(
   ligne: LigneDossier,
-  echeances: Map<string, { debut: string; titre: string | null }>,
+  echeances: EtatEcheances<LigneAgenda>,
   parties: Map<string, string>,
   derniereInstance?: { juridictionNom: string | null; numeroRg: string | null } | null,
   rgsInstances: string[] = [],
 ): DossierBrut {
-  const echeance = echeances.get(ligne.id);
   return {
     id: ligne.id,
     nom: ligne.nom,
@@ -132,8 +134,7 @@ function versBrut(
     rgsInstances,
     restreint: ligne.restreint === 1,
     creeLe: ligne.cree_le ?? null,
-    echeance: echeance?.debut ?? ligne.echeance_debut ?? null,
-    echeanceTitre: echeance?.titre ?? ligne.echeance_titre ?? null,
+    echeances,
     parties: parties.get(ligne.id) ?? "",
   };
 }
@@ -145,11 +146,12 @@ export function Dossiers({
   instanceUrl,
   horsLigne = false,
   lignesFixes,
+  agendaFixe,
 }: DossiersProps) {
   const [lignesSync, setLignesSync] = useState<LigneDossier[] | null>(null);
-  const [echeances, setEcheances] = useState<Map<string, { debut: string; titre: string | null }>>(
-    () => new Map(),
-  );
+  const [enEchec, setEnEchec] = useState(false);
+  const [tour, setTour] = useState(0);
+  const { lignes: agenda, relire: relireAgenda } = useAgenda({ fixes: agendaFixe });
   const [parties, setParties] = useState<Map<string, string>>(() => new Map());
   const [rolesParties, setRolesParties] = useState<Map<string, { client: string; adversaire: string }>>(
     () => new Map(),
@@ -181,14 +183,11 @@ export function Dossiers({
     const tick = () => {
       void getPowerSyncDatabase()
         .then(async (database) => {
-          const [dossiers, agendas, roles, mails, pieces, registre, factures, instances] =
+          const [dossiers, roles, mails, pieces, registre, factures, instances] =
             await Promise.all([
             database.getAll<LigneDossier>(
               `SELECT id, nom, chemise, reference, type_dossier, etape, juridiction, numero_rg, restreint, cree_le
                FROM dossiers`,
-            ),
-            database.getAll<EcheanceLocale>(
-              "SELECT dossier_id, titre, debut FROM agenda_elements WHERE debut IS NOT NULL",
             ),
             database.getAll<PartieLocale>("SELECT dossier_id, nom, role FROM parties"),
             database.getAll<{
@@ -226,18 +225,10 @@ export function Dossiers({
                       a_rapprocher, texte_origine_juridiction FROM dossier_instances`,
             ),
           ]);
-          return { dossiers, agendas, roles, mails, pieces, registre, factures, instances };
+          return { dossiers, roles, mails, pieces, registre, factures, instances };
         })
-        .then(({ dossiers, agendas, roles, mails, pieces, registre, factures, instances }) => {
+        .then(({ dossiers, roles, mails, pieces, registre, factures, instances }) => {
           if (stop) return;
-          const prochaines = new Map<string, { debut: string; titre: string | null }>();
-          for (const ligne of agendas) {
-            if (!ligne.debut || (composantesAffichees(ligne.debut)?.jour ?? ligne.debut.slice(0, 10)) < jour) continue;
-            const deja = prochaines.get(ligne.dossier_id);
-            if (!deja || ligne.debut < deja.debut) {
-              prochaines.set(ligne.dossier_id, { debut: ligne.debut, titre: ligne.titre });
-            }
-          }
           const noms = new Map<string, string[]>();
           for (const role of roles) {
             const nom = role.nom?.trim() ?? "";
@@ -290,7 +281,7 @@ export function Dossiers({
           const recentsTries = new Map<string, ElementRecent[]>();
           for (const [id, liste] of parDossier) recentsTries.set(id, derniersElements(liste));
           setLignesSync(dossiers);
-          setEcheances(prochaines);
+          setEnEchec(false);
           setParties(texte);
           setRolesParties(cartes);
           setRecents(recentsTries);
@@ -316,7 +307,7 @@ export function Dossiers({
           );
         })
         .catch(() => {
-          if (!stop) setLignesSync([]);
+          if (!stop) setEnEchec(true);
         });
     };
     tick();
@@ -325,7 +316,7 @@ export function Dossiers({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [lignesFixes, jour]);
+  }, [lignesFixes, tour]);
 
   const instancesParDossier = useMemo(() => {
     const parDossier = new Map<string, InstanceLue[]>();
@@ -354,15 +345,22 @@ export function Dossiers({
 
   const vues = useMemo(() => {
     const source = lignesFixes ?? lignesSync ?? [];
+    const parDossier = new Map<string, LigneAgenda[]>();
+    for (const ligne of agenda ?? []) {
+      const liste = parDossier.get(ligne.dossier_id) ?? [];
+      liste.push(ligne);
+      parDossier.set(ligne.dossier_id, liste);
+    }
     return source
       .map((ligne) => {
         const rgs = (instancesParDossier.get(ligne.id) ?? [])
           .map((i) => i.numeroRg)
           .filter((rg): rg is string => rg !== null && rg.trim() !== "");
+        const echeances = etatEcheances(agenda === null ? null : (parDossier.get(ligne.id) ?? []), jour);
         return versBrut(ligne, echeances, parties, dernieresInstances.get(ligne.id), rgs);
       })
-      .map((brut) => vueDossier(brut, jour));
-  }, [lignesFixes, lignesSync, echeances, parties, jour, dernieresInstances, instancesParDossier]);
+      .map(vueDossier);
+  }, [lignesFixes, lignesSync, agenda, parties, jour, dernieresInstances, instancesParDossier]);
 
   const cartesParties = useMemo(() => {
     if (!lignesFixes) return rolesParties;
@@ -396,9 +394,7 @@ export function Dossiers({
         <div>
           <h1 className="ecran-tete__titre">{fr("Dossiers")}</h1>
           <p className="ecran-tete__sous-titre">
-            {fr(
-              `${String(nombres.actifs)} dossiers actifs, ${String(vues.filter((d) => !d.clos && d.jours !== null && d.jours <= 7).length)} échéances cette semaine`,
-            )}
+            {fr(enEchec ? "Dossiers non lus" : resumeListe(vues, agenda !== null))}
           </p>
         </div>
         <p className="ecran-tete__aside">
@@ -445,7 +441,8 @@ export function Dossiers({
                       setRecherche("");
                     }}
                   >
-                    {fr(entree.label)} <span className="filtre__compte">{compte}</span>
+                    {fr(entree.label)}{" "}
+                    {entree.id === "proche" && agenda === null ? null : <span className="filtre__compte">{compte}</span>}
                   </button>
                 );
               })}
@@ -469,7 +466,15 @@ export function Dossiers({
             </label>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto pb-24" data-testid="dossiers-liste">
-            {!lignesFixes && lignesSync === null ? (
+            {agenda === null ? <LectureEnEchec texte="Échéances non lues" onReessayer={relireAgenda} /> : null}
+            {enEchec ? (
+              <LectureEnEchec
+                texte="Dossiers non lus"
+                onReessayer={() => {
+                  setTour((n) => n + 1);
+                }}
+              />
+            ) : (!lignesFixes && lignesSync === null) || agenda === undefined ? (
               <LignesFantomes nombre={6} />
             ) : visibles.length === 0 ? (
               <p className="etat-vide">
@@ -517,21 +522,7 @@ export function Dossiers({
                             <span className="min-w-0 flex-1">
                               <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
                                 <span className="font-bold" data-testid="dossier-nom-ligne">{fr(ligne.nom)}</span>
-                                {ligne.jours !== null && ligne.echeance ? (
-                                  <span className="flex shrink-0 items-center gap-2" data-testid="dossier-echeance">
-                                    <AnneauEcheance jours={ligne.jours} />
-                                    <span className="text-[length:var(--font-size-meta)]">
-                                      <span className="block font-bold">{fr(ligne.echeanceTitre ?? "Échéance")}</span>
-                                      <span className="block text-graphite">
-                                        {fr(`${formatDateCourte(ligne.echeance)}, ${libelleJoursRestants(ligne.jours)}`)}
-                                      </span>
-                                    </span>
-                                  </span>
-                                ) : ligne.clos ? null : (
-                                  <span className="shrink-0 text-[length:var(--font-size-meta)] text-graphite" data-testid="dossier-echeance">
-                                    {fr("Aucune échéance")}
-                                  </span>
-                                )}
+                                {ligne.clos && ligne.echeances.etat === "aucune" ? null : <EcheanceDossier echeances={ligne.echeances} />}
                               </span>
                               <span className="block text-[length:var(--font-size-meta)] text-graphite">
                                 <span data-testid="dossier-libelle-type">
@@ -647,18 +638,15 @@ export function Dossiers({
                       }
                 }
               />
-              {choisi.jours !== null && choisi.echeance ? (
-                <p className="mb-4">
-                  {fr(choisi.echeanceTitre ?? "Échéance")}
-                  {", "}
-                  {formatDateCourte(choisi.echeance)}
-                </p>
-              ) : choisi.clos ? (
+              {choisi.clos ? (
                 <p className="mb-4 text-graphite">
                   {fr("Dossier clos. Les pièces, mails et factures restent consultables.")}
                 </p>
-              ) : (
-                <p className="mb-4 text-graphite">{fr("Aucune échéance")}</p>
+              ) : null}
+              {choisi.clos && choisi.echeances.etat === "aucune" ? null : (
+                <div className="mb-4">
+                  <EcheanceDossier echeances={choisi.echeances} />
+                </div>
               )}
               <h3 className="feuille-sous-titre mb-2">{fr("Procédure")}</h3>
               <ol className="fiche-procedure mb-5" data-testid="dossier-procedure">
@@ -721,7 +709,7 @@ export function Dossiers({
               </div>
             </div>
           ) : (
-            <p className="text-graphite">{fr("Aucun dossier à afficher.")}</p>
+            <p className="text-graphite">{enEchec ? null : fr("Aucun dossier à afficher.")}</p>
           )}
         </aside>
       </Feuille>

@@ -96,6 +96,8 @@ export type RecetteHooks = {
   lireNotifications: () => NotificationEmise[];
   suspendreRappels: () => void;
   decalerOrigineSansRecalcul: (id: string, origine: string) => Promise<void>;
+  /** Fait échouer toute lecture qui nomme cette table ; `null` : tout se lit de nouveau. */
+  echouerLecturesDe: (table: string | null) => Promise<void>;
   /** Coupe le flux PowerSync sans fermer la base (écritures locales → ps_crud). */
   disconnectSync: () => Promise<void>;
   /** Rétablit la synchronisation coupée par `disconnectSync` (même appel que le démarrage de l'app) : la file d'envoi part. */
@@ -281,6 +283,14 @@ export function createRecetteHooks(): RecetteHooks {
         origine,
         id,
       ]);
+    },
+    async echouerLecturesDe(table) {
+      const database = await getPowerSyncDatabase();
+      Reflect.deleteProperty(database, "getAll");
+      if (table === null) return;
+      const lire = database.getAll.bind(database);
+      database.getAll = (sql, params) =>
+        sql.includes(table) ? Promise.reject(new Error("lecture refusée par la recette")) : lire(sql, params);
     },
     async disconnectSync() {
       await arreterPowersync();

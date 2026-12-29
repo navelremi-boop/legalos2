@@ -1,33 +1,19 @@
-import { joursEntre } from "@/dossiers/listeDossiers";
+import { aSurveiller, delaisJournee, estEcheance, estFait, libelleDate, type Surveille } from "@/agenda/aSurveiller";
+import { composantesAffichees } from "@/agenda/fuseauParis";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
 import type { ChemiseId } from "@/lib/chemise";
-import { formatDateCourte, formatDuree } from "@/lib/format";
+import { formatDuree } from "@/lib/format";
+import type { DonneesJournee, LigneJournee } from "@/screens/typesJournee";
 
 export type LigneAssemblee = {
   id: string;
   titre: string;
   meta: string;
   dossier?: { nom: string; chemise: ChemiseId; reference?: string | null };
-  calcule?: boolean;
   classer?: { messageId: string; dossierId: string };
   /** Extrait du message, seulement s'il est renseigné. */
   extrait?: string;
   saisir?: { minutes: number };
-  /** Heure murale, « 9 h 30 ». */
-  heure?: string;
-  /** Jours civils restants. 0 = aujourd'hui. */
-  jours?: number;
-  tache?: boolean;
-};
-
-export type DelaiSource = {
-  id: string;
-  titre: string;
-  origineCalcul: string | null;
-  dossierNom?: string;
-  chemise?: ChemiseId;
-  reference?: string | null;
-  jours?: number | null;
-  dateLibelle?: string;
 };
 
 export type MailSource = {
@@ -74,27 +60,6 @@ export function libelleProchainRendezVous(maintenantMinutes: number, heures: rea
 }
 
 /**
- * Date affichée et nombre de jours d'un même délai. Les deux viennent de la date civile,
- * donc un libellé ne peut pas contredire le compte à rebours (changement de mois, changement d'heure).
- */
-export function delaiAffiche(
-  jourPage: string,
-  dateEcheance: string,
-): { jours: number; libelle: string } | null {
-  const jours = joursEntre(jourPage, dateEcheance);
-  const courte = formatDateCourte(dateEcheance);
-  if (jours === null || courte === "") return null;
-  return { jours, libelle: `échéance le ${courte}` };
-}
-
-/** Écart affiché à droite d'un délai. */
-export function libelleEcart(jours: number): string {
-  if (jours <= 0) return "aujourd'hui";
-  if (jours === 1) return "dans 1 jour";
-  return `dans ${String(jours)} jours`;
-}
-
-/**
  * Part du cercle dessinée : plus le délai est proche, plus l'arc est plein.
  * Plancher 0,1 pour qu'un délai lointain reste visible.
  */
@@ -108,15 +73,57 @@ function dossier(nom?: string, chemise?: ChemiseId, reference?: string | null): 
 }
 
 /** Un délai du moteur porte la mention « Calculé ». L'écart en jours alimente l'anneau. */
-export function ligneDelai(source: DelaiSource): LigneAssemblee {
-  const jours = source.jours === null || source.jours === undefined || source.jours < 0 ? undefined : source.jours;
+export function ligneDelai(
+  { ligne, jour, jours, urgent }: Surveille<LigneAgenda>,
+  dossierDeLaLigne: LigneJournee["dossier"],
+): LigneJournee {
   return {
-    id: source.id,
-    titre: source.titre,
-    meta: source.dateLibelle ?? "",
-    calcule: Boolean(source.origineCalcul),
+    id: ligne.id,
+    titre: ligne.titre,
+    meta: libelleDate(ligne, jour),
+    calcule: Boolean(ligne.origine_calcul),
     jours,
-    dossier: dossier(source.dossierNom, source.chemise, source.reference),
+    urgent,
+    jour,
+    dossier: dossierDeLaLigne,
+  };
+}
+
+/** « Aujourd'hui » et « Délais », depuis l'agenda. Une échéance du jour est un délai, pas une tâche du jour. */
+export function assemblerAgenda(
+  lignes: readonly LigneAgenda[],
+  dossierDe: (dossierId: string) => LigneJournee["dossier"],
+  aujourdhui: string,
+): Pick<DonneesJournee, "audiences" | "delais" | "autresDelais"> {
+  const surveilles = aSurveiller(lignes, aujourdhui);
+  const { affiches, autres } = delaisJournee(surveilles);
+  const urgents = new Set(surveilles.filter(({ urgent }) => urgent).map(({ ligne }) => ligne.id));
+  const audiences = lignes.flatMap((ligne) => {
+    const quand = composantesAffichees(ligne.debut);
+    if (quand?.jour !== aujourdhui || estEcheance(ligne)) return [];
+    const tache = ligne.type_element === "tache";
+    const minutes = quand.heure === null || quand.minute === null ? null : quand.heure * 60 + quand.minute;
+    return [
+      {
+        minutes: minutes ?? -1,
+        ligne: {
+          id: ligne.id,
+          titre: ligne.titre,
+          meta: tache ? "À faire aujourd'hui" : "",
+          heure: tache || minutes === null ? undefined : libelleHeure(Math.floor(minutes / 60), minutes % 60),
+          tache,
+          faite: estFait(ligne),
+          urgent: urgents.has(ligne.id),
+          jour: quand.jour,
+          dossier: dossierDe(ligne.dossier_id),
+        },
+      },
+    ];
+  });
+  return {
+    audiences: audiences.sort((a, b) => a.minutes - b.minutes || a.ligne.id.localeCompare(b.ligne.id)).map(({ ligne }) => ligne),
+    delais: affiches.map((surveille) => ligneDelai(surveille, dossierDe(surveille.ligne.dossier_id))),
+    autresDelais: autres,
   };
 }
 

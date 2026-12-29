@@ -1,19 +1,10 @@
-import { calculerDelaiComplet } from "@/delais/moteur";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
+import { composantesAffichees, estInstant, instantAgenda } from "@/agenda/fuseauParis";
+import { instantsDeSaisie, type SaisieElement } from "@/agenda/saisieElement";
+import { changementDeDate, recalcul, titreApresChangement } from "@/delais/echeanceCalculee";
 import { getPowerSyncDatabase } from "@/sync/database";
-import { instantPourHeureParis } from "@/agenda/fuseauParis";
 
-/** Mur sans fuseau : interprété en Europe/Paris. Un instant déjà qualifié est conservé. */
-export function instantAgenda(valeur: string): string {
-  const texte = valeur.trim();
-  const mur = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})/.exec(texte);
-  const jour = mur?.[1];
-  const heure = mur?.[2];
-  const minute = mur?.[3];
-  if (!jour || !heure || !minute || /[zZ]$|[+-]\d{2}:\d{2}$/.test(texte)) return texte;
-  return instantPourHeureParis(jour, Number(heure), Number(minute));
-}
-
-export type TypeAgenda = "audience" | "rendez_vous" | "tache";
+export type TypeAgenda = "audience" | "rendez_vous" | "tache" | "echeance";
 
 type DossierSync = {
   cabinet_id: string;
@@ -21,20 +12,28 @@ type DossierSync = {
   restreint: number | null;
 };
 
+function exigerInstant(quoi: string, valeur: string): string {
+  if (!estInstant(valeur)) throw new Error(`${quoi} illisible.`);
+  return valeur;
+}
+
 export async function ecrireElementAgenda(saisie: {
   dossierId: string;
   typeElement: TypeAgenda;
   titre: string;
   debut: string;
-  rappelLe?: string;
+  rappelLe?: string | null;
+  note?: string;
   origineCalcul?: string;
   joursCalcul?: number;
   moisCalcul?: number;
   anneesCalcul?: number;
+  augmentationMois?: number;
 }): Promise<string> {
   const titre = saisie.titre.trim();
+  if (titre === "") throw new Error("Titre requis");
   const debut = instantAgenda(saisie.debut);
-  if (titre === "" || debut === "") throw new Error("Titre et début requis");
+  const rappel = saisie.rappelLe ? exigerInstant("Rappel", saisie.rappelLe) : null;
   const database = await getPowerSyncDatabase();
   const dossiers = await database.getAll<DossierSync>(
     "SELECT cabinet_id, visibilite, restreint FROM dossiers WHERE id = ? LIMIT 1",
@@ -45,14 +44,13 @@ export async function ecrireElementAgenda(saisie: {
   const restreint = dossier.restreint === 1 || dossier.visibilite === "restreint" ? 1 : 0;
   const id = crypto.randomUUID();
   const creeLe = new Date().toISOString();
-  const rappel = saisie.rappelLe?.trim() || null;
   await database.writeTransaction(async (tx) => {
     await tx.execute(
       `INSERT INTO agenda_elements (
-        id, cabinet_id, dossier_id, type_element, titre, debut, rappel_le,
-        origine_calcul, jours_calcul, mois_calcul, annees_calcul,
+        id, cabinet_id, dossier_id, type_element, titre, debut, rappel_le, note,
+        origine_calcul, jours_calcul, mois_calcul, annees_calcul, augmentation_mois, debut_manuel,
         revision, visibilite, restreint, cree_le
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`,
       [
         id,
         dossier.cabinet_id,
@@ -61,10 +59,12 @@ export async function ecrireElementAgenda(saisie: {
         titre,
         debut,
         rappel,
+        saisie.note?.trim() || null,
         saisie.origineCalcul ?? null,
         saisie.joursCalcul ?? null,
         saisie.moisCalcul ?? null,
         saisie.anneesCalcul ?? null,
+        saisie.augmentationMois ?? null,
         restreint === 1 ? "restreint" : "public",
         restreint,
         creeLe,
@@ -74,55 +74,60 @@ export async function ecrireElementAgenda(saisie: {
   return id;
 }
 
-export async function recalculerEcheance(id: string, origine: string): Promise<string> {
+type Colonne = "titre" | "debut" | "rappel_le" | "origine_calcul" | "fait_le" | "debut_manuel" | "type_element" | "note";
+
+/** N'écrit que ce qui change : une valeur arrivée entre-temps d'un autre poste n'est pas écrasée par l'ancienne. */
+async function changer(id: string, valeurs: Partial<Record<Colonne, string | number | null>>): Promise<void> {
+  const colonnes = Object.keys(valeurs) as Colonne[];
+  if (colonnes.length === 0) return;
+  if (typeof valeurs.debut === "string") exigerInstant("Date", valeurs.debut);
+  if (typeof valeurs.rappel_le === "string") exigerInstant("Rappel", valeurs.rappel_le);
   const database = await getPowerSyncDatabase();
-  const rows = await database.getAll<{
-    jours_calcul: number | null;
-    mois_calcul: number | null;
-    annees_calcul: number | null;
-  }>(
-    "SELECT jours_calcul, mois_calcul, annees_calcul FROM agenda_elements WHERE id = ? LIMIT 1",
-    [id],
-  );
-  const ligne = rows[0];
-  if (!ligne) throw new Error("Échéance introuvable");
-  const resultat = calculerDelaiComplet({
-    origine,
-    jours: ligne.jours_calcul ?? 0,
-    mois: ligne.mois_calcul ?? 0,
-    annees: ligne.annees_calcul ?? 0,
-    siegeJuridiction: "metropole",
-    lieuPartie: "metropole",
-    typeDelai: { augmentationDistance: "oui" },
-  });
-  const debut = instantPourHeureParis(resultat.echeance, 9, 0);
   await database.writeTransaction(async (tx) => {
-    await tx.execute(
-      "UPDATE agenda_elements SET origine_calcul = ?, debut = ? WHERE id = ?",
-      [origine, debut, id],
-    );
+    await tx.execute(`UPDATE agenda_elements SET ${colonnes.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, [
+      ...colonnes.map((c) => valeurs[c] ?? null),
+      id,
+    ]);
   });
-  return resultat.echeance;
 }
 
-/** Titre, début et rappel : colonnes que la synchronisation accepte de renvoyer. */
-export async function modifierElementAgenda(saisie: {
-  id: string;
-  titre: string;
-  debut: string;
-  rappelLe?: string;
-}): Promise<void> {
+function differences(ligne: LigneAgenda, valeurs: Partial<Record<Colonne, string | number | null>>) {
+  return Object.fromEntries(Object.entries(valeurs).filter(([colonne, valeur]) => ligne[colonne as Colonne] !== valeur));
+}
+
+/** Rend le jour de l'élément modifié. */
+export async function modifierElementAgenda(ligne: LigneAgenda, saisie: SaisieElement): Promise<string> {
+  const { debut, rappelLe } = instantsDeSaisie(saisie, ligne);
   const titre = saisie.titre.trim();
-  const debut = instantAgenda(saisie.debut);
-  if (titre === "" || debut === "") throw new Error("Titre et début requis");
-  const database = await getPowerSyncDatabase();
-  const rappel = saisie.rappelLe?.trim() || null;
-  await database.writeTransaction(async (tx) => {
-    await tx.execute(
-      "UPDATE agenda_elements SET titre = ?, debut = ?, rappel_le = ? WHERE id = ?",
-      [titre, debut, rappel, saisie.id],
-    );
-  });
+  if (titre === "") throw new Error("Titre requis");
+  const changeDeJour = composantesAffichees(ligne.debut)?.jour !== saisie.jour;
+  await changer(
+    ligne.id,
+    differences(ligne, {
+      titre: changeDeJour && titre === ligne.titre ? titreApresChangement(titre, saisie.jour) : titre,
+      debut,
+      rappel_le: rappelLe,
+      note: saisie.note.trim() || null,
+      ...(ligne.origine_calcul ? { debut_manuel: changementDeDate(ligne, saisie.jour).debutManuel } : {}),
+    }),
+  );
+  return saisie.jour;
+}
+
+/** Rend le jour de l'échéance recalculée. */
+export async function recalculerEcheance(ligne: LigneAgenda, origine: string, augmentation: number): Promise<string> {
+  const valeurs = recalcul(ligne, origine, augmentation);
+  await changer(ligne.id, differences(ligne, valeurs));
+  return composantesAffichees(valeurs.debut)?.jour ?? "";
+}
+
+export async function marquerFait(id: string, fait: boolean): Promise<void> {
+  await changer(id, { fait_le: fait ? new Date().toISOString() : null });
+}
+
+export async function convertirEnEcheance(id: string, note: string): Promise<void> {
+  const texte = note.trim();
+  await changer(id, { type_element: "echeance", ...(texte === "" ? {} : { note: texte }) });
 }
 
 export async function retirerEcheance(id: string): Promise<void> {

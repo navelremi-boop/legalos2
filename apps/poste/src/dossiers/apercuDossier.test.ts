@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import {
   derniersElements,
   etapesProcedure,
-  libelleJoursRestants,
   nomsParties,
   nonLusParDossier,
   resumeFacturation,
@@ -39,9 +38,7 @@ describe("aperçu d'un dossier", () => {
     );
   });
 
-  it("compte les mails non lus d'un dossier, au singulier pour un jour", () => {
-    assert.equal(libelleJoursRestants(1), "1 jour");
-    assert.equal(libelleJoursRestants(9), "9 jours");
+  it("compte les mails non lus d'un dossier", () => {
     const comptes = nonLusParDossier([
       { dossier_id: "a", lu: 0 },
       { dossier_id: "a", lu: 1 },

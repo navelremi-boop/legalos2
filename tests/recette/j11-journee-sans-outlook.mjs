@@ -455,7 +455,7 @@ async function main() {
     // Le cabinet de démonstration porte des rappels d'agenda échus (laissés par d'autres recettes) : le poste les signale au
     // lancement, par le même canal. On les écarte (leur corps est un type d'élément d'agenda) ; tout le reste compte.
     const notifications = async () =>
-      (await js(`window.__legalosRecette.lireNotifications()`)).filter((n) => !["audience", "rendez_vous", "tache"].includes(n.corps));
+      (await js(`window.__legalosRecette.lireNotifications()`)).filter((n) => !/^(?:Audience|Rendez-vous|Tâche|Échéance), /u.test(n.corps));
     /** Nombre de mails annoncés : « Nouveau mail » vaut un, « N nouveaux mails » vaut N. */
     const mailsNotifies = (liste) =>
       liste.reduce((n, notif) => {
@@ -930,7 +930,10 @@ async function main() {
 
     // ===== 9b. L'écran Agenda reflète les invitations (demande, mise à jour, annulation), pour leur seul titulaire =====
     // Les jours sont calculés à partir d'aujourd'hui (Paris) : l'écran Agenda suit l'horloge, la recette aussi.
-    const jourUn = decalerJour(murDans(new Date(), "Europe/Paris").jour, 3);
+    // Trois jours de semaine de suite : la vue Semaine ne montre un samedi ou un dimanche que s'il est occupé.
+    const enSemaine = (jour) => ![0, 6].includes(new Date(`${jour}T12:00:00Z`).getUTCDay());
+    let jourUn = decalerJour(murDans(new Date(), "Europe/Paris").jour, 3);
+    while (![-1, 0, 1].every((n) => enSemaine(decalerJour(jourUn, n)))) jourUn = decalerJour(jourUn, 1);
     const jourDeux = decalerJour(jourUn, 1);
     const veille = decalerJour(jourUn, -1);
     const uidAg = `jso-ag-${marque}@etude.example`;

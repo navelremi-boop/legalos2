@@ -63,13 +63,6 @@ export function texteEncaisses(centimes: number | null | undefined): string {
   return `${formatMontant(centimes)} encaissés`;
 }
 
-/** « 1 jour » au singulier, « aujourd'hui » quand l'échéance est le jour même. */
-export function libelleJoursRestants(jours: number): string {
-  if (jours <= 0) return "aujourd'hui";
-  if (jours === 1) return "1 jour";
-  return `${String(jours)} jours`;
-}
-
 /** Client et adversaire, mêmes rôles que la fiche du dossier ouvert. */
 export function nomsParties(
   parties: readonly { role: string | null; nom: string | null }[],

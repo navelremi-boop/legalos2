@@ -22,6 +22,11 @@ export function decalerJour(jour: string, n: number): string {
   return versJour(date);
 }
 
+/** Écart en jours civils ; négatif si `jour` est avant `depart`. */
+export function joursEntre(depart: string, jour: string): number {
+  return Math.round((enUtc(jour).getTime() - enUtc(depart).getTime()) / 86_400_000);
+}
+
 /**
  * Lundi à vendredi, plus le samedi ou le dimanche s'il porte déjà un élément.
  * `semaine` va du lundi au dimanche.

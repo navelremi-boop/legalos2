@@ -1,13 +1,61 @@
-import { delaiAffiche } from "@/screens/assemblerJournee";
 import { decalerJour } from "@/agenda/navigationAgenda";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
+import { assemblerAgenda } from "@/screens/assemblerJournee";
 import { htTempsCentimes } from "@/facturation/ecrireTemps";
-import type { DonneesJournee } from "@/screens/typesJournee";
+import type { DonneesJournee, LigneJournee } from "@/screens/typesJournee";
 
 /** Taux du jeu de la galerie (en centimes par heure) : il ne sert qu'aux captures, jamais à une saisie réelle. */
 const TAUX_GALERIE_CENTIMES = 6_000;
 
 const JOUR_PAGE_GALERIE = "2026-10-28";
-const APPEL_GALERIE = delaiAffiche(JOUR_PAGE_GALERIE, decalerJour(JOUR_PAGE_GALERIE, 2));
+const DOSSIERS_GALERIE: Record<string, NonNullable<LigneJournee["dossier"]>> = {
+  ferrand: { nom: "Ferrand Métal", chemise: "kraft", reference: "2026-042" },
+  martin: { nom: "Martin c/ Assurances Loire", chemise: "bleu-classeur", reference: "2026-031" },
+  lilas: { nom: "SCI des Lilas", chemise: "vert-amande", reference: "2026-038" },
+};
+
+/** Élément d'agenda fictif, tel que la base locale le rendrait. */
+export function elementFictif(
+  element: Pick<LigneAgenda, "id" | "dossier_id" | "type_element" | "titre" | "debut"> & Partial<LigneAgenda>,
+): LigneAgenda {
+  return {
+    rappel_le: null,
+    note: null,
+    origine_calcul: null,
+    jours_calcul: null,
+    mois_calcul: null,
+    annees_calcul: null,
+    augmentation_mois: null,
+    debut_manuel: 0,
+    fait_le: null,
+    cree_le: null,
+    ...element,
+  };
+}
+
+const DELAIS_GALERIE = assemblerAgenda(
+  [
+    elementFictif({
+      id: "del-1",
+      dossier_id: "ferrand",
+      type_element: "echeance",
+      titre: "Conclusions en réplique",
+      debut: `${decalerJour(JOUR_PAGE_GALERIE, 5)}T09:00`,
+      origine_calcul: "2026-10-02",
+      mois_calcul: 1,
+      augmentation_mois: 0,
+    }),
+    elementFictif({
+      id: "del-2",
+      dossier_id: "martin",
+      type_element: "echeance",
+      titre: "Appel incident",
+      debut: `${decalerJour(JOUR_PAGE_GALERIE, 2)}T09:00`,
+    }),
+  ],
+  (id) => DOSSIERS_GALERIE[id],
+  JOUR_PAGE_GALERIE,
+);
 
 /** Jeu fictif pour DEV / galerie / captures B9 (§ 7.6). */
 export const JOURNEE_DEMO: DonneesJournee = {
@@ -35,25 +83,8 @@ export const JOURNEE_DEMO: DonneesJournee = {
       dossier: { nom: "Ferrand Métal", chemise: "kraft", reference: "2026-042" },
     },
   ],
-  delais: [
-    {
-      id: "del-1",
-      titre: "Conclusions en réplique",
-      meta: "",
-      jours: 5,
-      calcule: true,
-      dossier: { nom: "Ferrand Métal", chemise: "kraft", reference: "2026-042" },
-      urgent: false,
-    },
-    {
-      id: "del-2",
-      titre: "Appel incident",
-      meta: APPEL_GALERIE?.libelle ?? "",
-      jours: APPEL_GALERIE?.jours,
-      dossier: { nom: "Martin c/ Assurances Loire", chemise: "bleu-classeur", reference: "2026-031" },
-      urgent: true,
-    },
-  ],
+  delais: DELAIS_GALERIE.delais,
+  autresDelais: DELAIS_GALERIE.autresDelais,
   mails: [
     {
       id: "mail-1",

@@ -41,20 +41,22 @@ export function jourParis(instant: Date): string {
   return muralParis(instant).jour;
 }
 
-/**
- * Jour civil à Paris d'un instant stocké en texte (« 2026-10-02 09:12:00+00 », « 2026-10-02T07:12:00Z »,
- * ou une simple date, rendue telle quelle). Null si le texte n'est pas une date.
- */
-export function jourParisDeTexte(instant: string | null | undefined): string | null {
-  const texte = instant?.trim() ?? "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(texte)) return texte;
-  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?$/.exec(texte);
+/** Heure murale à Paris d'un instant stocké en texte (« 2026-10-02 09:12:00+00 », « 2026-10-02T07:12:00Z »). */
+export function muralParisDeTexte(instant: string): ReturnType<typeof muralParis> | null {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)?$/i.exec(instant.trim());
   if (m === null) return null;
   let decalage = m[3] ?? "Z";
   if (/^[+-]\d{2}$/.test(decalage)) decalage = `${decalage}:00`;
   else if (/^[+-]\d{4}$/.test(decalage)) decalage = `${decalage.slice(0, 3)}:${decalage.slice(3)}`;
   const date = new Date(`${m[1] ?? ""}T${m[2] ?? ""}${decalage}`);
-  return Number.isNaN(date.getTime()) ? null : jourParis(date);
+  return Number.isNaN(date.getTime()) ? null : muralParis(date);
+}
+
+/** Jour civil à Paris d'un instant stocké en texte, ou d'une simple date, rendue telle quelle. Null si le texte n'est pas une date. */
+export function jourParisDeTexte(instant: string | null | undefined): string | null {
+  const texte = instant?.trim() ?? "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texte)) return texte;
+  return muralParisDeTexte(texte)?.jour ?? null;
 }
 
 /** Date civile du jour (AAAA-MM-JJ) à Paris. */

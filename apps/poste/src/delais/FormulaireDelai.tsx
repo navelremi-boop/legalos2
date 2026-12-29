@@ -3,10 +3,13 @@ import type { SubmitEvent } from "react";
 import {
   BIBLIOTHEQUE_DELAIS,
   calculerDelaiComplet,
+  dateOrigineNotification,
   type LieuPartie,
+  type RolePartie,
   type SiegeJuridiction,
 } from "@/delais/moteur";
 import { ecrireElementAgenda } from "@/agenda/ecrireAgenda";
+import { titreEcheance } from "@/delais/echeanceCalculee";
 import { formatDateLongue } from "@/lib/format";
 import { fr } from "@/lib/fr";
 
@@ -23,7 +26,7 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
   const [erreur, setErreur] = useState("");
   const [inscrit, setInscrit] = useState("");
   const [origineRetenue, setOrigineRetenue] = useState("");
-  const [dureeRetenue, setDureeRetenue] = useState({ jours: 0, mois: 0, annees: 0 });
+  const [dureeRetenue, setDureeRetenue] = useState({ jours: 0, mois: 0, annees: 0, augmentation: 0 });
   const [typeId, setTypeId] = useState<TypeId>("libre");
   const [siege, setSiege] = useState<SiegeJuridiction>("metropole");
   const [lieu, setLieu] = useState<LieuPartie>("metropole");
@@ -50,7 +53,7 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
     const dateExpedition = champ(form, "dateExpedition");
     const dateRemise = champ(form, "dateRemise");
     const roleBrut = champ(form, "rolePartie");
-    const rolePartie =
+    const rolePartie: RolePartie | undefined =
       roleBrut === "expediteur" || roleBrut === "destinataire" ? roleBrut : undefined;
     const joursSaisis = Number(champ(form, "jours") || "0");
     const moisSaisis = Number(champ(form, "mois") || "0");
@@ -60,8 +63,14 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
     const annees =
       typeId === "libre" ? (Number.isFinite(anneesSaisis) ? anneesSaisis : 0) : preset.annees;
     try {
-      const resultat = calculerDelaiComplet({
+      const dates = {
         origine,
+        dateExpedition: dateExpedition !== "" ? dateExpedition : undefined,
+        dateRemise: dateRemise !== "" ? dateRemise : undefined,
+        rolePartie,
+      };
+      const resultat = calculerDelaiComplet({
+        ...dates,
         jours,
         mois,
         annees,
@@ -72,13 +81,11 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
         typeDelai: {
           augmentationDistance: preset.augmentationDistance,
         },
-        dateExpedition: dateExpedition !== "" ? dateExpedition : undefined,
-        dateRemise: dateRemise !== "" ? dateRemise : undefined,
-        rolePartie,
       });
       setEcheance(resultat.echeance);
-      setOrigineRetenue(origine);
-      setDureeRetenue({ jours, mois, annees });
+      // Celle dont part le calcul (art. 647-1 : expédition ou remise), pour que le recalcul redonne la même date.
+      setOrigineRetenue(dateOrigineNotification(dates));
+      setDureeRetenue({ jours, mois, annees, augmentation: resultat.moisAugmentation });
       if (resultat.moisAugmentation > 0) {
         setAugmentation(
           fr(`+ ${String(resultat.moisAugmentation)} mois (${resultat.sourceAugmentation})`),
@@ -314,13 +321,14 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
           onClick={() => {
             void ecrireElementAgenda({
               dossierId,
-              typeElement: "tache",
-              titre: `Échéance du ${formatDateLongue(echeance)}`,
+              typeElement: "echeance",
+              titre: titreEcheance(echeance),
               debut: `${echeance}T09:00`,
               origineCalcul: origineRetenue,
               joursCalcul: dureeRetenue.jours,
               moisCalcul: dureeRetenue.mois,
               anneesCalcul: dureeRetenue.annees,
+              augmentationMois: dureeRetenue.augmentation,
             })
               .then(() => {
                 setInscrit(echeance);

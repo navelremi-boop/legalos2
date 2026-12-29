@@ -6,6 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
+import { cliquer } from "./lib/cliquer.mjs";
 import { creerSession, sleep, sqliteLocal } from "./lib/poste-session.mjs";
 
 const session = creerSession("agenda-tauri");
@@ -97,40 +98,69 @@ try {
   });
   await session.ouvrirDossier(a.send, dossierPublic);
 
-  async function ajouter(type, titre, debut, rappel) {
-    await session.evaluate(
-      a.send,
-      `([...document.querySelectorAll("button")].find((b) => /^Agenda$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    const debutNav = Date.now();
-    while (Date.now() - debutNav < 15_000) {
-      if (await session.evaluate(a.send, `Boolean(document.getElementById("agenda-titre"))`)) break;
+  const clic = (selecteur, options) => cliquer(a.send, selecteur, options);
+  const present = (selecteur) => session.evaluate(a.send, `document.querySelector(${JSON.stringify(selecteur)}) !== null`);
+  async function attendre(description, condition, delaiMs = 20_000) {
+    const debut = Date.now();
+    while (Date.now() - debut < delaiMs) {
+      const lu = await condition();
+      if (lu) return lu;
       await sleep(200);
     }
+    return fail(description);
+  }
+
+  /** `mur` : « AAAA-MM-JJTHH:MM », à Paris. `rappel` : minutes avant l'élément. */
+  async function ajouter(type, titre, mur, rappel) {
+    await clic("[data-testid=nav-agenda]");
+    await clic("[data-testid=agenda-creer]");
     await session.setField(a.send, "agenda-type", type);
     await session.setField(a.send, "agenda-dossier", dossierPublic);
     await session.setField(a.send, "agenda-titre", titre);
-    await session.setField(a.send, "agenda-debut", debut);
+    await session.setField(a.send, "agenda-date", mur.slice(0, 10));
+    await session.setField(a.send, "agenda-heure", mur.slice(11, 16));
     await session.setField(a.send, "agenda-rappel", rappel);
-    await session.evaluate(a.send, `document.getElementById("agenda-titre")?.closest("form")?.requestSubmit()`);
-    await sleep(400);
+    await clic("[data-testid=agenda-ajouter]");
+    await attendre(`« ${titre} » : fiche affichée après l'inscription`, async () => (await session.texte(a.send, "agenda-fiche")).includes(titre));
   }
-  const passe = "2020-01-01T08:00:00.000Z";
-  await ajouter("audience", `Audience ${session.marque}`, "2026-12-01T09:00:00.000Z", passe);
-  await ajouter("rendez_vous", `Rendez-vous ${session.marque}`, "2026-12-02T10:00:00.000Z", passe);
-  await ajouter("tache", `Tâche ${session.marque}`, "2026-12-03T11:00:00.000Z", passe);
 
-  const debutListe = Date.now();
-  let liste = "";
-  while (Date.now() - debutListe < 20_000) {
-    liste = await session.texte(a.send, "agenda-liste");
-    if (liste.includes(`Audience ${session.marque}`) && liste.includes(`Rendez-vous ${session.marque}`) && liste.includes(`Tâche ${session.marque}`)) {
-      break;
+  /** Agenda au jour voulu, par le petit calendrier. */
+  async function allerAuJour(jour) {
+    await clic("[data-testid=nav-agenda]");
+    await clic("[data-testid=agenda-vue-jour]");
+    for (let i = 0; i < 24 && !(await present(`[data-testid=agenda-mini-jour][data-dans-mois=true][data-jour="${jour}"]`)); i += 1) {
+      const affiche = await session.evaluate(a.send, `document.querySelector("[data-testid=agenda-mini-jour][data-dans-mois=true]").dataset.jour`);
+      await clic(`[data-testid=agenda-mini-${jour < affiche ? "precedent" : "suivant"}]`);
     }
-    await sleep(300);
+    await clic(`[data-testid=agenda-mini-jour][data-jour="${jour}"]`);
+    await attendre(`journée du ${jour}`, () => present(`[data-testid=agenda-jour][data-jour="${jour}"]`));
   }
-  if (!liste.includes("audience") || !liste.includes("rendez_vous") || !liste.includes("tache")) {
-    fail(`liste agenda incomplète (${liste.slice(0, 180)})`);
+
+  // Dans deux jours, rappel une semaine avant : échu dès l'inscription, et l'élément est encore à venir.
+  const jourPrevu = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(Date.now() + 2 * 86_400_000));
+  const prevus = [
+    ["audience", `Audience ${session.marque}`, `${jourPrevu}T10:00`, "Audience"],
+    ["rendez_vous", `Rendez-vous ${session.marque}`, `${jourPrevu}T11:00`, "Rendez-vous"],
+    ["tache", `Tâche ${session.marque}`, `${jourPrevu}T12:00`, "Tâche"],
+  ];
+  for (const [type, titre, mur] of prevus) await ajouter(type, titre, mur, "10080");
+  for (const [, titre, mur, libelle] of prevus) {
+    await allerAuJour(mur.slice(0, 10));
+    await attendre(`« ${titre} » absent de sa journée`, () =>
+      session.evaluate(a.send, `[...document.querySelectorAll("[data-testid=agenda-element]")].some((e) => e.textContent.includes(${JSON.stringify(titre)}))`),
+    );
+    const id = await session.evaluate(
+      a.send,
+      `[...document.querySelectorAll("[data-testid=agenda-element]")].find((e) => e.textContent.includes(${JSON.stringify(titre)})).dataset.id`,
+    );
+    await clic(`[data-testid=agenda-element][data-id="${id}"]`);
+    const fiche = await attendre(`fiche de « ${titre} »`, async () => {
+      const lue = await session.texte(a.send, "agenda-fiche");
+      return lue.includes(titre) && lue;
+    });
+    if (!fiche.startsWith(libelle) || !/1 semaine avant/u.test(fiche.replace(/[\s\u00a0\u202f]+/gu, " "))) {
+      fail(`fiche incomplète (${fiche.slice(0, 180)})`);
+    }
   }
   ok("audiences, rendez-vous et tâches inscrits avec rappel");
 
@@ -197,7 +227,8 @@ try {
   if (/\d{4}-\d{2}-\d{2}/.test(visibleInscrit)) fail(`date ISO affichée après inscription (${visibleInscrit})`);
   ok(`échéance ${echeance} inscrite à l'agenda`);
 
-  await ajouter("rendez_vous", `Hiver ${session.marque}`, "2026-10-27T09:30", "2026-10-26T08:00");
+  await session.fermerPanneau(a.send);
+  await ajouter("rendez_vous", `Hiver ${session.marque}`, "2026-10-27T09:30", "1440");
   const hiver = await session.evaluate(
     a.send,
     `(async () => {
@@ -213,14 +244,8 @@ try {
   }
   ok("rendez-vous du 27/10/2026 conservé à 9 h 30 Europe/Paris");
 
-  await session.evaluate(
-    a.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Agenda$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  const debutId = Date.now();
-  let idEcheance = "";
-  while (Date.now() - debutId < 20_000) {
-    idEcheance = await session.evaluate(
+  const idEcheance = await attendre("échéance absente de l'agenda local", () =>
+    session.evaluate(
       a.send,
       `(async () => {
         const rows = await window.__legalosRecette.lireSqlite(
@@ -229,27 +254,15 @@ try {
         );
         return rows?.[0]?.id ?? "";
       })()`,
-    );
-    const present = idEcheance
-      ? await session.evaluate(
-          a.send,
-          `Boolean(document.getElementById(${JSON.stringify(`echeance-origine-${idEcheance}`)}))`,
-        )
-      : false;
-    if (present) break;
-    await sleep(300);
-  }
-  if (!idEcheance) fail("échéance absente de l'agenda local");
-  const origineVisible = await session.evaluate(
-    a.send,
-    `Boolean(document.getElementById(${JSON.stringify(`echeance-origine-${idEcheance}`)}))`,
+    ),
   );
-  if (!origineVisible) fail("origine de l'échéance absente de l'écran");
-  await session.setField(a.send, `echeance-origine-${idEcheance}`, "2026-02-06");
-  await session.evaluate(
-    a.send,
-    `document.getElementById(${JSON.stringify(`echeance-origine-${idEcheance}`)})?.parentElement?.querySelector("[data-testid=echeance-recalculer]")?.click()`,
-  );
+  await allerAuJour(echeance);
+  await clic(`[data-testid=agenda-element][data-id="${idEcheance}"]`);
+  await clic("[data-testid=echeance-recalculer]");
+  const origineAffichee = await session.evaluate(a.send, `document.getElementById("echeance-origine")?.value ?? ""`);
+  if (origineAffichee !== "2026-01-06") fail(`origine de l'échéance absente de la fiche (${origineAffichee})`);
+  await session.setField(a.send, "echeance-origine", "2026-02-06");
+  await clic("[data-testid=echeance-recalcul-valider]");
   const debutRecalc = Date.now();
   let recalculee = false;
   while (Date.now() - debutRecalc < 15_000) {
@@ -291,18 +304,15 @@ try {
   if (!perimee) fail("essai négatif muet : origine changée sans signal de péremption");
   ok("échéance périmée signalée");
 
-  const avantSuppr = await session.texte(a.send, "agenda-liste");
-  await session.evaluate(
+  await clic("[data-testid=agenda-fiche-supprimer]");
+  await sleep(1_000);
+  const encoreLa = await session.evaluate(
     a.send,
-    `document.getElementById(${JSON.stringify(`echeance-origine-${idEcheance}`)})?.parentElement?.querySelector("[data-testid=echeance-supprimer]")?.click()`,
+    `window.__legalosRecette.lireSqlite("SELECT COUNT(*) AS n FROM agenda_elements WHERE id = ?", [${JSON.stringify(idEcheance)}]).then((r) => Number(r[0].n))`,
   );
-  await sleep(400);
-  const apresUnClic = await session.texte(a.send, "agenda-liste");
-  if (!apresUnClic.includes(`Échéance ${echeance}`) && !apresUnClic.includes("Échéance")) {
-    fail("suppression sans confirmation");
-  }
-  if (avantSuppr.length > 0 && apresUnClic.length === 0) fail("liste vidée sans confirmation");
-  await session.evaluate(a.send, `document.querySelector("[data-testid=echeance-confirmer]")?.click()`);
+  if (encoreLa !== 1) fail("suppression sans confirmation");
+  if (!(await session.texte(a.send, "agenda-suppression")).includes("délai légal")) fail("la confirmation ne dit pas ce que la suppression laisse");
+  await clic("[data-testid=agenda-supprimer-confirmer]");
   const debutTrace = Date.now();
   let retiree = false;
   while (Date.now() - debutTrace < 40_000) {
@@ -337,15 +347,11 @@ try {
   if (!trace.startsWith("qui|")) fail(`trace de suppression absente (${trace})`);
   ok("trace de suppression consultable");
 
-  const debutFutur = new Date(Date.now() + 2 * 86_400_000);
-  const rappelFutur = new Date(Date.now() + 86_400_000);
-  const champLocal = (d) => d.toISOString().slice(0, 16);
-  await ajouter(
-    "tache",
-    `Rappel fermé ${session.marque}`,
-    champLocal(debutFutur),
-    champLocal(rappelFutur),
-  );
+  // Dans deux jours, à la même heure de Paris, rappel un jour avant : encore à venir.
+  const dansDeuxJours = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" })
+    .format(new Date(Date.now() + 2 * 86_400_000))
+    .replace(" ", "T");
+  await ajouter("tache", `Rappel fermé ${session.marque}`, dansDeuxJours, "1440");
   const debutRappel = Date.now();
   let idRappel = "";
   let revisionRappel = "";

@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { Annonce } from "@/coque/Annonce";
-import type { CSSProperties, SubmitEvent } from "react";
+import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import type { CSSProperties } from "react";
 import {
-  ecrireElementAgenda,
-  modifierElementAgenda,
-  recalculerEcheance,
-  retirerEcheance,
-  type TypeAgenda,
-} from "@/agenda/ecrireAgenda";
-import { BarreActions } from "@/coque/BarreActions";
-import { Feuille } from "@/coque/Feuille";
-import { PanneauLateral } from "@/coque/PanneauLateral";
-import { ChoixDossier } from "@/dossiers/ChoixDossier";
-import { lireDossiersChoix } from "@/dossiers/lireDossiersChoix";
-import type { DossierChoix } from "@/dossiers/rechercheDossier";
+  aSurveiller,
+  datesIllisibles,
+  estEcheance,
+  estFait,
+  libelleAutres,
+  libelleEcart,
+  libelleListe,
+} from "@/agenda/aSurveiller";
+import { DatesIllisibles } from "@/agenda/DatesIllisibles";
 import { lireInvitations } from "@/agenda/donneesInvitations";
+import { ecrireElementAgenda } from "@/agenda/ecrireAgenda";
+import { FicheElement } from "@/agenda/FicheElement";
+import { FormulaireElement } from "@/agenda/FormulaireElement";
 import { composantesAffichees } from "@/agenda/fuseauParis";
 import {
   elementsInvitations,
@@ -22,15 +22,18 @@ import {
   presenterInvitationAgenda,
   type ElementInvitation,
 } from "@/agenda/invitationsAgenda";
+import { phraseConflit } from "@/agenda/libellesAgenda";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
 import {
   categorieAgenda,
   CATEGORIES_AGENDA,
+  dansLaGrille,
   GRILLE_DEBUT,
   GRILLE_FIN,
   HAUTEUR_HEURE,
+  joursOccupes,
   placerSimultanes,
   positionGrille,
-  prochainesEcheances,
   sousTitrePeriode,
   type CategorieAgenda,
 } from "@/agenda/dispositionAgenda";
@@ -43,66 +46,23 @@ import {
   libelleMois,
   semaineDe,
 } from "@/agenda/navigationAgenda";
+import { instantsDeSaisie, saisieNouvelle } from "@/agenda/saisieElement";
+import { useAgenda } from "@/agenda/useAgenda";
+import { VueEcheances } from "@/agenda/VueEcheances";
+import { Annonce } from "@/coque/Annonce";
+import { BarreActions } from "@/coque/BarreActions";
+import { Feuille } from "@/coque/Feuille";
+import { LectureEnEchec } from "@/coque/LectureEnEchec";
+import { PanneauLateral } from "@/coque/PanneauLateral";
 import { FormulaireDelai } from "@/delais/FormulaireDelai";
-import { calculerDelaiComplet } from "@/delais/moteur";
+import { lireDossiersChoix } from "@/dossiers/lireDossiersChoix";
+import type { DossierChoix } from "@/dossiers/rechercheDossier";
 import { isChemiseId } from "@/lib/chemise";
-import { formatDateCourte, formatDateLongue, formatHeureMur } from "@/lib/format";
+import { formatDateCourte, formatDateLongue, formatHeureMur, formatJourColonne } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis, minutesMaintenantParis } from "@/lib/jourParis";
-import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import type { InvitationLocale } from "@/messagerie/typesMails";
 import { getPowerSyncDatabase } from "@/sync/database";
-
-type Ligne = {
-  id: string;
-  dossier_id: string;
-  type_element: string;
-  titre: string;
-  debut: string;
-  rappel_le: string | null;
-  /** Galerie seulement : le nom n'est pas une colonne de l'élément. */
-  dossier_nom?: string | null;
-  dossier_reference?: string | null;
-  dossier_chemise?: string | null;
-  origine_calcul: string | null;
-  jours_calcul: number | null;
-  mois_calcul: number | null;
-  annees_calcul: number | null;
-};
-
-function echeanceAttendue(ligne: Ligne): string | null {
-  if (!ligne.origine_calcul) return null;
-  try {
-    return calculerDelaiComplet({
-      origine: ligne.origine_calcul,
-      jours: ligne.jours_calcul ?? 0,
-      mois: ligne.mois_calcul ?? 0,
-      annees: ligne.annees_calcul ?? 0,
-      siegeJuridiction: "metropole",
-      lieuPartie: "metropole",
-      typeDelai: { augmentationDistance: "oui" },
-    }).echeance;
-  } catch {
-    return null;
-  }
-}
-
-const TYPES: TypeAgenda[] = ["audience", "rendez_vous", "tache"];
-
-function libelleRappel(rappel: string | null): string | null {
-  if (!rappel || rappel.trim() === "") return null;
-  const mur = composantesAffichees(rappel);
-  if (!mur) return rappel.trim();
-  const heure = mur.heure !== null && mur.minute !== null ? ` ${formatHeureMur(mur.heure, mur.minute)}` : "";
-  return `${formatDateLongue(mur.jour)}${heure}`;
-}
-
-function libelleQuand(debut: string): string {
-  const mur = composantesAffichees(debut);
-  if (!mur) return "";
-  const heure = mur.heure !== null && mur.minute !== null ? ` ${formatHeureMur(mur.heure, mur.minute)}` : "";
-  return `${formatDateLongue(mur.jour)}${heure}`;
-}
 
 /** Heure courante sur la colonne du jour, remise à jour chaque minute. */
 function TraitMaintenant() {
@@ -194,69 +154,74 @@ function BlocInvitation({
   );
 }
 
-function champ(form: FormData, nom: string): string {
-  const valeur = form.get(nom);
-  return typeof valeur === "string" ? valeur.trim() : "";
-}
-
-const LIBELLES_TYPE: Record<string, string> = {
-  audience: "Audience",
+const LIBELLES_FILTRE: Record<CategorieAgenda, string> = {
+  audience: "Audiences",
   rendez_vous: "Rendez-vous",
-  tache: "Tâche",
+  tache: "Tâches",
   echeance: "Échéances",
 };
 
 const DUREE_AFFICHEE_MINUTES = 60;
 
-const DELAIS_RAPPEL = [
-  { id: "0", libelle: "Au moment de l'élément" },
-  { id: "15", libelle: "15 minutes avant" },
-  { id: "60", libelle: "1 heure avant" },
-  { id: "1440", libelle: "1 jour avant" },
-  { id: "10080", libelle: "1 semaine avant" },
+type Dossier = { nom: string; reference: string | null; chemise: string | null };
+type Vue = "jour" | "semaine" | "echeances";
+
+/** Ce que l'écran montre en s'ouvrant : un élément (`jour` à `null` : date illisible), ou la liste des échéances. */
+export type OuvertureAgenda = { id: string; jour: string | null } | "echeances";
+
+const VUES: { id: Vue; libelle: string }[] = [
+  { id: "jour", libelle: "Jour" },
+  { id: "semaine", libelle: "Semaine" },
+  { id: "echeances", libelle: "Échéances" },
 ];
+const PROCHAINES_AFFICHEES = 5;
 
 type EcranAgendaProps = {
+  ouverture?: OuvertureAgenda | null;
   onSaisirTemps?: () => void;
   /** Ouvre l'écran Mails sur le message dont l'en-tête Message-ID est donné (lien « Ouvrir le mail » d'une invitation). */
   onOuvrirMail?: (messageId: string) => void;
   onOuvrirDossier?: (id: string, nom: string, chemise: string, reference?: string | null) => void;
   /** Galerie : pas de PowerSync. */
-  lignesFixes?: Ligne[];
+  lignesFixes?: LigneAgenda[];
+  dossiersFixes?: ReadonlyMap<string, Dossier>;
   invitationsFixes?: InvitationLocale[];
 };
 
 export function EcranAgenda({
+  ouverture = null,
   onSaisirTemps,
   onOuvrirMail,
   onOuvrirDossier,
   lignesFixes,
+  dossiersFixes,
   invitationsFixes,
 }: EcranAgendaProps) {
-  const [lignesSync, setLignesSync] = useState<Ligne[]>([]);
-  const [dossiersConnus, setDossiersConnus] = useState<
-    Map<string, { nom: string; reference: string | null; chemise: string | null }>
-  >(() => new Map());
-  const lignes = lignesFixes ?? lignesSync;
+  const { lignes: lues, relire } = useAgenda({ fixes: lignesFixes });
+  const lignes = useMemo(() => lues ?? [], [lues]);
+  const [dossiersConnus, setDossiersConnus] = useState<ReadonlyMap<string, Dossier>>(() => new Map());
+  const dossiers = dossiersFixes ?? dossiersConnus;
   const [invitationsSync, setInvitationsSync] = useState<InvitationLocale[]>([]);
+  const [invitationsNonLues, setInvitationsNonLues] = useState(false);
   const invitations = invitationsFixes ?? invitationsSync;
   const elementsInvit = useMemo(() => elementsInvitations(invitations), [invitations]);
+  const ouvert = ouverture === "echeances" ? null : ouverture;
   /** Jour de repère de la vue ; `null` : aujourd'hui, qui suit l'horloge. */
-  const [ancre, setAncre] = useState<string | null>(null);
+  const [ancre, setAncre] = useState<string | null>(ouvert?.jour ?? null);
   const [message, setMessage] = useState("");
-  const [confirmation, setConfirmation] = useState("");
-  const [edition, setEdition] = useState("");
   const [conflit, setConflit] = useState("");
+  const [saisieOuverte, setSaisieOuverte] = useState(false);
   const [creation, setCreation] = useState(false);
+  /** Change après chaque élément inscrit : le formulaire suivant est vide. */
+  const [creations, setCreations] = useState(0);
   const [calcul, setCalcul] = useState(false);
-  const [dossierCreation, setDossierCreation] = useState("");
   const [dossiersChoix, setDossiersChoix] = useState<DossierChoix[]>([]);
   useEffect(() => {
     if (!creation) return;
     let stop = false;
     void lireDossiersChoix()
-      .then((lignes) => {
-        if (!stop) setDossiersChoix(lignes);
+      .then((choix) => {
+        if (!stop) setDossiersChoix(choix);
       })
       .catch(() => {
         if (!stop) setDossiersChoix([]);
@@ -265,7 +230,7 @@ export function EcranAgenda({
       stop = true;
     };
   }, [creation]);
-  const [vue, setVue] = useState<"jour" | "semaine">("jour");
+  const [vue, setVue] = useState<Vue>(ouverture === "echeances" ? "echeances" : "jour");
   const [filtres, setFiltres] = useState<Record<CategorieAgenda, boolean>>({
     audience: true,
     rendez_vous: true,
@@ -273,8 +238,7 @@ export function EcranAgenda({
     echeance: true,
   });
   const [moisAffiche, setMoisAffiche] = useState<string | null>(null);
-  const [calculOuvert, setCalculOuvert] = useState<string | null>(null);
-  const [selection, setSelection] = useState<string | null>(null);
+  const [selection, setSelection] = useState<string | null>(ouvert?.id ?? null);
 
   useEffect(() => {
     if (invitationsFixes) return;
@@ -284,10 +248,11 @@ export function EcranAgenda({
         .then((database) => lireInvitations(database))
         .then((lues) => {
           if (etat.stop) return;
+          setInvitationsNonLues(false);
           setInvitationsSync((actuelles) => (JSON.stringify(actuelles) === JSON.stringify(lues) ? actuelles : lues));
         })
         .catch(() => {
-          if (!etat.stop) setInvitationsSync([]);
+          if (!etat.stop) setInvitationsNonLues(true);
         });
     };
     charger();
@@ -298,56 +263,34 @@ export function EcranAgenda({
     };
   }, [invitationsFixes]);
 
-  const dossiersGalerie = useMemo(() => {
-    const cartes = new Map<string, { nom: string; reference: string | null; chemise: string | null }>();
-    for (const ligne of lignesFixes ?? []) {
-      if (!ligne.dossier_nom) continue;
-      cartes.set(ligne.dossier_id, {
-        nom: ligne.dossier_nom,
-        reference: ligne.dossier_reference ?? null,
-        chemise: ligne.dossier_chemise ?? null,
-      });
-    }
-    return cartes;
-  }, [lignesFixes]);
-  const dossiersAffiches = lignesFixes ? dossiersGalerie : dossiersConnus;
-
+  const fige = lignesFixes !== undefined;
   useEffect(() => {
-    if (lignesFixes) return;
+    if (fige) return;
     const etat = { stop: false };
     const arrete = () => etat.stop;
     const charger = () => {
       void getPowerSyncDatabase()
-        .then((database) =>
-          database.getAll<Ligne>(
-            `SELECT id, dossier_id, type_element, titre, debut, rappel_le,
-                    origine_calcul, jours_calcul, mois_calcul, annees_calcul
-             FROM agenda_elements ORDER BY debut ASC`,
-          ),
-        )
-        .then(async (rows) => {
+        .then(async (database) => {
+          const connus = await database.getAll<Dossier & { id: string }>("SELECT id, nom, reference, chemise FROM dossiers");
           if (arrete()) return;
-          setLignesSync(rows);
-          const database = await getPowerSyncDatabase();
-          const connus = await database.getAll<{ id: string; nom: string; reference: string | null; chemise: string | null }>(
-            "SELECT id, nom, reference, chemise FROM dossiers",
+          setDossiersConnus(new Map(connus.map(({ id, nom, reference, chemise }) => [id, { nom, reference, chemise }])));
+          const journaux = await database.getAll<{ champ: string; valeur_appliquee: string | null; titre: string }>(
+            `SELECT journal.champ, journal.valeur_appliquee, elements.titre
+             FROM journal_modifications AS journal
+             JOIN agenda_elements AS elements ON elements.id = journal.enregistrement_id
+             WHERE journal.table_cible = 'agenda_elements' AND journal.conflit = 1
+             ORDER BY journal.cree_le DESC, journal.id LIMIT 1`,
           );
+          const dernier = journaux[0];
           if (arrete()) return;
-          setDossiersConnus(
-            new Map(connus.map((dossier) => [dossier.id, { nom: dossier.nom, reference: dossier.reference, chemise: dossier.chemise }])),
+          setConflit(
+            dernier === undefined
+              ? ""
+              : phraseConflit(dernier.champ, dernier.valeur_appliquee ?? "", dernier.titre, aujourdhuiParis()),
           );
-          const journaux = await database.getAll<{ valeur_appliquee: string | null }>(
-            `SELECT valeur_appliquee FROM journal_modifications
-             WHERE table_cible = 'agenda_elements' AND conflit = 1
-             ORDER BY cree_le DESC LIMIT 1`,
-          );
-          if (arrete()) return;
-          const premiere = journaux[0];
-          setConflit(premiere ? (premiere.valeur_appliquee ?? "") : "");
         })
-        .catch(() => {
-          if (!arrete()) setLignesSync([]);
-        });
+        // Les noms déjà lus restent ; l'échec de lecture de l'agenda, lui, est dit par `useAgenda`.
+        .catch(() => undefined);
     };
     charger();
     const timer = window.setInterval(charger, 1_500);
@@ -355,117 +298,81 @@ export function EcranAgenda({
       etat.stop = true;
       window.clearInterval(timer);
     };
-  }, [lignesFixes]);
+  }, [fige]);
 
-  async function ajouter(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const typeElement = champ(form, "type_element");
-    if (typeElement !== "audience" && typeElement !== "rendez_vous" && typeElement !== "tache") {
-      setMessage(fr("Type d'agenda inconnu."));
-      return;
-    }
-    try {
-      await ecrireElementAgenda({
-        dossierId: champ(form, "dossier_id"),
-        typeElement,
-        titre: champ(form, "titre"),
-        debut: champ(form, "debut"),
-        rappelLe: champ(form, "rappel_le"),
-      });
-      setMessage(fr("Élément inscrit à l'agenda."));
-      event.currentTarget.reset();
-      setDossierCreation("");
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : fr("Enregistrement impossible."));
-    }
-  }
-
-  async function modifier(event: SubmitEvent<HTMLFormElement>, id: string) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    try {
-      await modifierElementAgenda({
-        id,
-        titre: champ(form, "titre"),
-        debut: champ(form, "debut"),
-        rappelLe: champ(form, "rappel_le"),
-      });
-      setEdition("");
-      setMessage(fr("Élément modifié."));
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : fr("Modification impossible."));
-    }
-  }
-
-  const jourRepere = ancre ?? aujourdhuiParis();
-  const joursOccupes = new Set<string>();
-  for (const ligne of lignes) {
-    const jour = composantesAffichees(ligne.debut)?.jour;
-    if (jour) joursOccupes.add(jour);
-  }
+  const aujourdhui = aujourdhuiParis();
+  const jourRepere = ancre ?? aujourdhui;
+  const jourDe = (ligne: LigneAgenda) => composantesAffichees(ligne.debut)?.jour;
+  const lignesVisibles = lignes.filter((ligne) => filtres[categorieAgenda(ligne.type_element, ligne.origine_calcul)]);
+  const illisibles = datesIllisibles(lignes);
+  const surveilles = aSurveiller(lignes, aujourdhui);
+  /** La liste suit les filtres et dit ce qu'ils cachent ; « Prochaines échéances » ne cache jamais rien. */
+  const listees = surveilles.filter(({ ligne }) => lignesVisibles.includes(ligne));
+  const urgents = new Set(surveilles.filter(({ urgent }) => urgent).map(({ ligne }) => ligne.id));
   const joursBarre =
-    vue === "jour" ? [jourRepere] : joursSemaineAffiches(semaineDe(jourRepere), joursOccupes);
+    vue === "semaine"
+      ? joursSemaineAffiches(
+          semaineDe(jourRepere),
+          joursOccupes(lignesVisibles, elementsInvit),
+        )
+      : [jourRepere];
   const debutBarre = joursBarre[0] ?? jourRepere;
   const finBarre = joursBarre[joursBarre.length - 1] ?? jourRepere;
   const titreBarre =
-    vue === "jour" || debutBarre === finBarre
+    debutBarre === finBarre
       ? `${formatDateLongue(debutBarre)} ${debutBarre.slice(0, 4)}`
       : `${formatDateLongue(debutBarre)} au ${formatDateLongue(finBarre)} ${finBarre.slice(0, 4)}`;
   const mois = moisAffiche ?? debutMois(jourRepere);
   const casesMois = grilleMois(mois);
-  const lignesVisibles = lignes.filter((ligne) => filtres[categorieAgenda(ligne.type_element, ligne.origine_calcul)]);
-  const comptesPeriode = { audience: 0, rendez_vous: 0, echeance: 0 };
   const comptesFiltres: Record<CategorieAgenda, number> = {
     audience: 0,
     rendez_vous: 0,
     tache: 0,
     echeance: 0,
   };
+  const comptesPeriode = { ...comptesFiltres };
   for (const ligne of lignes) {
-    const jour = composantesAffichees(ligne.debut)?.jour;
-    if (!jour || !joursBarre.includes(jour)) continue;
-    const categorie = categorieAgenda(ligne.type_element, ligne.origine_calcul);
-    comptesFiltres[categorie] += 1;
-    if (categorie === "tache") continue;
-    comptesPeriode[categorie] += 1;
+    const jour = jourDe(ligne);
+    if (jour === undefined || !joursBarre.includes(jour)) continue;
+    comptesPeriode[categorieAgenda(ligne.type_element, ligne.origine_calcul)] += 1;
   }
-  const aujourdhui = aujourdhuiParis();
+  // Chaque compteur dit ce que son filtre montre ou cache dans la vue affichée.
+  if (vue === "echeances") {
+    for (const { ligne } of surveilles) {
+      comptesFiltres[categorieAgenda(ligne.type_element, ligne.origine_calcul)] += 1;
+    }
+  } else Object.assign(comptesFiltres, comptesPeriode);
   const quandPeriode =
-    vue === "jour"
-      ? jourRepere === aujourdhui
-        ? "aujourd'hui"
-        : `le ${formatDateLongue(jourRepere)}`
-      : joursBarre.includes(aujourdhui)
+    vue === "semaine"
+      ? joursBarre.includes(aujourdhui)
         ? "cette semaine"
-        : `la semaine du ${formatDateCourte(debutBarre)}`;
-  const sousTitre = sousTitrePeriode(comptesPeriode, quandPeriode);
+        : `la semaine du ${formatDateCourte(debutBarre)}`
+      : jourRepere === aujourdhui
+        ? "aujourd'hui"
+        : `le ${formatDateLongue(jourRepere)}`;
+  const sousTitre =
+    lues === undefined ? "" : lues === null ? "Agenda non lu" : sousTitrePeriode(comptesPeriode, quandPeriode);
   const choisi =
-    lignesVisibles.find((ligne) => {
+    lignes.find((ligne) => {
       if (ligne.id !== selection) return false;
-      const jour = composantesAffichees(ligne.debut)?.jour;
-      return jour !== undefined && joursBarre.includes(jour);
+      const jour = jourDe(ligne);
+      return saisieOuverte || vue === "echeances" || jour === undefined || joursBarre.includes(jour);
     }) ?? null;
-  const ficheDossier = choisi ? dossiersAffiches.get(choisi.dossier_id) : undefined;
-  const rappelAffiche = choisi ? libelleRappel(choisi.rappel_le) : null;
-  const prochaines = prochainesEcheances(
-    lignesVisibles.flatMap((ligne) => {
-      if (!ligne.origine_calcul) return [];
-      const quand = composantesAffichees(ligne.debut);
-      if (!quand) return [];
-      return [
-        {
-          id: ligne.id,
-          jour: quand.jour,
-          debutMinute: (quand.heure ?? 0) * 60 + (quand.minute ?? 0),
-          titre: ligne.titre,
-          origine: ligne.origine_calcul,
-          echeance: true as const,
-        },
-      ];
-    }),
-    aujourdhuiParis(),
-  );
+  const ficheDossier = choisi ? dossiers.get(choisi.dossier_id) : undefined;
+  const chemiseFiche = ficheDossier?.chemise;
+  const prochaines = surveilles.slice(0, PROCHAINES_AFFICHEES);
+  const nomDossier = (id: string) => dossiers.get(id)?.nom;
+
+  function allerAuJour(jour: string) {
+    setAncre(jour);
+    setMoisAffiche(null);
+  }
+
+  function ouvrirElement(id: string, jour: string) {
+    allerAuJour(jour);
+    if (vue === "echeances") setVue("jour");
+    setSelection(id);
+  }
 
   return (
     <div
@@ -481,6 +388,7 @@ export function EcranAgenda({
           </p>
         </div>
       </header>
+      <DatesIllisibles lignes={illisibles} nomDossier={nomDossier} onOuvrir={setSelection} />
       <Feuille uneColonne className="min-h-[360px]">
       <div className="grid h-full min-h-0 grid-cols-[17.5rem_minmax(0,1fr)_17rem]">
       <aside className="agenda-volet min-h-0 overflow-y-auto border-r border-filet">
@@ -496,7 +404,7 @@ export function EcranAgenda({
                 setMoisAffiche(decalerJour(debutMois(mois), -1).slice(0, 7) + "-01");
               }}
             >
-              {fr("Précédent")}
+              <IconChevronLeft size={16} aria-hidden />
             </button>
             <button
               type="button"
@@ -507,7 +415,7 @@ export function EcranAgenda({
                 setMoisAffiche(decalerJour(`${mois.slice(0, 7)}-28`, 7).slice(0, 7) + "-01");
               }}
             >
-              {fr("Suivant")}
+              <IconChevronRight size={16} aria-hidden />
             </button>
           </span>
         </div>
@@ -528,8 +436,8 @@ export function EcranAgenda({
               data-aujourdhui={cellule.jour === aujourdhui ? "true" : "false"}
               aria-pressed={cellule.jour === jourRepere}
               onClick={() => {
-                setAncre(cellule.jour);
-                setMoisAffiche(debutMois(cellule.jour));
+                allerAuJour(cellule.jour);
+                if (vue === "echeances") setVue("jour");
               }}
             >
               {cellule.jour.slice(8)}
@@ -550,36 +458,56 @@ export function EcranAgenda({
                   setFiltres((actuel) => ({ ...actuel, [categorie]: !actuel[categorie] }));
                 }}
               >
-                {fr(LIBELLES_TYPE[categorie] ?? categorie)} <b className="filtre__compte">{compte}</b>
+                {fr(LIBELLES_FILTRE[categorie])} <b className="filtre__compte">{compte}</b>
               </button>
             );
           })}
         </div>
         <h2 className="feuille-sous-titre mt-6 mb-2">{fr("Prochaines échéances")}</h2>
         <ul className="agenda-prochaines" data-testid="agenda-prochaines">
-          {prochaines.length === 0 ? (
+          {lues === null ? (
+            <li>
+              <LectureEnEchec texte="Échéances non lues" onReessayer={relire} />
+            </li>
+          ) : lues !== undefined && prochaines.length === 0 ? (
             <li className="text-[length:var(--font-size-dense)] text-graphite">{fr("Aucune échéance à venir.")}</li>
-          ) : (
-            prochaines.map((ligne) => (
-              <li key={ligne.id}>
-                <button
-                  type="button"
-                  className="agenda-prochaines__ligne"
-                  onClick={() => {
-                    setAncre(ligne.jour);
-                  }}
-                >
-                  <span className="agenda-prochaines__date">{fr(formatDateCourte(ligne.jour))}</span>
-                  <span className="min-w-0">{fr(ligne.titre)}</span>
-                </button>
-              </li>
-            ))
-          )}
+          ) : null}
+          {prochaines.map(({ ligne, jour, jours, urgent }) => (
+            <li key={ligne.id}>
+              <button
+                type="button"
+                className="agenda-prochaines__ligne"
+                data-testid="agenda-prochaine"
+                data-id={ligne.id}
+                data-urgent={urgent ? "true" : "false"}
+                onClick={() => {
+                  ouvrirElement(ligne.id, jour);
+                }}
+              >
+                <span className="agenda-prochaines__date">{fr(formatDateCourte(jour))}</span>
+                <span className="min-w-0">
+                  {fr(ligne.titre)}
+                  {jours < 0 ? <span className="texte-ecart block">{fr(libelleEcart(jours))}</span> : null}
+                </span>
+              </button>
+            </li>
+          ))}
         </ul>
+        {surveilles.length > prochaines.length ? (
+          <button
+            type="button"
+            className="lien-action mt-1"
+            onClick={() => {
+              setVue("echeances");
+            }}
+          >
+            {fr(libelleAutres(surveilles.length - prochaines.length))}
+          </button>
+        ) : null}
       </aside>
       <div className="min-h-0 min-w-0 overflow-y-auto p-[22px] pb-24">
       <div className="agenda-nav">
-      <div className="flex flex-nowrap items-center gap-1">
+      <div className="flex flex-nowrap items-center gap-1" hidden={vue === "echeances"}>
         <button
           type="button"
           className="bouton bouton--discret bouton--petit"
@@ -611,190 +539,51 @@ export function EcranAgenda({
           {fr("Aujourd'hui")}
         </button>
       </div>
-      <h2 className="agenda-nav__titre">{fr(titreBarre)}</h2>
+      {vue === "echeances" ? (
+        <h2 className="agenda-nav__titre" data-testid="agenda-echeances-titre">
+          {fr(lues === undefined ? "Échéances" : lues === null ? "Échéances non lues" : libelleListe(listees, surveilles.length - listees.length))}
+        </h2>
+      ) : (
+        <h2 className="agenda-nav__titre">{fr(titreBarre)}</h2>
+      )}
       <div className="segment" role="group" aria-label={fr("Affichage")}>
-        <button
-          type="button"
-          data-testid="agenda-vue-jour"
-          aria-pressed={vue === "jour"}
-          onClick={() => {
-            setVue("jour");
-          }}
-        >
-          {fr("Jour")}
-        </button>
-        <button
-          type="button"
-          data-testid="agenda-vue-semaine"
-          aria-pressed={vue === "semaine"}
-          onClick={() => {
-            setVue("semaine");
-          }}
-        >
-          {fr("Semaine")}
-        </button>
-      </div>
-      </div>
-      <PanneauLateral
-        ouvert={creation}
-        titre="Nouvel élément d'agenda"
-        sousTitre="Audience, rendez-vous ou tâche, rattaché à un dossier."
-        onFermer={() => {
-          setCreation(false);
-        }}
-      >
-      <form
-        data-testid="agenda-panneau-creation"
-        onSubmit={(event) => void ajouter(event)}
-      >
-        <label className="etiquette-champ" htmlFor="agenda-type">
-          {fr("Type")}
-        </label>
-        <select
-          id="agenda-type"
-          name="type_element"
-          data-testid="agenda-type"
-          className="champ mb-4"
-          defaultValue="audience"
-        >
-          {TYPES.map((type) => (
-            <option key={type} value={type}>
-              {fr(type === "rendez_vous" ? "Rendez-vous" : type === "tache" ? "Tâche" : "Audience")}
-            </option>
-          ))}
-        </select>
-        <label className="etiquette-champ" htmlFor="agenda-dossier-recherche">
-          {fr("Dossier")}
-        </label>
-        <div className="mb-4">
-          <ChoixDossier
-            id="agenda-dossier"
-            name="dossier_id"
-            testId="agenda-dossier"
-            support="champ"
-            dossiers={dossiersChoix}
-            valeur={dossierCreation}
-            onChange={setDossierCreation}
-            required
-          />
-        </div>
-        <label className="etiquette-champ" htmlFor="agenda-titre">
-          {fr("Titre")}
-        </label>
-        <input
-          id="agenda-titre"
-          name="titre"
-          required
-          data-testid="agenda-titre"
-          placeholder={fr("Audience de mise en état, rendez-vous client…")}
-          className="champ mb-4"
-        />
-        <p className="etiquette-champ">{fr("Date et heure")}</p>
-        <div className="mb-4 flex gap-2">
-          <input
-            type="date"
-            data-testid="agenda-date"
-            aria-label={fr("Date")}
-            className="champ"
-            onChange={(event) => {
-              const heure = document.getElementById("agenda-heure");
-              const debut = document.getElementById("agenda-debut");
-              const h = heure instanceof HTMLInputElement && heure.value !== "" ? heure.value : "09:00";
-              if (debut instanceof HTMLInputElement && event.target.value !== "") {
-                debut.value = `${event.target.value}T${h}:00`;
-              }
-            }}
-          />
-          <input
-            id="agenda-heure"
-            type="time"
-            data-testid="agenda-heure"
-            aria-label={fr("Heure")}
-            className="champ"
-            onChange={(event) => {
-              const date = document.querySelector("[data-testid=agenda-date]");
-              const debut = document.getElementById("agenda-debut");
-              const jour = date instanceof HTMLInputElement ? date.value : "";
-              if (debut instanceof HTMLInputElement && jour !== "" && event.target.value !== "") {
-                debut.value = `${jour}T${event.target.value}:00`;
-              }
-            }}
-          />
-        </div>
-        <input id="agenda-debut" name="debut" required data-testid="agenda-debut" className="hidden" />
-        <label className="etiquette-champ" htmlFor="agenda-rappel-liste">
-          {fr("Rappel")}
-        </label>
-        <select
-          id="agenda-rappel-liste"
-          data-testid="agenda-rappel-liste"
-          className="champ mb-4"
-          defaultValue="60"
-          onChange={(event) => {
-            const rappel = document.getElementById("agenda-rappel");
-            const choisi = DELAIS_RAPPEL.find((delai) => delai.id === event.target.value);
-            if (rappel instanceof HTMLInputElement) rappel.value = choisi?.libelle ?? "";
-          }}
-        >
-          {DELAIS_RAPPEL.map((delai) => (
-            <option key={delai.id} value={delai.id}>
-              {fr(delai.libelle)}
-            </option>
-          ))}
-        </select>
-        <input id="agenda-rappel" name="rappel_le" data-testid="agenda-rappel" className="hidden" />
-        <div className="formulaire-actions">
+        {VUES.map(({ id, libelle }) => (
           <button
-            type="submit"
-            data-testid="agenda-ajouter"
-            className="bouton bouton--prim"
+            key={id}
+            type="button"
+            data-testid={`agenda-vue-${id}`}
+            aria-pressed={vue === id}
+            onClick={() => {
+              setVue(id);
+            }}
           >
-            {fr("Ajouter à l'agenda")}
+            {fr(libelle)}
           </button>
-        </div>
-        <Annonce texte={message} succes={message === fr("Élément inscrit à l'agenda.")} testId="agenda-message" />
-      </form>
-      </PanneauLateral>
-      <PanneauLateral
-        ouvert={calcul}
-        titre="Calculer un délai"
-        sousTitre="Point de départ, durée et report au premier jour ouvrable."
-        onFermer={() => {
-          setCalcul(false);
-        }}
-      >
-        {calcul ? (
-          <div data-testid="agenda-calcul-delai">
-            <FormulaireDelai dossierId={choisi?.dossier_id} />
-          </div>
-        ) : null}
-      </PanneauLateral>
+        ))}
+      </div>
+      </div>
       {conflit !== "" ? (
         <p
           className="message-attention mb-4"
           data-testid="agenda-conflit"
           role="status"
         >
-          {fr(`Conflit d'agenda : « ${conflit} ».`)}
+          {fr(conflit)}
         </p>
       ) : null}
+      {lues === null ? <LectureEnEchec texte="Agenda non lu" onReessayer={relire} /> : null}
+      {lues !== null && invitationsNonLues && vue !== "echeances" ? (
+        <p className="message-attention mb-4" role="status" data-testid="agenda-invitations-non-lues">
+          {fr("Invitations non lues : l'agenda peut être incomplet.")}
+        </p>
+      ) : null}
+      {vue === "echeances" ? (
+        <VueEcheances surveilles={listees} selection={selection} nomDossier={nomDossier} onChoisir={setSelection} />
+      ) : lues === null ? null : (
       <div
         className="grid min-w-0"
         style={{
-          gridTemplateColumns: `6.5rem repeat(${String(
-            (vue === "jour"
-              ? [jourRepere]
-              : joursSemaineAffiches(
-                  semaineDe(jourRepere),
-                  new Set(
-                    lignesVisibles.flatMap((ligne) => {
-                      const jour = composantesAffichees(ligne.debut)?.jour;
-                      return jour ? [jour] : [];
-                    }),
-                  ),
-                )
-            ).length,
-          )}, minmax(0, 1fr))`,
+          gridTemplateColumns: `6.5rem repeat(${String(joursBarre.length)}, minmax(0, 1fr))`,
           gridTemplateRows: "auto auto auto",
         }}
         data-testid={vue === "jour" ? "agenda-vue-jour-contenu" : "agenda-vue-semaine-contenu"}
@@ -822,33 +611,25 @@ export function EcranAgenda({
             ),
           )}
         </div>
-        {(vue === "jour"
-          ? [jourRepere]
-          : joursSemaineAffiches(
-              semaineDe(jourRepere),
-              new Set(
-                lignesVisibles.flatMap((ligne) => {
-                  const jour = composantesAffichees(ligne.debut)?.jour;
-                  return jour ? [jour] : [];
-                }),
-              ),
-            )
-        ).map((jour, indexJour) => {
+        {joursBarre.map((jour, indexJour) => {
           const colonne = indexJour + 2;
-          const duJour = lignesVisibles.filter((ligne) => composantesAffichees(ligne.debut)?.jour === jour);
-          const minutes = (ligne: Ligne) => {
+          const duJour = lignesVisibles.filter((ligne) => jourDe(ligne) === jour);
+          const minutes = (ligne: LigneAgenda) => {
             const quand = composantesAffichees(ligne.debut);
             if (!quand || quand.heure === null || quand.minute === null) return null;
             return quand.heure * 60 + quand.minute;
           };
+          /** Audiences et rendez-vous à leur heure ; tout le reste dans la bande du haut. */
+          const dansGrille = (ligne: LigneAgenda) =>
+            (ligne.type_element === "audience" || ligne.type_element === "rendez_vous") &&
+            !estEcheance(ligne) &&
+            dansLaGrille(minutes(ligne));
           const places = placerSimultanes(
-            duJour.flatMap((ligne) => {
-              const debutMinute = minutes(ligne);
-              if (debutMinute === null) return [];
-              if (ligne.type_element !== "audience" && ligne.type_element !== "rendez_vous") return [];
-              if (ligne.origine_calcul !== null) return [];
-              return [{ id: ligne.id, debutMinute, dureeMinute: DUREE_AFFICHEE_MINUTES }];
-            }),
+            duJour.filter(dansGrille).map((ligne) => ({
+              id: ligne.id,
+              debutMinute: minutes(ligne) ?? 0,
+              dureeMinute: DUREE_AFFICHEE_MINUTES,
+            })),
           );
           const placeDe = (id: string) => places.find((place) => place.id === id);
           const invitationsDuJourAffichees = invitationsDuJour(elementsInvit, jour);
@@ -859,58 +640,46 @@ export function EcranAgenda({
                 style={{ gridColumn: colonne, gridRow: 1 }}
                 data-aujourdhui={jour === aujourdhui ? "true" : "false"}
               >
-                {fr(formatDateLongue(jour))}
+                <span aria-hidden={vue === "semaine"} title={vue === "semaine" ? formatDateLongue(jour) : undefined}>
+                  {vue === "semaine" ? formatJourColonne(jour) : formatDateLongue(jour)}
+                </span>
+                {vue === "semaine" ? <span className="sr-only">{formatDateLongue(jour)}</span> : null}
               </h2>
               <div className="agenda-sans-heure" data-testid="agenda-sans-heure" style={{ gridColumn: colonne, gridRow: 2 }}>
-                {vue === "jour" && duJour.length === 0 && invitationsDuJourAffichees.length === 0 ? (
+                {vue === "jour" && lues !== undefined && !invitationsNonLues && duJour.length === 0 && invitationsDuJourAffichees.length === 0 ? (
                   <p className="text-[length:var(--font-size-dense)] text-graphite">{fr("Rien ce jour-là.")}</p>
                 ) : null}
                 <ul className="flex flex-col gap-1">
                   {duJour
-                    .filter(
-                      (ligne) =>
-                        ligne.type_element === "tache" ||
-                        ligne.origine_calcul !== null ||
-                        minutes(ligne) === null,
-                    )
+                    .filter((ligne) => !dansGrille(ligne))
                     .map((ligne) => {
-                      const attendue = echeanceAttendue(ligne);
+                      const minute = minutes(ligne);
+                      const horsGrille =
+                        minute !== null && (ligne.type_element === "audience" || ligne.type_element === "rendez_vous") && !estEcheance(ligne);
                       return (
-                        <li key={ligne.id} className="agenda-sans-heure__element">
+                        <li key={ligne.id}>
                           <button
                             type="button"
-                            className="block w-full truncate text-left font-bold"
+                            className="agenda-sans-heure__element agenda-sans-heure__bouton"
+                            data-testid="agenda-element"
+                            data-id={ligne.id}
+                            data-chemise={dossiers.get(ligne.dossier_id)?.chemise ?? undefined}
+                            data-urgent={urgents.has(ligne.id) ? "true" : "false"}
+                            data-faite={estFait(ligne) ? "true" : "false"}
+                            data-selected={selection === ligne.id ? "true" : "false"}
                             onClick={() => {
                               setSelection(ligne.id);
                             }}
                           >
-                            {fr(ligne.titre)}
+                            <span className="agenda-sans-heure__titre">{fr(ligne.titre)}</span>
+                            {horsGrille ? <span>{formatHeureMur(Math.floor(minute / 60), minute % 60)}</span> : null}
+                            {estFait(ligne) ? <span className="text-graphite">{fr("Faite")}</span> : null}
                           </button>
-                          {ligne.origine_calcul ? (
-                            <button
-                              type="button"
-                              className="lien-action text-[length:var(--font-size-meta)]"
-                              data-testid="echeance-voir-calcul"
-                              aria-expanded={calculOuvert === ligne.id}
-                              onClick={() => {
-                                setCalculOuvert((actuel) => (actuel === ligne.id ? null : ligne.id));
-                              }}
-                            >
-                              {fr("Voir le calcul")}
-                            </button>
-                          ) : null}
-                          {calculOuvert === ligne.id && ligne.origine_calcul ? (
-                            <p className="mt-1 text-[length:var(--font-size-meta)] text-graphite" data-testid="echeance-calcul">
-                              {fr(
-                                `Point de départ ${ligne.origine_calcul}, délai ${String(ligne.jours_calcul ?? 0)} jours. Échéance ${attendue ? formatDateCourte(attendue) : ""}.`,
-                              )}
-                            </p>
-                          ) : null}
                         </li>
                       );
                     })}
                   {invitationsDuJourAffichees
-                    .filter((element) => element.minutes === null)
+                    .filter((element) => !dansLaGrille(element.minutes))
                     .map((element) => (
                       <BlocInvitation key={element.id} element={element} onOuvrirMail={onOuvrirMail} />
                     ))}
@@ -936,7 +705,7 @@ export function EcranAgenda({
                 ))}
                 {jour === aujourdhui ? <TraitMaintenant /> : null}
                 {invitationsDuJourAffichees
-                  .filter((element) => element.minutes !== null)
+                  .filter((element) => dansLaGrille(element.minutes))
                   .map((element) => {
                     const debut = element.minutes;
                     if (debut === null) return null;
@@ -952,12 +721,7 @@ export function EcranAgenda({
                     );
                   })}
                 {duJour
-                  .filter(
-                    (ligne) =>
-                      (ligne.type_element === "audience" || ligne.type_element === "rendez_vous") &&
-                      ligne.origine_calcul === null &&
-                      minutes(ligne) !== null,
-                  )
+                  .filter(dansGrille)
                   .map((ligne) => {
                     const debut = minutes(ligne);
                     const place = placeDe(ligne.id);
@@ -974,7 +738,12 @@ export function EcranAgenda({
                         key={ligne.id}
                         type="button"
                         className="agenda-bloc absolute text-left"
-                        data-chemise={ligne.dossier_chemise ?? undefined}
+                        data-testid="agenda-element"
+                        data-id={ligne.id}
+                        data-chemise={dossiers.get(ligne.dossier_id)?.chemise ?? undefined}
+                        data-urgent={urgents.has(ligne.id) ? "true" : "false"}
+                        data-faite={estFait(ligne) ? "true" : "false"}
+                        title={fr(heure === "" ? ligne.titre : `${ligne.titre}, ${heure}`)}
                         style={{
                           top: pos.top,
                           height: pos.hauteur,
@@ -988,7 +757,7 @@ export function EcranAgenda({
                           setSelection(ligne.id);
                         }}
                       >
-                        <span className="block truncate font-bold">{fr(ligne.titre)}</span>
+                        <span className="agenda-bloc__titre block truncate font-bold">{fr(ligne.titre)}</span>
                         {heure !== "" ? (
                           <span className="block truncate text-graphite" data-testid="agenda-element-heure">
                             {heure}
@@ -1002,224 +771,82 @@ export function EcranAgenda({
           );
         })}
       </div>
+      )}
       </div>
       <aside className="agenda-volet min-h-0 overflow-y-auto border-l border-filet" data-testid="agenda-apercu">
-        {choisi && edition === choisi.id ? (
-          <form
-            data-testid="agenda-modifier-form"
-            onSubmit={(event) => void modifier(event, choisi.id)}
-          >
-            <h2 className="feuille-titre mb-3">{fr("Modifier")}</h2>
-            <label className="etiquette-champ" htmlFor="agenda-mod-titre">
-              {fr("Titre")}
-            </label>
-            <input
-              id="agenda-mod-titre"
-              name="titre"
-              required
-              defaultValue={choisi.titre}
-              className="champ mb-3"
-            />
-            <label className="etiquette-champ" htmlFor="agenda-mod-debut">
-              {fr("Début")}
-            </label>
-            <input
-              id="agenda-mod-debut"
-              name="debut"
-              required
-              defaultValue={choisi.debut}
-              className="champ mb-3"
-            />
-            <label className="etiquette-champ" htmlFor="agenda-mod-rappel">
-              {fr("Rappel")}
-            </label>
-            <input
-              id="agenda-mod-rappel"
-              name="rappel_le"
-              defaultValue={choisi.rappel_le ?? ""}
-              className="champ mb-3"
-            />
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                className="bouton"
-              >
-                {fr("Enregistrer")}
-              </button>
-              <button
-                type="button"
-                className="bouton"
-                onClick={() => {
-                  setEdition("");
-                }}
-              >
-                {fr("Annuler")}
-              </button>
-            </div>
-          </form>
-        ) : choisi ? (
-          <>
-            <h2 className="feuille-titre">{fr(choisi.titre)}</h2>
-            <p className="mb-3 text-[length:var(--font-size-dense)] text-graphite">
-              {fr(LIBELLES_TYPE[choisi.type_element] ?? choisi.type_element)}
-              {choisi.origine_calcul ? fr(", calculé") : ""}
-            </p>
-            <p>{fr(libelleQuand(choisi.debut))}</p>
-            {ficheDossier ? (
-              <p className="flex flex-wrap items-baseline gap-x-1">
-                <span className="text-graphite">{fr("Dossier")}</span>
-                <span>{fr(ficheDossier.nom)}</span>
-                {ficheDossier.reference ? (
-                  <span className="chiffres-reference whitespace-nowrap">
-                    {fr(libelleReferenceDossier(ficheDossier.reference))}
-                  </span>
-                ) : null}
-              </p>
-            ) : null}
-            {rappelAffiche ? <p data-testid="agenda-rappel-affiche">{fr(`Rappel, ${rappelAffiche}`)}</p> : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {onOuvrirDossier && ficheDossier?.chemise && isChemiseId(ficheDossier.chemise) ? (
-                <button
-                  type="button"
-                  className="bouton"
-                  onClick={() => {
-                    if (!ficheDossier.chemise) return;
-                    onOuvrirDossier(choisi.dossier_id, ficheDossier.nom, ficheDossier.chemise, ficheDossier.reference);
-                  }}
-                >
-                  {fr("Ouvrir le dossier")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="bouton"
-                data-testid="agenda-modifier"
-                onClick={() => {
-                  setEdition(choisi.id);
-                }}
-              >
-                {fr("Modifier")}
-              </button>
-              {confirmation === choisi.id ? (
-                <>
-                  <button
-                    type="button"
-                    className="bouton"
-                    onClick={() => {
-                      void retirerEcheance(choisi.id).then(() => {
-                        setConfirmation("");
-                        setSelection(null);
-                      });
-                    }}
-                  >
-                    {fr("Confirmer la suppression")}
-                  </button>
-                  <button
-                    type="button"
-                    className="bouton"
-                    onClick={() => {
-                      setConfirmation("");
-                    }}
-                  >
-                    {fr("Garder")}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="bouton"
-                  data-testid="agenda-fiche-supprimer"
-                  onClick={() => {
-                    setConfirmation(choisi.id);
-                  }}
-                >
-                  {fr("Supprimer")}
-                </button>
-              )}
-            </div>
-          </>
+        {choisi ? (
+          <FicheElement
+            key={choisi.id}
+            ligne={choisi}
+            dossier={ficheDossier}
+            aujourdhui={aujourdhui}
+            onOuvrirDossier={
+              onOuvrirDossier && ficheDossier && chemiseFiche && isChemiseId(chemiseFiche)
+                ? () => {
+                    onOuvrirDossier(choisi.dossier_id, ficheDossier.nom, chemiseFiche, ficheDossier.reference);
+                  }
+                : undefined
+            }
+            onSaisie={setSaisieOuverte}
+            onJour={allerAuJour}
+            onChange={(texte) => {
+              relire();
+              setMessage(texte);
+            }}
+          />
         ) : (
           <p className="etat-vide">{fr("Choisissez un élément de l'agenda pour en voir le détail.")}</p>
         )}
       </aside>
       </div>
-      <ul data-testid="agenda-liste" className="sr-only">
-        {lignes.map((ligne) => {
-          const attendue = echeanceAttendue(ligne);
-          const mur = composantesAffichees(ligne.debut);
-          const perimee = attendue !== null && mur !== null && mur.jour !== attendue;
-          const quand =
-            mur === null
-              ? ""
-              : `${formatDateCourte(mur.jour)}${
-                  mur.heure !== null && mur.minute !== null
-                    ? ` ${formatHeureMur(mur.heure, mur.minute)}`
-                    : ""
-                }`;
-          return (
-            <li
-              key={ligne.id}
-              data-testid="agenda-element"
-              data-type={ligne.type_element}
-              data-dossier-id={ligne.dossier_id}
-            >
-              {fr(`${ligne.type_element} — ${ligne.titre} — ${quand}`)}
-              {perimee ? (
-                <span data-testid="echeance-perimee">
-                  {fr(` périmée, attendu ${formatDateCourte(attendue)}`)}
-                </span>
-              ) : null}
-              {ligne.origine_calcul ? (
-                <>
-                  <input
-                    id={`echeance-origine-${ligne.id}`}
-                    data-testid="echeance-origine"
-                    defaultValue={ligne.origine_calcul}
-                  />
-                  <button
-                    type="button"
-                    data-testid="echeance-recalculer"
-                    onClick={() => {
-                      const champOrigine = document.getElementById(
-                        `echeance-origine-${ligne.id}`,
-                      );
-                      const valeur =
-                        champOrigine instanceof HTMLInputElement ? champOrigine.value : "";
-                      void recalculerEcheance(ligne.id, valeur).catch(() => undefined);
-                    }}
-                  >
-                    {fr("Recalculer")}
-                  </button>
-                  {confirmation === ligne.id ? (
-                    <button
-                      type="button"
-                      data-testid="echeance-confirmer"
-                      onClick={() => {
-                        void retirerEcheance(ligne.id).then(() => {
-                          setConfirmation("");
-                        });
-                      }}
-                    >
-                      {fr("Confirmer la suppression")}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid="echeance-supprimer"
-                      onClick={() => {
-                        setConfirmation(ligne.id);
-                      }}
-                    >
-                      {fr("Supprimer")}
-                    </button>
-                  )}
-                </>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
       </Feuille>
+      <PanneauLateral
+        ouvert={creation}
+        titre="Nouvel élément d'agenda"
+        sousTitre="Audience, rendez-vous, tâche ou échéance, rattaché à un dossier."
+        onFermer={() => {
+          setCreation(false);
+        }}
+      >
+        <FormulaireElement
+          key={creations}
+          prefixe="agenda"
+          initiale={saisieNouvelle()}
+          dossiers={dossiersChoix}
+          libelleEnvoi="Ajouter à l'agenda"
+          onEnregistrer={async ({ type, dossierId, ...saisie }) => {
+            const { debut, rappelLe } = instantsDeSaisie(saisie);
+            const id = await ecrireElementAgenda({
+              dossierId,
+              typeElement: type,
+              titre: saisie.titre,
+              debut,
+              rappelLe,
+              note: type === "echeance" ? saisie.note : undefined,
+            });
+            setCreation(false);
+            setCreations((n) => n + 1);
+            relire();
+            ouvrirElement(id, saisie.jour);
+            setMessage("Élément inscrit à l'agenda.");
+          }}
+        />
+      </PanneauLateral>
+      <PanneauLateral
+        ouvert={calcul}
+        titre="Calculer un délai"
+        sousTitre="Point de départ, durée et report au premier jour ouvrable."
+        onFermer={() => {
+          setCalcul(false);
+        }}
+      >
+        {calcul ? (
+          <div data-testid="agenda-calcul-delai">
+            <FormulaireDelai dossierId={choisi?.dossier_id} />
+          </div>
+        ) : null}
+      </PanneauLateral>
+      <Annonce texte={message} succes testId="agenda-message" />
       <BarreActions
         actions={[
           {
@@ -1228,6 +855,7 @@ export function EcranAgenda({
             primaire: true,
             testId: "agenda-creer",
             onClick: () => {
+              setMessage("");
               setCalcul(false);
               setCreation(true);
             },

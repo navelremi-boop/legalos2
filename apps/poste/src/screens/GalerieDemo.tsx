@@ -37,7 +37,7 @@ import {
 import { QUALITES_LIVREES } from "@/contacts/intervenants";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { Reglages } from "@/screens/Reglages";
-import { JOURNEE_DEMO } from "@/screens/journeeDemo";
+import { elementFictif, JOURNEE_DEMO } from "@/screens/journeeDemo";
 import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
@@ -542,8 +542,6 @@ export function GalerieDemo() {
         reference: "2026-042",
         type_dossier: "contentieux",
         etape: "instruction",
-        echeance_titre: "Conclusions en réplique",
-        echeance_debut: jourDans(5),
         non_lus: 2,
         parties: [
           { role: "client", nom: "SAS Ferrand Métal" },
@@ -557,8 +555,6 @@ export function GalerieDemo() {
         reference: "2026-031",
         type_dossier: "contentieux",
         etape: "plaidoirie",
-        echeance_titre: "Appel incident",
-        echeance_debut: jourDans(2),
         non_lus: 1,
         parties: [
           { role: "client", nom: "M. Paul Martin" },
@@ -572,8 +568,6 @@ export function GalerieDemo() {
         reference: "2026-057",
         type_dossier: "conseil",
         etape: "instruction",
-        echeance_titre: "Projet d'acte de partage",
-        echeance_debut: jourDans(8),
         parties: [{ role: "client", nom: "Mme Claire Moreau" }],
       },
       {
@@ -591,56 +585,60 @@ export function GalerieDemo() {
         reference: "2026-044",
         type_dossier: "contentieux",
         etape: "jugement",
-        echeance_titre: "Signification du jugement",
-        echeance_debut: jourDans(23),
       },
     ],
     [],
   );
   const agendaDemo = useMemo(() => {
-    const jourDuJeu = aujourdhuiParis();
-    const iso = (heure: number) => `${jourDuJeu}T${String(heure).padStart(2, "0")}:00:00`;
+    const a = (jours: number, heure = 9) => instantPourHeureParis(jourDans(jours), heure, 0);
+    const echeance = (id: string, dossier_id: string, titre: string, jours: number) =>
+      elementFictif({ id, dossier_id, type_element: "echeance", titre, debut: a(jours), cree_le: a(-10) });
     return [
-      {
-        id: "ag-1",
-        dossier_id: "ferrand",
-        type_element: "audience",
-        titre: "Mise en état",
-        debut: iso(9),
-        rappel_le: "1 heure avant",
-        dossier_nom: "Ferrand Métal",
-        dossier_reference: "2026-042",
-        dossier_chemise: "kraft",
-        origine_calcul: null,
-        jours_calcul: null,
-        mois_calcul: null,
-        annees_calcul: null,
-      },
-      {
-        id: "ag-2",
-        dossier_id: "lilas",
-        type_element: "rendez_vous",
-        titre: "Rendez-vous client",
-        debut: iso(14),
-        rappel_le: null,
-        origine_calcul: null,
-        jours_calcul: null,
-        mois_calcul: null,
-        annees_calcul: null,
-      },
-      {
+      elementFictif({ id: "ag-1", dossier_id: "ferrand", type_element: "audience", titre: "Mise en état", debut: a(0), rappel_le: a(0, 8) }),
+      elementFictif({ id: "ag-2", dossier_id: "lilas", type_element: "rendez_vous", titre: "Rendez-vous client", debut: a(0, 14) }),
+      elementFictif({
         id: "ag-3",
         dossier_id: "ferrand",
-        type_element: "tache",
+        type_element: "echeance",
         titre: "Déposer les conclusions",
-        debut: iso(16),
-        rappel_le: null,
+        debut: a(0, 16),
         origine_calcul: "2026-09-01",
         jours_calcul: 15,
-        mois_calcul: 0,
-        annees_calcul: 0,
-      },
+        augmentation_mois: 0,
+      }),
+      echeance("ag-4", "ferrand", "Conclusions en réplique", 5),
+      echeance("ag-5", "martin", "Appel incident", 2),
+      echeance("ag-6", "moreau", "Projet d'acte de partage", 8),
+      echeance("ag-7", "tilleuls", "Signification du jugement", 23),
     ];
+  }, []);
+  const nomsDossiersDemo = useMemo(
+    () => new Map(dossiersDemo.map(({ id, nom, reference, chemise }) => [id, { nom, reference, chemise }])),
+    [dossiersDemo],
+  );
+  /** Échéance de chaque dossier ouvert de la galerie, lue par la même jauge que l'application. */
+  const agendaDossiersDemo = useMemo(() => {
+    const echeances: [string, string, number, number][] = [
+      ["demo-kraft", "Conclusions en réplique", 5, 8],
+      ["demo-bleu", "Appel incident", 2, 8],
+      ["demo-amande", "Mémoire en réponse", 12, 6],
+      ["demo-lilas", "Projet d'acte de partage", 8, 7],
+    ];
+    return new Map(
+      echeances.map(([id, titre, jours, saisieIlYA]) => [
+        id,
+        [
+          elementFictif({
+            id: `ech-${id}`,
+            dossier_id: id,
+            type_element: "echeance",
+            titre,
+            debut: instantPourHeureParis(jourDans(jours), 9, 0),
+            cree_le: instantPourHeureParis(jourDans(-saisieIlYA), 9, 0),
+          }),
+        ],
+      ]),
+    );
   }, []);
   /** Invitations reçues, aujourd'hui : acceptée, mise à jour à laquelle il reste à répondre, annulée. */
   const invitationsAgendaDemo = useMemo<InvitationLocale[]>(() => {
@@ -905,6 +903,7 @@ export function GalerieDemo() {
               elementsChrono={CHRONO_DEMO}
               intercalairesSync={false}
               intervenantsFixes={INTERVENANTS_DEMO}
+              agendaFixe={agendaDossiersDemo.get(dossier.id) ?? []}
             />
           ) : null}
           {vue === "journee" ? (
@@ -918,6 +917,7 @@ export function GalerieDemo() {
           {vue === "dossiers" ? (
             <Dossiers
               lignesFixes={dossiersDemo}
+              agendaFixe={agendaDemo}
               onNouveauDossier={() => undefined}
               onNouveauMail={() => undefined}
               onSaisirTemps={() => undefined}
@@ -958,6 +958,7 @@ export function GalerieDemo() {
           {vue === "agenda" ? (
             <EcranAgenda
               lignesFixes={agendaDemo}
+              dossiersFixes={nomsDossiersDemo}
               invitationsFixes={invitationsAgendaDemo}
               onOuvrirMail={() => undefined}
               onOuvrirDossier={() => undefined}

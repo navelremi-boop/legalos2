@@ -88,7 +88,7 @@ Toutes les couleurs sont des jetons de `design/tokens.css`, redéfinis pour la n
 | `--ok` | `#2f7d4b` | `#7bd89a` | vérification réussie |
 | `--chemise-point` | fond de la chemise | accent de la chemise | point de chemise d'une pastille de référence sur teinte (jamais seul) |
 
-Couleurs réservées, inchangées : rouge `echeance` pour l'urgence et l'erreur, violet `definitif` pour l'immuable, couleur de chemise jamais seule ni pour un statut. Dans l'agenda, un bloc prend la teinte de la chemise de son dossier avec un liseré d'accent ; le nom du dossier figure dans le détail.
+Couleurs réservées, inchangées : rouge `echeance` pour l'urgence et l'erreur, violet `definitif` pour l'immuable, couleur de chemise jamais seule ni pour un statut. Une seule règle d'urgence, en jours ouvrés (`delais/joursOuvres.ts`), pour la jauge, La journée, Dossiers et l'agenda : l'anneau, la date et l'écart passent au rouge, le nombre affiché reste en jours civils ; une échéance dépassée et non faite reste rouge (« dépassée depuis 4 jours »). Dans l'agenda, un bloc prend la teinte de la chemise de son dossier avec un liseré d'accent ; le nom du dossier figure dans le détail.
 
 ## 6. États
 
@@ -102,6 +102,7 @@ Couleurs réservées, inchangées : rouge `echeance` pour l'urgence et l'erreur,
 | Vide | `.etat-vide` : une phrase en `--graphite` qui dit quoi faire (« Choisissez un élément de l'agenda pour en voir le détail. ») |
 | Confirmation | `Annonce` : pastille sombre en bas de la zone de travail (ou du panneau), qui s'efface après 4 s ; une erreur garde le style `.message-erreur` et reste jusqu'au message suivant. Le texte reste dans le document |
 | Erreur | `.message-erreur` : fond `--echeance-fond`, texte `--echeance` ; champ invalide : `aria-invalid="true"`, bord `--erreur-bord` |
+| Lecture en échec | `LectureEnEchec` (`.lecture-en-echec`) : ce qui n'a pas été lu (« Échéances non lues ») et « Réessayer » en `.lien-action`, à la place des données ; jamais l'état vide, qui dirait qu'il n'y a rien |
 | Attention | `.message-attention` : fond `--feuille-2`, liseré `--attente` (conflit d'agenda, alerte de convention) |
 | Information | `.message-info` : fond `--feuille-2` (conflit de synchronisation, hors ligne) |
 | Aujourd'hui | mini-calendrier : pastille pleine `--aujourdhui` ; agenda : point et soulignement du titre du jour, colonne teintée |
@@ -150,11 +151,12 @@ Motifs introduits par `design/maquettes/prototype-contacts.html` (écran validé
 ## 8. Écrans
 
 - **Coque** : barre du haut pleine largeur ; contenu dans la colonne ; barre d'actions centrée sur la feuille, 24 px au-dessus du bas.
-- **La journée** : quatre sections en deux colonnes, titre de section souligné d'un filet, lien d'action à droite ; « Classer » en bouton principal ; « Autre dossier » ouvre une recherche de dossier.
-- **Dossiers** : recherche, filtres en pastilles, tri à droite ; groupes à titre court (« Cette semaine », « Sans échéance ») ; aperçu à droite en fiche.
+- **La journée** : quatre sections en deux colonnes, titre de section souligné d'un filet, lien d'action à droite ; le texte d'un élément d'agenda ouvre sa fiche ; « et 12 autres » (`.lien-action`) sous les délais qui ne sont pas tous affichés ; « Classer » en bouton principal ; « Autre dossier » ouvre une recherche de dossier.
+- **Dossiers** : recherche, filtres en pastilles, tri à droite ; groupes à titre court (« Échéance dépassée », « Cette semaine », « Sans échéance ») ; aperçu à droite en fiche.
 - **Vue d'un dossier** : une rangée compacte avec l'étiquette, l'essentiel (juridiction, n° RG, client, adversaire) et la jauge réduite ; confrère, type, étape et dossiers liés se déplient par « Plus d'informations ». Dessous, les actions secondaires : état de la convention, « Convention d'honoraires », « Parties et dossiers liés ». Les formulaires correspondants s'ouvrent en panneau ; rien n'est ouvert en permanence sur la chemise.
 - **Mails** : colonne large ; rail 240 px, liste au moins 360 px (32 %), lecture le reste ; l'objet tient sur deux lignes avant d'être coupé.
-- **Agenda** : colonne large ; navigation, titre de période en toutes lettres sur sa ligne, vue Jour ou Semaine en contrôle segmenté ; grille avec un filet par heure, heures alignées sur les filets, « Sans heure » sur une ligne ; jour courant marqué, avec un trait à l'heure courante ; en vue Semaine, un bloc ne montre que son titre et son heure, le détail est dans l'infobulle et dans le volet ; conflit en `.message-attention`.
+- **Agenda** : colonne large ; navigation, titre de période en toutes lettres sur sa ligne, vue Jour, Semaine ou Échéances en contrôle segmenté ; grille avec un filet par heure, heures alignées sur les filets, « Sans heure » sur une ligne ; jour courant marqué, avec un trait à l'heure courante ; en vue Semaine, un bloc ne montre que son titre et son heure, le détail est dans l'infobulle et dans le volet ; conflit en `.message-attention`. La vue Échéances est une liste `.agenda-echeances` (anneau, titre et dossier, date et écart), les dépassées d'abord ; le titre dit le nombre. Volet de droite, la fiche : type et mentions (`.pastille-calcule` : « Calculée », « Faite »), titre, date, écart, dossier et rappel en `.fiche-infos`, encart `.agenda-carte` (fond `--feuille-2`) pour le calcul ou la note, puis les actions ; toute commande sur un élément est là et nulle part ailleurs.
+- **Dates illisibles** `.dates-illisibles` : en tête de l'agenda et de La journée, bandeau `--echeance-fond`, titre « Date illisible, à corriger » en `--echeance`, une ligne cliquable par élément avec son dossier. Sans maquette : motif à soumettre au commandement, comme la vue Échéances.
 - **Temps** : une feuille ; chronomètre et saisie côte à côte (empilés sous 1 400 px), saisies en tableau (référence, libellé, durée, montant, état), volet du non facturé à droite.
 - **Facturation** : tableau État, Pièce, Montant ; références au zéro barré.
 - **Contacts, création** : « Nouveau contact » et « Importer par SIREN » ouvrent le formulaire dans la zone de la fiche (pas en panneau latéral) : étiquette « Nouveau contact » avec la nature et la phrase « La fiche rejoint l'annuaire commun du cabinet. », bascule personne morale / personne physique en contrôle segmenté, champs en grilles de deux ou trois colonnes (`.contacts-nc__g2`, `.contacts-nc__g3`), code postal et commune sur une ligne, « Enregistrer la fiche » (principal) et « Annuler » en pied. Échap annule.

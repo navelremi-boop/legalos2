@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { JOURNEE_DEMO } from "./journeeDemo.ts";
-import { delaiAffiche, libelleEcart } from "./assemblerJournee.ts";
+import { libelleEcart } from "../agenda/aSurveiller.ts";
 import { decalerJour } from "@/agenda/navigationAgenda";
 
 describe("galerie de La journée", () => {
@@ -21,11 +21,10 @@ describe("galerie de La journée", () => {
     const appel = JOURNEE_DEMO.delais.find((ligne) => ligne.titre === "Appel incident");
     if (!appel || appel.jours === undefined) throw new Error("délai absent");
     const date = decalerJour(page, appel.jours);
-    const affiche = delaiAffiche(page, date);
-    assert.equal(affiche?.jours, appel.jours);
-    assert.equal(appel.meta, affiche?.libelle);
+    assert.equal(appel.jour, date);
     assert.equal(libelleEcart(appel.jours), "dans 2 jours");
-    assert.equal(affiche?.libelle, "échéance le 30 oct.");
+    assert.equal(appel.meta, "échéance le 30 oct.");
+    assert.equal(appel.urgent, true);
     assert.equal(JOURNEE_DEMO.jourPage, page);
   });
 });

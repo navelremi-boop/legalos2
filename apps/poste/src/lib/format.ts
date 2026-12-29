@@ -110,6 +110,16 @@ export function formatDateLongue(iso: string): string {
 }
 
 /**
+ * Jour d'une colonne étroite : « lun. 28 », « ven. 1er ».
+ */
+export function formatJourColonne(iso: string): string {
+  const date = dateCivile(iso);
+  if (!date) return "";
+  const nom = JOURS[new Date(Date.UTC(date.annee, date.mois - 1, date.jour)).getUTCDay()] ?? "";
+  return fr(`${nom.slice(0, 3)}. ${quantieme(date.jour)}`);
+}
+
+/**
  * Date d'un acte, sans jour de la semaine : « 14 mars 1980 », « 1er octobre 1975 ».
  */
 export function formatDateActe(iso: string): string {

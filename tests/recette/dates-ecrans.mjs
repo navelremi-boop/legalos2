@@ -3,14 +3,12 @@
  * J10 — aucune date AAAA-MM-JJ dans le texte rendu des écrans.
  * Dates à la française : « 30 sept. », « mardi 30 septembre ». Heure : « 9 h 00 ».
  */
-import { spawn } from "node:child_process";
 import { register } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { arreterVite, attendreUrl, demarrerVite, URL_GALERIE } from "./lib/vite-dev.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const port = 1421;
-const origine = `http://127.0.0.1:${port}/?galerie=1`;
 const DATE_ISO = /\d{4}-\d{2}-\d{2}(?!\d)/;
 const JOUR = /(dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi) (?:1er|\d{1,2}) (janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)/;
 const MOIS_COURT = /(?:1er|\d{1,2}) (janv\.|févr\.|mars|avr\.|mai|juin|juil\.|août|sept\.|oct\.|nov\.|déc\.)/;
@@ -57,39 +55,10 @@ try {
   fail("playwright non installé (pnpm install à la racine)");
 }
 
-const vite = spawn(
-  "pnpm",
-  ["--filter", "@legal-os/poste", "exec", "vite", "--host", "127.0.0.1", "--port", String(port)],
-  { cwd: root, shell: true, stdio: "pipe" },
-);
+const vite = demarrerVite(root);
 process.on("exit", () => {
-  vite.kill();
+  arreterVite(vite);
 });
-
-function attendre(url, timeoutMs) {
-  const debut = Date.now();
-  return new Promise((resolve, reject) => {
-    const tick = async () => {
-      try {
-        const res = await fetch(url);
-        if (res.ok) {
-          resolve(true);
-          return;
-        }
-      } catch {
-        /* réessayer */
-      }
-      if (Date.now() - debut > timeoutMs) {
-        reject(new Error("timeout"));
-        return;
-      }
-      setTimeout(() => {
-        void tick();
-      }, 400);
-    };
-    void tick();
-  });
-}
 
 async function texteRendu(page) {
   return page.locator("[data-testid=galerie-scene]").evaluate((el) => {
@@ -114,10 +83,10 @@ const ecrans = [
 
 let browser;
 try {
-  await attendre(origine, 60_000);
+  await attendreUrl(URL_GALERIE, 60_000);
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1320, height: 900 } });
-  await page.goto(origine, { waitUntil: "networkidle" });
+  await page.goto(URL_GALERIE, { waitUntil: "networkidle" });
   await page.waitForSelector("[data-testid=galerie-demo]");
   const commandes = page.locator("[data-testid=galerie-commandes]");
 
@@ -140,8 +109,13 @@ try {
 
   await page.getByTestId("agenda-vue-semaine").click();
   await page.waitForSelector("[data-testid=agenda-vue-semaine-contenu]");
-  const jours = await page.locator("[data-testid=agenda-jour]").count();
-  if (jours !== 7) fail(`vue Semaine : ${jours} jours au lieu de 7`);
+  // Du lundi au vendredi ; un samedi ou un dimanche seulement s'il porte un élément.
+  const jours = await page.locator("[data-testid=agenda-jour]").evaluateAll((sections) =>
+    sections.map((section) => [new Date(section.dataset.jour).getUTCDay(), section.querySelector("[data-testid=agenda-element], [data-testid=agenda-invitation]") !== null]),
+  );
+  const ouvrables = jours.map(([jour]) => jour).filter((jour) => jour >= 1 && jour <= 5);
+  if (ouvrables.join() !== "1,2,3,4,5") fail(`vue Semaine : jours ${ouvrables.join()} au lieu du lundi au vendredi`);
+  if (jours.some(([jour, occupe]) => (jour === 0 || jour === 6) && !occupe)) fail("vue Semaine : fin de semaine vide affichée");
   const semaine = await texteRendu(page);
   const isoSemaine = datesIso(semaine);
   if (isoSemaine.length > 0) fail(`vue Semaine affiche ${isoSemaine.join(", ")}`);
@@ -156,10 +130,10 @@ try {
 
   console.log("dates-ecrans: OK");
 } catch (err) {
-  vite.kill();
+  arreterVite(vite);
   if (browser) await browser.close();
   fail(err instanceof Error ? err.message : String(err));
 } finally {
   if (browser) await browser.close();
-  vite.kill();
+  arreterVite(vite);
 }

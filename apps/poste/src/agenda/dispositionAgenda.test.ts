@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { grilleMois } from "./navigationAgenda.ts";
+import { grilleMois, joursSemaineAffiches, semaineDe } from "./navigationAgenda.ts";
 import {
   categorieAgenda,
+  dansLaGrille,
+  joursOccupes,
   sousTitrePeriode,
   placerSimultanes,
   positionGrille,
-  prochainesEcheances,
   HAUTEUR_HEURE,
 } from "./dispositionAgenda.ts";
 
@@ -60,7 +61,7 @@ describe("grille horaire", () => {
   });
 });
 
-describe("filtres et prochaines échéances", () => {
+describe("filtres", () => {
   it("résume la période, au singulier", () => {
     assert.equal(
       sousTitrePeriode({ audience: 1, rendez_vous: 1, echeance: 0 }, "aujourd'hui"),
@@ -77,23 +78,17 @@ describe("filtres et prochaines échéances", () => {
     assert.equal(categorieAgenda("rendez_vous", null), "rendez_vous");
   });
 
-  it("garde les cinq dates les plus proches, aujourd'hui compris", () => {
-    const lignes = [
-      { id: "loin", jour: "2026-12-01", debutMinute: 0, echeance: true },
-      { id: "passe", jour: "2026-10-01", debutMinute: 0, echeance: true },
-      { id: "aujourd", jour: "2026-10-09", debutMinute: 600, echeance: true },
-      { id: "matin", jour: "2026-10-09", debutMinute: 540, echeance: true },
-      { id: "demain", jour: "2026-10-10", debutMinute: 0, echeance: true },
-      { id: "audience", jour: "2026-10-09", debutMinute: 500, echeance: false },
-      { id: "rdv", jour: "2026-10-11", debutMinute: 0, echeance: false },
-    ];
-    assert.deepEqual(
-      prochainesEcheances(lignes, "2026-10-09", 3).map((l) => l.id),
-      ["matin", "aujourd", "demain"],
-    );
-    assert.equal(
-      prochainesEcheances(lignes, "2026-10-09").some((ligne) => ligne.id === "audience" || ligne.id === "rdv"),
-      false,
-    );
+  it("range une échéance saisie à la main avec les échéances", () => {
+    assert.equal(categorieAgenda("echeance", null), "echeance");
+    assert.equal(categorieAgenda("tache", null), "tache");
+  });
+
+  it("l'invitation d'un samedi garde sa colonne dans la semaine", () => {
+    const occupes = joursOccupes([{ debut: "2026-12-29T09:00" }, { debut: "illisible" }], [{ jour: "2027-01-02" }]);
+    assert.deepEqual(joursSemaineAffiches(semaineDe("2026-12-29"), occupes).slice(4), ["2027-01-01", "2027-01-02"]);
+  });
+
+  it("une heure hors de la grille ne masque pas l'élément", () => {
+    assert.deepEqual([null, 7 * 60 + 30, 8 * 60, 18 * 60 + 59, 19 * 60, 21 * 60].map(dansLaGrille), [false, false, true, true, false, false]);
   });
 });
