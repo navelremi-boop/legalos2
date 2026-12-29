@@ -4079,11 +4079,15 @@ export interface components {
             access_token: string;
         };
         RattacherElementRequest: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Message classé, document ou facture du même dossier.
+             */
             element_id: string;
             /** Format: uuid */
             id: string;
             idempotence_cle: string;
+            /** @description `mail`, `piece` ou `facture`. */
             type_element: string;
         };
         RechercheResponse: {
@@ -7248,6 +7252,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Dossier introuvable ou hors de vos droits */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     creer_intervenant: {
@@ -8436,8 +8449,17 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Intercalaire ou élément introuvable */
+            /** @description Intercalaire introuvable ou hors de vos droits, ou élément absent de ce dossier */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Élément déjà rattaché à cet intercalaire */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -4020,6 +4020,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Dossier introuvable ou hors de vos droits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5627,7 +5637,17 @@
             }
           },
           "404": {
-            "description": "Intercalaire ou élément introuvable",
+            "description": "Intercalaire introuvable ou hors de vos droits, ou élément absent de ce dossier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Élément déjà rattaché à cet intercalaire",
             "content": {
               "application/json": {
                 "schema": {
@@ -15939,7 +15959,8 @@
         "properties": {
           "element_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Message classé, document ou facture du même dossier."
           },
           "id": {
             "type": "string",
@@ -15949,7 +15970,8 @@
             "type": "string"
           },
           "type_element": {
-            "type": "string"
+            "type": "string",
+            "description": "`mail`, `piece` ou `facture`."
           }
         }
       },

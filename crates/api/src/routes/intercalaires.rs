@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::auth::jwt::AccessClaims;
 use crate::conflits::{
     appliquer_champ_texte, cle_idempotence, reserver_idempotence, valider_base_revision,
     ContexteChamp,
@@ -16,8 +17,6 @@ use crate::conflits::{
 use crate::error::ApiError;
 use crate::routes::dossiers::{dossier_visible, exiger_dossier_visible, exiger_visible_pour};
 use crate::state::AppState;
-
-const TYPES_ELEMENT: &[&str] = &["mail", "piece", "facture", "audience", "note"];
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreerIntercalaireRequest {
@@ -56,11 +55,13 @@ pub struct RetirerIntercalaireResponse {
 pub struct RattacherElementRequest {
     pub id: Uuid,
     pub idempotence_cle: String,
+    /// `mail`, `piece` ou `facture`.
     pub type_element: String,
+    /// Message classé, document ou facture du même dossier.
     pub element_id: Uuid,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
 pub struct ElementIntercalaireResponse {
     pub id: Uuid,
     pub intercalaire_id: Uuid,
@@ -85,6 +86,7 @@ pub struct DetacherElementRequest {
         (status = 200, description = "Intercalaire créé ou déjà présent", body = IntercalaireResponse),
         (status = 400, description = "Requête invalide", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Dossier introuvable ou hors de vos droits", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn creer_intercalaire(
@@ -120,13 +122,12 @@ pub async fn creer_intercalaire(
     .await
     .map_err(|_| ApiError::internal("création intercalaire"))?;
 
-    let revision = charger_revision_intercalaire(&state, claims.cabinet_id, body.id).await?;
-    Ok(Json(IntercalaireResponse {
-        id: body.id,
-        dossier_id,
-        nom,
-        revision,
-    }))
+    // Identifiant déjà connu : la ligne enregistrée, avec le droit sur son propre dossier.
+    let intercalaire = charger_intercalaire(&state, claims.cabinet_id, claims.sub, body.id).await?;
+    if intercalaire.dossier_id != dossier_id {
+        return Err(ApiError::not_found("Intercalaire introuvable"));
+    }
+    Ok(Json(intercalaire))
 }
 
 #[utoipa::path(
@@ -281,23 +282,22 @@ pub async fn retirer_intercalaire(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        let existe = sqlx::query_scalar::<_, bool>(
-            r#"
-            SELECT EXISTS (
-                SELECT 1 FROM intercalaires_personnalises
-                WHERE id = $1 AND cabinet_id = $2
-            )
-            "#,
+        let dossier_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT dossier_id FROM intercalaires_personnalises WHERE id = $1 AND cabinet_id = $2",
         )
         .bind(intercalaire_id)
         .bind(claims.cabinet_id)
-        .fetch_one(&state.pool)
+        .fetch_optional(&state.pool)
         .await
         .map_err(|_| ApiError::internal("lecture intercalaire"))?;
-        return Ok(Json(RetirerIntercalaireResponse {
-            id: intercalaire_id,
-            retire: !existe,
-        }));
+        return rejeu_retrait(
+            &state,
+            &claims,
+            intercalaire_id,
+            dossier_id,
+            "Intercalaire introuvable",
+        )
+        .await;
     }
 
     let courant = sqlx::query_as::<_, (Uuid, Uuid)>(
@@ -354,7 +354,8 @@ pub async fn retirer_intercalaire(
         (status = 200, description = "Élément rattaché (reste dans le chrono)", body = ElementIntercalaireResponse),
         (status = 400, description = "Requête invalide", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
-        (status = 404, description = "Intercalaire ou élément introuvable", body = crate::error::ApiErrorBody),
+        (status = 404, description = "Intercalaire introuvable ou hors de vos droits, ou élément absent de ce dossier", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Élément déjà rattaché à cet intercalaire", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn rattacher_element(
@@ -366,9 +367,7 @@ pub async fn rattacher_element(
     if body.idempotence_cle.trim().is_empty() {
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
-    if !TYPES_ELEMENT.contains(&body.type_element.as_str()) {
-        return Err(ApiError::bad_request("Type d'élément inconnu"));
-    }
+    let requete_objet = requete_objet(&body.type_element)?;
 
     let intercalaire = sqlx::query_as::<_, (Uuid, Uuid, String, bool)>(
         r#"
@@ -394,51 +393,56 @@ pub async fn rattacher_element(
     )
     .await?;
 
-    verifier_element_metier(
-        &state,
-        claims.cabinet_id,
-        intercalaire.1,
-        &body.type_element,
-        body.element_id,
-    )
-    .await?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO intercalaire_elements (
-            id, intercalaire_id, dossier_id, type_element, element_id,
-            revision, visibilite, restreint
-        )
-        VALUES ($1, $2, $3, $4, $5, 1, $6, $7)
-        ON CONFLICT (id) DO NOTHING
-        "#,
-    )
-    .bind(body.id)
-    .bind(intercalaire_id)
-    .bind(intercalaire.1)
-    .bind(&body.type_element)
-    .bind(body.element_id)
-    .bind(&intercalaire.2)
-    .bind(intercalaire.3)
-    .execute(&state.pool)
-    .await
-    .map_err(|e| {
-        if let sqlx::Error::Database(db) = &e {
-            if db.constraint() == Some("intercalaire_elements_unique") {
-                return ApiError::conflict("Élément déjà rattaché à cet intercalaire");
-            }
+    // Rejeu : le lien enregistré suffit, même si l'élément a été supprimé depuis.
+    let mut lien = lire_lien(&state, body.id).await?;
+    if lien.is_none() {
+        let existe = sqlx::query_scalar::<_, bool>(requete_objet)
+            .bind(body.element_id)
+            .bind(claims.cabinet_id)
+            .bind(intercalaire.1)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::internal("vérification élément"))?;
+        if !existe {
+            return Err(ApiError::not_found("Élément introuvable dans ce dossier"));
         }
-        ApiError::internal("rattachement élément")
-    })?;
-
-    Ok(Json(ElementIntercalaireResponse {
-        id: body.id,
-        intercalaire_id,
-        dossier_id: intercalaire.1,
-        type_element: body.type_element,
-        element_id: body.element_id,
-        revision: 1,
-    }))
+        sqlx::query(
+            r#"
+            INSERT INTO intercalaire_elements (
+                id, intercalaire_id, dossier_id, type_element, element_id,
+                revision, visibilite, restreint
+            )
+            VALUES ($1, $2, $3, $4, $5, 1, $6, $7)
+            ON CONFLICT (id) DO NOTHING
+            "#,
+        )
+        .bind(body.id)
+        .bind(intercalaire_id)
+        .bind(intercalaire.1)
+        .bind(&body.type_element)
+        .bind(body.element_id)
+        .bind(&intercalaire.2)
+        .bind(intercalaire.3)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| {
+            if let sqlx::Error::Database(db) = &e {
+                if db.constraint() == Some("intercalaire_elements_unique") {
+                    return ApiError::conflict("Élément déjà rattaché à cet intercalaire");
+                }
+            }
+            ApiError::internal("rattachement élément")
+        })?;
+        lien = lire_lien(&state, body.id).await?;
+    }
+    // Identifiant déjà pris par un autre lien : rien n'en est dit.
+    lien.filter(|lien| {
+        lien.intercalaire_id == intercalaire_id
+            && lien.type_element == body.type_element
+            && lien.element_id == body.element_id
+    })
+    .map(Json)
+    .ok_or_else(|| ApiError::not_found("Rattachement introuvable"))
 }
 
 #[utoipa::path(
@@ -475,10 +479,22 @@ pub async fn detacher_element(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return Ok(Json(RetirerIntercalaireResponse {
-            id: element_lien_id,
-            retire: true,
-        }));
+        let dossier_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT dossier_id FROM intercalaire_elements WHERE id = $1 AND cabinet_id = $2",
+        )
+        .bind(element_lien_id)
+        .bind(claims.cabinet_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| ApiError::internal("lecture rattachement"))?;
+        return rejeu_retrait(
+            &state,
+            &claims,
+            element_lien_id,
+            dossier_id,
+            "Rattachement introuvable",
+        )
+        .await;
     }
 
     let row = sqlx::query_as::<_, (Uuid, Uuid)>(
@@ -527,54 +543,62 @@ pub async fn detacher_element(
     }))
 }
 
-async fn verifier_element_metier(
-    state: &AppState,
-    cabinet_id: Uuid,
-    dossier_id: Uuid,
-    type_element: &str,
-    element_id: Uuid,
-) -> Result<(), ApiError> {
-    let existe = match type_element {
-        "piece" => {
-            sqlx::query_scalar::<_, bool>(
-                r#"
-                SELECT EXISTS (
-                    SELECT 1 FROM documents
-                    WHERE id = $1 AND cabinet_id = $2 AND dossier_id = $3
-                )
-                "#,
-            )
-            .bind(element_id)
-            .bind(cabinet_id)
-            .bind(dossier_id)
-            .fetch_one(&state.pool)
-            .await
-        }
-        "facture" => {
-            sqlx::query_scalar::<_, bool>(
-                r#"
-                SELECT EXISTS (
-                    SELECT 1 FROM factures
-                    WHERE id = $1 AND cabinet_id = $2 AND dossier_id = $3
-                )
-                "#,
-            )
-            .bind(element_id)
-            .bind(cabinet_id)
-            .bind(dossier_id)
-            .fetch_one(&state.pool)
-            .await
-        }
-        // mail / audience / note : tables métier pas encore livrées ; pas de FK.
-        "mail" | "audience" | "note" => return Ok(()),
-        _ => return Err(ApiError::bad_request("Type d'élément inconnu")),
+/// Présence de l'élément (`$1`) dans le cabinet (`$2`) et le dossier (`$3`). Un document à la corbeille n'y est plus.
+fn requete_objet(type_element: &str) -> Result<&'static str, ApiError> {
+    match type_element {
+        "mail" => Ok(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1 AND cabinet_id = $2 AND dossier_id = $3 AND etat_classement = 'classe')",
+        ),
+        "piece" => Ok(
+            "SELECT EXISTS (SELECT 1 FROM documents WHERE id = $1 AND cabinet_id = $2 AND dossier_id = $3 AND supprime_le IS NULL)",
+        ),
+        "facture" => Ok(
+            "SELECT EXISTS (SELECT 1 FROM factures WHERE id = $1 AND cabinet_id = $2 AND dossier_id = $3)",
+        ),
+        _ => Err(ApiError::bad_request(
+            "Type d'élément inconnu : mail, piece ou facture",
+        )),
     }
-    .map_err(|_| ApiError::internal("vérification élément"))?;
+}
 
-    if !existe {
-        return Err(ApiError::not_found("Élément introuvable dans ce dossier"));
+async fn lire_lien(
+    state: &AppState,
+    lien_id: Uuid,
+) -> Result<Option<ElementIntercalaireResponse>, ApiError> {
+    sqlx::query_as(
+        r#"
+        SELECT id, intercalaire_id, dossier_id, type_element, element_id, revision
+        FROM intercalaire_elements WHERE id = $1
+        "#,
+    )
+    .bind(lien_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("lecture rattachement"))
+}
+
+/// Clé déjà connue : `retire` dit si la ligne est partie. Une ligne encore là n'est annoncée qu'à qui voit son dossier.
+async fn rejeu_retrait(
+    state: &AppState,
+    claims: &AccessClaims,
+    id: Uuid,
+    dossier_restant: Option<Uuid>,
+    introuvable: &'static str,
+) -> Result<Json<RetirerIntercalaireResponse>, ApiError> {
+    if let Some(dossier_id) = dossier_restant {
+        exiger_visible_pour(
+            state,
+            claims.cabinet_id,
+            claims.sub,
+            dossier_id,
+            introuvable,
+        )
+        .await?;
     }
-    Ok(())
+    Ok(Json(RetirerIntercalaireResponse {
+        id,
+        retire: dossier_restant.is_none(),
+    }))
 }
 
 async fn charger_intercalaire(
@@ -605,25 +629,6 @@ async fn charger_intercalaire(
         nom: row.1,
         revision: row.2,
     })
-}
-
-async fn charger_revision_intercalaire(
-    state: &AppState,
-    cabinet_id: Uuid,
-    intercalaire_id: Uuid,
-) -> Result<i64, ApiError> {
-    sqlx::query_scalar::<_, i64>(
-        r#"
-        SELECT revision FROM intercalaires_personnalises
-        WHERE id = $1 AND cabinet_id = $2
-        "#,
-    )
-    .bind(intercalaire_id)
-    .bind(cabinet_id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("lecture intercalaire"))?
-    .ok_or_else(|| ApiError::not_found("Intercalaire introuvable"))
 }
 
 async fn dossier_visible_tx(

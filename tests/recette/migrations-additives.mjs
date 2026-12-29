@@ -29,6 +29,9 @@ const DROP_TRIGGER = /\bDROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?([\w".]+)/i;
 const DROP_CONSTRAINT = /\bDROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?([\w".]+)/i;
 const DELETE_GROUPE_ORPHELIN =
   /\bDELETE\s+FROM\s+groupes_acces\b[\s\S]*\bNOT\s+EXISTS\b/i;
+/** Consigne de l'architecte du 28/12/2026 (B6) : liens d'intercalaire sans objet, dans la migration 090 seulement. */
+const DELETE_LIEN_SANS_OBJET =
+  /\bDELETE\s+FROM\s+intercalaire_elements\b[\s\S]*\bNOT\s+EXISTS\b/i;
 const SET_NOT_NULL = /\bALTER\s+COLUMN\s+([\w"]+)\s+SET\s+NOT\s+NULL\b/gi;
 const ADD_COLUMN = /\bADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w"]+)/gi;
 const ALTER_TABLE = /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w."]+)/i;
@@ -91,6 +94,7 @@ for (const fichier of fichiers) {
         continue;
       }
       if (DELETE_GROUPE_ORPHELIN.test(sql)) continue;
+      if (fichier === "090_intercalaires_liens_sans_objet.sql" && DELETE_LIEN_SANS_OBJET.test(sql)) continue;
       erreurs.push(`${chemin}:${ligneInstruction} ${raison} — ${sql.trim().split("\n")[0]}`);
     }
     const table = ALTER_TABLE.exec(sql);
