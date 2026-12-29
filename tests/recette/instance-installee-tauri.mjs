@@ -12,7 +12,7 @@
  *   4. voit le serveur confirmer les deux écritures ;
  *   5. rouvert sans jeton en mémoire, retrouve son cabinet (identifiant rangé avec la session) et ses Réglages.
  *
- * Prérequis : Docker, Cargo, pnpm ; poste Windows (app Tauri en `tauri dev`). Un seul poste Tauri à la fois (port 9222).
+ * Prérequis : Docker, Cargo, pnpm ; poste Windows. Un seul poste Tauri à la fois (port 9222).
  * Aucun secret réel : tout est généré par l'installation, dans la durée de la recette, puis détruit (`down -v`).
  * Usage : node tests/recette/instance-installee-tauri.mjs
  */
@@ -229,7 +229,6 @@ async function main() {
     password: compte.motDePasse,
     secret: compte.totp,
     nomAppareil: "Poste recette instance installée",
-    mode: "copie",
   });
   app = ouvert.child;
   page = ouvert.page;
@@ -258,7 +257,8 @@ async function main() {
   // 3 et 4. Écriture du nom : base locale, file d'envoi, API, serveur.
   const nouveauNom = `Cabinet installé ${marque}`;
   await session.setField(page.send, "cabinet-nom", nouveauNom);
-  await evaluer(`document.getElementById("reglages-cabinet")?.requestSubmit()`);
+  await ouvrirSection("cabinet");
+  await cliquer(page.send, "#reglages-cabinet button[type=submit]");
   await attendre("nom confirmé par le serveur", () => sql("SELECT nom FROM cabinets"), (v) => v === nouveauNom, 90_000);
   ok(`le serveur confirme le nom écrit dans Réglages (« ${nouveauNom} »)`);
   await capture("1-reglages-cabinet-installe");
@@ -280,13 +280,13 @@ async function main() {
   const nouveauModele = modeleServeur === "{AAAA}/{N:4}" ? "{AAAA}-{N:4}" : "{AAAA}/{N:4}";
   await session.setField(page.send, "reference-modele", nouveauModele);
   await attendre("modèle saisi", () => valeurChamp("reference-modele"), (v) => v === nouveauModele, 5_000);
-  await evaluer(`document.querySelector("[data-testid=reglages-reference-enregistrer]")?.click()`);
+  await cliquer(page.send, "[data-testid=reglages-reference-enregistrer]");
   await attendre("modèle confirmé par le serveur", () => sql("SELECT reference_modele FROM cabinets"), (v) => v === nouveauModele, 30_000);
   ok(`le serveur confirme le modèle de référence écrit dans Réglages (« ${nouveauModele} »)`);
 
   // 5. Réouverture sans jeton en mémoire : identifiant conservé, base locale, Réglages.
   await arreterPoste();
-  app = session.startApp(POSTE_ID, PORT_WEBVIEW, "copie");
+  app = session.startApp(POSTE_ID, PORT_WEBVIEW);
   await session.waitCdp(app);
   page = await session.connectCdp(PORT_WEBVIEW, { diagnostic: true });
   await attendre("coque rouverte hors jeton", () => evaluer(`Boolean(document.querySelector("[data-testid=barre-haut]"))`), Boolean, 120_000);

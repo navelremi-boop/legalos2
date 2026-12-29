@@ -27,10 +27,12 @@ async function evaluer(send, expression) {
 }
 
 /** Exécutée dans la page : position du clic, ou raison de le refuser. */
-function situer(selecteur, texte) {
+function situer(selecteur, texte, dans) {
   const norme = (brut) => (brut ?? "").replace(/[\s\u00a0\u202f]+/gu, " ").replace(/’/gu, "'").trim();
   const candidats = [...document.querySelectorAll(selecteur)].filter(
-    (e) => texte === null || norme(e.textContent) === norme(texte),
+    (e) =>
+      (texte === null || norme(e.textContent) === norme(texte)) &&
+      (dans === null || norme(e.closest(dans.selecteur)?.textContent).includes(norme(dans.texte))),
   );
   if (candidats.length === 0) return { refus: "absent de la page" };
   if (candidats.length > 1) return { refus: `ambigu (${String(candidats.length)} éléments)` };
@@ -39,41 +41,45 @@ function situer(selecteur, texte) {
     return { refus: "caché" };
   }
   if (element.matches(":disabled") || element.closest("[inert]") !== null) return { refus: "inactif" };
-  const dansLaFenetre = (r) => {
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
-    return x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight;
-  };
-  let cadre = element.getBoundingClientRect();
   // 1 px : la taille des textes réservés aux lecteurs d'écran.
-  if (cadre.width <= 1 || cadre.height <= 1) return { refus: "de taille nulle" };
-  if (!dansLaFenetre(cadre)) {
-    // Ce que ferait l'utilisateur avec la molette.
-    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-    cadre = element.getBoundingClientRect();
-    if (!dansLaFenetre(cadre)) return { refus: "hors de la fenêtre" };
-  }
-  const x = cadre.left + cadre.width / 2;
-  const y = cadre.top + cadre.height / 2;
-  const touche = document.elementFromPoint(x, y);
-  if (touche !== element && !element.contains(touche)) {
+  const taille = element.getBoundingClientRect();
+  if (taille.width <= 1 || taille.height <= 1) return { refus: "de taille nulle" };
+  const point = () => {
+    const cadre = element.getBoundingClientRect();
+    const x = cadre.left + cadre.width / 2;
+    const y = cadre.top + cadre.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return { refus: "hors de la fenêtre" };
+    const touche = document.elementFromPoint(x, y);
+    if (touche !== null && element.contains(touche)) return { x, y };
     const par = touche === null ? "rien" : (touche.getAttribute("data-testid") ?? touche.tagName.toLowerCase());
     return { refus: `recouvert par ${par}` };
+  };
+  let vise = point();
+  if (vise.refus !== undefined) {
+    // Ce que ferait l'utilisateur avec la molette : elle ne fait pas défiler un cadre « overflow: hidden ».
+    const figes = [];
+    for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(parent);
+      const fige = (axe) => axe === "hidden" || axe === "clip";
+      if (fige(overflowX)) figes.push([parent, "scrollLeft", parent.scrollLeft]);
+      if (fige(overflowY)) figes.push([parent, "scrollTop", parent.scrollTop]);
+    }
+    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    for (const [parent, axe, avant] of figes) parent[axe] = avant;
+    vise = point();
+    if (vise.refus !== undefined) return vise;
   }
   window.__legalosClicRecu = false;
   element.addEventListener("click", () => {
     window.__legalosClicRecu = true;
   }, { once: true, capture: true });
-  return { x, y, page: performance.timeOrigin };
+  return { ...vise, page: performance.timeOrigin };
 }
 
-/**
- * Clique sur l'unique élément désigné par `selecteur` (et, si donné, par son `texte` exact). L'écran a `delaiMs` pour se
- * stabiliser ; passé ce délai, la raison du refus est levée.
- */
-export async function cliquer(send, selecteur, { texte = null, delaiMs = DELAI_MS } = {}) {
-  const appel = `(${situer.toString()})(${JSON.stringify(selecteur)}, ${JSON.stringify(texte)})`;
-  const nom = texte === null ? selecteur : `${selecteur} « ${texte} »`;
+/** Point à viser sur l'élément, une fois visible et immobile. Passé `delaiMs`, la raison du refus est levée. */
+async function viser(send, selecteur, { texte = null, dans = null, delaiMs = DELAI_MS }) {
+  const appel = `(${situer.toString()})(${JSON.stringify(selecteur)}, ${JSON.stringify(texte)}, ${JSON.stringify(dans)})`;
+  const nom = [selecteur, texte, dans && `dans ${dans.selecteur} « ${dans.texte} »`].filter(Boolean).join(" ");
   const debut = Date.now();
   let precedent = null;
   let refus = "page muette";
@@ -82,9 +88,7 @@ export async function cliquer(send, selecteur, { texte = null, delaiMs = DELAI_M
     if (vu !== undefined && vu.refus === undefined) {
       // Deux lectures au même endroit : l'élément ne bouge plus.
       if (precedent !== null && Math.abs(precedent.x - vu.x) < 1 && Math.abs(precedent.y - vu.y) < 1) {
-        await clicEn(send, vu);
-        await verifierRecu(send, nom, vu.page);
-        return;
+        return { ...vu, nom };
       }
       precedent = vu;
     } else {
@@ -96,14 +100,44 @@ export async function cliquer(send, selecteur, { texte = null, delaiMs = DELAI_M
   }
 }
 
-async function clicEn(send, { x, y }) {
-  const commun = { x, y, pointerType: "mouse" };
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...commun });
-  await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...commun });
-  await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, ...commun });
+/**
+ * Clique sur l'unique élément désigné par `selecteur` (et, si donné, par son `texte` exact). L'écran a `delaiMs` pour se
+ * stabiliser. `dans` : ligne ou bloc qui contient l'élément, reconnu à son texte. `fois: 2` : double clic.
+ */
+export async function cliquer(send, selecteur, { fois = 1, ...options } = {}) {
+  const vise = await viser(send, selecteur, options);
+  await clicEn(send, vise, fois);
+  await verifierRecu(send, vise);
 }
 
-async function verifierRecu(send, nom, page) {
+/** Amène la souris sur l'élément, mêmes options que `cliquer`, sans cliquer. */
+export async function survoler(send, selecteur, options = {}) {
+  const { x, y } = await viser(send, selecteur, options);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, pointerType: "mouse" });
+}
+
+/** Attend que `expression`, évaluée dans la page, soit vraie, et rend sa valeur. `quoi` : ce qui manque à l'échec. */
+export async function attendrePage(send, quoi, expression, delaiMs = 15_000) {
+  const debut = Date.now();
+  for (;;) {
+    // Page en cours de rechargement : illisible un instant.
+    const valeur = await evaluer(send, expression).catch(() => undefined);
+    if (valeur) return valeur;
+    if (Date.now() - debut > delaiMs) throw new Error(`${quoi} (dernière valeur ${JSON.stringify(valeur)})`);
+    await pause(PAUSE_MS);
+  }
+}
+
+async function clicEn(send, { x, y }, fois) {
+  const commun = { x, y, pointerType: "mouse" };
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...commun });
+  for (let clickCount = 1; clickCount <= fois; clickCount += 1) {
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount, ...commun });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount, ...commun });
+  }
+}
+
+async function verifierRecu(send, { nom, page }) {
   // Lecture impossible : la page se recharge peut-être. Seule une page qui répond tranche.
   let lu;
   for (let essai = 0; essai < 40 && lu === undefined; essai += 1) {
@@ -133,7 +167,8 @@ export async function presser(send, touche, code, texte) {
 
 /**
  * Essai négatif de `cliquer`, dans la page en cours : un bouton caché, vide, réservé aux lecteurs d'écran, inactif, hors
- * de la page ou recouvert est refusé et ne reçoit rien ; le même bouton, visible, est cliqué. Rend les refus obtenus.
+ * de la page, coupé ou recouvert est refusé et ne reçoit rien ; le même bouton, visible ou à portée de molette, est
+ * cliqué. Rend les refus obtenus.
  */
 export async function eprouverCliquer(send) {
   const CAS = [
@@ -143,10 +178,14 @@ export async function eprouverCliquer(send) {
     ["vide", "width:0;height:0;padding:0;border:0;overflow:hidden", "de taille nulle"],
     ["lecteur", "width:1px;height:1px;padding:0;border:0;overflow:hidden", "de taille nulle"],
     ["hors", "left:-5000px", "hors de la fenêtre"],
+    ["coupe", "position:static;margin-top:150px", "recouvert par essai-clic-voile"],
     ["recouvert", "", "recouvert par essai-clic-voile"],
     ["inactif", "", "inactif"],
+    ["defilant", "position:static;margin-top:150px", null],
     ["visible", "", null],
   ];
+  // Cadre plus petit que son contenu : la molette atteint le bouton si le cadre défile, jamais s'il est coupé.
+  const CADRES = { coupe: "hidden", defilant: "auto" };
   const refus = {};
   for (const [nom, style, attendu] of CAS) {
     await evaluer(
@@ -162,13 +201,15 @@ export async function eprouverCliquer(send) {
         bouton.disabled = ${JSON.stringify(nom === "inactif")};
         window.__essaiClics = 0;
         bouton.addEventListener("click", () => { window.__essaiClics += 1; });
-        zone.append(bouton);
-        if (${JSON.stringify(nom === "recouvert")}) {
-          const voile = document.createElement("div");
-          voile.dataset.testid = "essai-clic-voile";
-          voile.style.cssText = "position:fixed;inset:0;z-index:99999";
-          zone.append(voile);
-        }
+        const voile = document.createElement("div");
+        voile.dataset.testid = "essai-clic-voile";
+        const debord = ${JSON.stringify(CADRES[nom] ?? null)};
+        voile.style.cssText = "position:fixed;inset:0;z-index:" + (debord === null ? 99999 : 99997);
+        const cadre = document.createElement("div");
+        if (debord !== null) cadre.style.cssText = "position:fixed;left:40px;top:40px;width:160px;height:100px;z-index:99998;overflow:" + debord;
+        cadre.append(bouton);
+        zone.append(cadre);
+        if (${JSON.stringify(nom === "recouvert" || nom in CADRES)}) zone.append(voile);
         document.body.append(zone);
       })()`,
     );

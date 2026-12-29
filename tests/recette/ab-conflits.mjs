@@ -11,9 +11,6 @@
  * Usage : node tests/recette/ab-conflits.mjs [--passes 8] [--recette conflits-poste-tauri.mjs]
  *                                            [--sortie docs/journal/ab-powersync.md]
  *                                            [--arbres base,nouveau] [--env CLE=VALEUR] [--titre "…"]
- * Mesure du préchauffage de Vite (dette conflits-poste-tauri) : un seul arbre, une variable
- * d'environnement : --arbres nouveau --env LEGALOS_VITE_PRECHAUFFE=1 --passes 20
- *                   --sortie docs/journal/prechauffe-vite.md
  * Le fichier de sortie est réécrit après chaque passe : un arrêt garde les passes déjà mesurées.
  */
 import { spawn, spawnSync } from "node:child_process";

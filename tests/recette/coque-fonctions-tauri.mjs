@@ -5,6 +5,7 @@
  * le checkout principal (deux niveaux au-dessus) sans afficher le fichier.
  */
 import { spawn } from "node:child_process";
+import { attendrePage, cliquer, presser } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
 
@@ -47,25 +48,7 @@ async function syncTexte(send) {
 }
 
 async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie }) {
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(400);
-  if (!(await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`))) {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-    );
-    const debut = Date.now();
-    while (Date.now() - debut < 15_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) break;
-      await sleep(200);
-    }
-  }
-  if (!(await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`))) {
-    throw new Error("formulaire nouveau dossier absent");
-  }
+  await session.ouvrirFormulaire(send);
   await setField(send, "dossier-nom", nom);
   await evaluate(
     send,
@@ -82,7 +65,7 @@ async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie }) {
   await setField(send, "dossier-partie", partie);
   // L'identifiant de la création précédente reste affiché : effacé, il ne passe pas pour celui-ci.
   await evaluate(send, `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`);
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   const debut = Date.now();
   while (Date.now() - debut < 30_000) {
     const id = await evaluate(
@@ -106,7 +89,7 @@ async function main() {
   if (!jeton) fail("jeton démo absent");
 
   session.resetPostes([posteId]);
-  const app = session.startApp(posteId, cdpPort, "dev");
+  const app = session.startApp(posteId, cdpPort);
   try {
     await waitCdp(app);
     const { send, ws } = await connectCdp(cdpPort);
@@ -164,24 +147,7 @@ async function main() {
     // Ouvrir le premier dossier par la palette de commandes (barre du haut).
     await session.ouvrirPalette(send);
     await setField(send, "palette-recherche", `RG${marque}A`);
-    const debutPal = Date.now();
-    let choisi = false;
-    while (Date.now() - debutPal < 10_000) {
-      const btn = await evaluate(
-        send,
-        `Boolean(document.querySelector('[data-testid=palette-resultat][data-dossier-id="${id1}"]'))`,
-      );
-      if (btn) {
-        await evaluate(
-          send,
-          `document.querySelector('[data-testid=palette-resultat][data-dossier-id="${id1}"]')?.click()`,
-        );
-        choisi = true;
-        break;
-      }
-      await sleep(250);
-    }
-    if (!choisi) fail("résultat palette absent");
+    await cliquer(send, `[data-testid=palette-resultat][data-dossier-id="${id1}"]`, { delaiMs: 10_000 });
     ok("ouverture depuis la palette");
 
     // Deux autres dossiers pour overflow onglets.
@@ -234,27 +200,32 @@ async function main() {
     }
     ok("onglets → menu overflow à ~800 px");
 
+    // À la taille de la fenêtre : le menu s'ouvre, ses entrées et ses « × » se cliquent vraiment, Échap le ferme.
+    const boutonMenu = "[data-testid=onglets-overflow]";
+    const ligneMenu = (nom) => ({ dans: { selecteur: ".onglets-overflow__ligne", texte: `${nom} ${marque}` } });
+    const menuFerme = `document.querySelector(".onglets-overflow__menu") === null`;
+    await cliquer(send, boutonMenu);
+    await cliquer(send, ".onglets-overflow__item", ligneMenu("Coque Gamma"));
+    await attendrePage(send, "dossier du menu non ouvert", `document.querySelector("[data-testid=ecran-dossier]")?.getAttribute("data-dossier-id") === ${JSON.stringify(id3)}`);
+    await attendrePage(send, "menu resté ouvert après le choix", menuFerme, 5_000);
+    await cliquer(send, boutonMenu);
+    await presser(send, "Escape", 27);
+    await attendrePage(send, "menu resté ouvert après Échap", menuFerme, 5_000);
+    await cliquer(send, boutonMenu);
+    await cliquer(send, ".onglets-overflow__ligne .onglet-dossier__fermer", ligneMenu("Coque Beta"));
+    await cliquer(send, boutonMenu);
+    await attendrePage(
+      send,
+      "dossier fermé encore au menu",
+      `(() => { const t = [...document.querySelectorAll(".onglets-overflow__item")].map((e) => e.textContent ?? ""); return t.length > 0 && !t.some((x) => x.includes("Coque Beta")); })()`,
+      5_000,
+    );
+    await presser(send, "Escape", 27);
+    ok("menu des dossiers supplémentaires : ouvrir, fermer un dossier, Échap");
+
     // Saisie de temps depuis la barre d'actions (dossier ouvert) + chrono.
-    const dossierOuvert = await evaluate(
-      send,
-      `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`,
-    );
-    if (!dossierOuvert) {
-      await evaluate(
-        send,
-        `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-      );
-      await sleep(400);
-      await evaluate(send, `document.querySelector("[data-testid=liste-dossier]")?.click()`);
-      await sleep(800);
-    }
-    if (!(await evaluate(send, `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`))) {
-      fail("aucun dossier ouvert pour la saisie de temps");
-    }
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => /saisir du temps/i.test(b.textContent || "")) || null)?.click()`,
-    );
+    await session.ouvrirDossier(send, id4);
+    await session.cliquerAction(send, "Saisir du temps");
     const debutTemps = Date.now();
     let prefere = "";
     while (Date.now() - debutTemps < 20_000) {
@@ -271,9 +242,9 @@ async function main() {
       await sleep(300);
     }
     if (!prefere) fail("dossier non pré-sélectionné pour la saisie de temps");
-    await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
-    await sleep(200);
-    await evaluate(send, `document.querySelector("[data-testid=chrono-barre]")?.click()`);
+    // Retour au dossier : l'écran Temps doit s'ouvrir par le chronomètre, pas être déjà là.
+    await session.ouvrirDossier(send, id4);
+    await cliquer(send, "[data-testid=chrono-barre]");
     const debutChrono = Date.now();
     while (Date.now() - debutChrono < 15_000) {
       if (await evaluate(send, `Boolean(document.getElementById("temps-dossier"))`)) break;
@@ -283,15 +254,10 @@ async function main() {
       fail("formulaire temps (chronomètre) absent");
     }
     ok("saisie de temps depuis barre d'actions et chronomètre");
-    await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
-    await sleep(200);
 
     // Calcul de délai depuis la barre d'actions du dossier (la saisie de temps a quitté l'écran du dossier).
     await session.ouvrirDossier(send, id4);
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => /calculer un d[eé]lai/i.test(b.textContent || "")) || null)?.click()`,
-    );
+    await session.cliquerAction(send, "Calculer un délai");
     const debutDelai = Date.now();
     while (Date.now() - debutDelai < 10_000) {
       if (await evaluate(send, `Boolean(document.querySelector("[data-testid=formulaire-delai]"))`)) break;
@@ -319,8 +285,7 @@ async function main() {
     if (!delaiOk.type) fail("bibliothèque de types de délai absente");
     if (!delaiOk.lieu) fail("lieu partie (métropole / outre-mer / étranger) incomplet");
     ok("calcul de délai (bibliothèque, lieu, H7)");
-    await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
-    await sleep(200);
+    await session.fermerPanneau(send);
 
     // Réglages : nom du cabinet + thème.
     await session.ouvrirReglages(send);
@@ -340,7 +305,8 @@ async function main() {
     );
     const nomTest = `Cabinet Coque ${marque}`;
     await setField(send, "cabinet-nom", nomTest);
-    await evaluate(send, `document.getElementById("cabinet-nom")?.closest("form")?.requestSubmit()`);
+    await cliquer(send, "[data-testid=reglages-section-cabinet]");
+    await cliquer(send, "#reglages-cabinet button[type=submit]", { delaiMs: 15_000 });
     await sleep(500);
     await evaluate(
       send,

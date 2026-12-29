@@ -24,6 +24,8 @@ import { creerSession, sqliteLocal, sleep, sqlServeur } from "./lib/poste-sessio
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
 const api = `${instance}/api`;
 
+const session = creerSession("s7-sync");
+
 function fail(message) {
   console.error(`s7-sync-bidirectionnelle: FAIL — ${message}`);
   process.exit(1);
@@ -51,12 +53,27 @@ async function creerCompte(jeton, { id, hote, port, adresse, utilisateur = "capa
   if (texte.includes(MOT_IMAP_TEST)) fail("mot de passe dans la réponse HTTP");
 }
 
-async function reflet({ id, messageId, hote, port, action, predicat, utilisateur = "capa", delai = 45_000 }) {
+/**
+ * Relève demandée par la commande « Reconnecter » de Réglages. Sans QRESYNC ni CONDSTORE, le moteur ne photographie la
+ * boîte que toutes les 10 minutes, même réveillé ; de nouveaux identifiants, ici les mêmes, relancent sa relève.
+ */
+async function reconnecter(jeton, { id, hote, port, utilisateur = "capa" }) {
+  const reponse = await fetch(`${api}/messagerie/comptes/${id}/connexion`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
+    body: JSON.stringify({ hote, port, utilisateur, mot_de_passe: MOT_IMAP_TEST, tls: false }),
+  });
+  if (!reponse.ok) fail(`reconnexion de la boîte → ${reponse.status}`);
+}
+
+/** `relever` : demande la relève au moteur, sur un serveur dont le réveil ne la déclenche pas. */
+async function reflet({ id, messageId, hote, port, action, predicat, utilisateur = "capa", delai = 45_000, relever = async () => {} }) {
   const uid = await sqlServeur(
     `SELECT uid FROM messages WHERE compte_id = '${id}' AND message_id = '${messageId}'`,
   );
   if (!uid) fail(`uid absent pour ${action}`);
   agirImap({ hote, port, utilisateur, action, uid });
+  await relever();
   try {
     await attendreSql(
       `SELECT COALESCE(string_agg(dossier_imap || ':' || lu::text || ':' || array_to_string(drapeaux, ' '), '|'), '') FROM messages WHERE compte_id = '${id}' AND message_id = '${messageId}'`,
@@ -119,6 +136,8 @@ async function main() {
   await envoyerSmtp({ port: 3025, de: "tiers@example.com", a: "capa", messageId: midLu, sujet: "lu" });
   await envoyerSmtp({ port: 3025, de: "tiers@example.com", a: "capa", messageId: midMove, sujet: "deplacer" });
   await envoyerSmtp({ port: 3025, de: "tiers@example.com", a: "capa", messageId: midSuppr, sujet: "supprimer" });
+  const relever = () => reconnecter(jeton, { id: idRepli, hote: greenmail, port: 3143 });
+  await relever();
   await attendreSql(
     `SELECT COUNT(*) FROM messages WHERE compte_id = '${idRepli}' AND message_id IN ('${midLu}', '${midMove}', '${midSuppr}')`,
     (v) => v === "3",
@@ -132,6 +151,7 @@ async function main() {
     port: 3143,
     action: "drapeaux",
     predicat: (v) => v.includes(":t:") || v.includes(":true:"),
+    relever,
   });
   const lu = await sqlServeur(
     `SELECT lu::text || ' ' || array_to_string(drapeaux, ' ') FROM messages WHERE compte_id = '${idRepli}' AND message_id = '${midLu}'`,
@@ -145,6 +165,7 @@ async function main() {
     port: 3143,
     action: "deplacer",
     predicat: (v) => v.startsWith("Sent:"),
+    relever,
   });
   await reflet({
     id: idRepli,
@@ -153,6 +174,7 @@ async function main() {
     port: 3143,
     action: "supprimer",
     predicat: (v) => v === "",
+    relever,
   });
   await cheminDistinct(idRepli, "repli", "CHANGEDSINCE");
 
@@ -205,7 +227,6 @@ async function main() {
     predicat: (v) => v === "",
   });
 
-  const session = creerSession("s7-sync");
   spawnSync("docker", ["restart", conteneur("legalos-instance-powersync")[0] ?? "legalos-instance-powersync-1"], {
     stdio: "inherit",
   });
@@ -234,7 +255,7 @@ async function main() {
     );
     if (!/Flag/i.test(drapeauxPoste)) throw new Error(`poste sans le drapeau (${drapeauxPoste})`);
   } finally {
-    session.stopApp(poste);
+    await session.stopApp(poste);
     session.fermer();
   }
 
@@ -362,13 +383,17 @@ async function mesurer(libelle, hoteApi, portApi, hoteImap, portImap, preparer) 
     messageId,
     sujet: "volume",
   });
+  // Jeton neuf : le premier a pu expirer pendant la relève des 50 000 messages.
+  if (libelle === "repli") await reconnecter(await demoAccessToken(api, `s7-volume-${libelle}-2`), { id, hote: hoteApi, port: portApi });
   await attendreSql(
     `SELECT COUNT(*) FROM messages WHERE compte_id = '${id}' AND message_id = '${messageId}'`,
     (v) => v === "1",
     120_000,
   );
   const reveil = Date.now() - avant;
-  console.log(`MESURE ${libelle} initial_ms=${initial} reveil_ms=${reveil} messages=${n}`);
+  // En repli, la relève suit la reconnexion demandée, pas l'arrivée du message : ce n'est pas un réveil (BLOCAGES, B31).
+  const mesure = libelle === "repli" ? "reconnexion_ms" : "reveil_ms";
+  console.log(`MESURE ${libelle} initial_ms=${initial} ${mesure}=${reveil} messages=${n}`);
   await retirerComptes(`'${id}'`);
 }
 

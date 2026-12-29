@@ -14,13 +14,10 @@
  * - une adresse donnée par l'interface à `connect_powersync` ne reçoit rien : le jeton ne part que vers l'adresse
  *   rangée avec lui.
  *
- * Usage : node tests/recette/stabilisation-deconnexion.mjs   (après un `--build` d'une recette du poste)
+ * Usage : node tests/recette/stabilisation-deconnexion.mjs [--build]
  * Ne journalise aucun secret.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { effacerPosteLocal, entreePresente, lieuxPoste } from "./lib/effacer-poste.mjs";
@@ -28,9 +25,6 @@ import { renommageAccepte } from "./lib/poste-essai.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 import { creerFauxServeur, creerRelais, estEnvoi, estRenouvellement } from "./lib/relais-instance.mjs";
 
-const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const cible = join(racine, "target-recette");
-const exe = join(cible, "debug", "legal-os-poste.exe");
 const session = creerSession("stab-deconnexion");
 const { fail, ok, ouvrirPoste, stopApp, evaluate, ecranAuth, deconnecter, login, apiJson, assurerInstance, fermer, marque } = session;
 const posteId = `ctldeco${marque}`;
@@ -87,8 +81,6 @@ async function fileEtRefus(send, id) {
 }
 
 async function main() {
-  if (!existsSync(exe)) fail(`binaire de recette absent (${exe}) : lancer d'abord une recette avec --build`);
-  process.env.CARGO_TARGET_DIR = cible;
   process.env.LEGALOS_RECETTE = "1";
   await assurerInstance();
 
@@ -120,7 +112,6 @@ async function main() {
       password: demoPassword,
       secret: totpSecretB32,
       nomAppareil: appareil,
-      mode: "copie",
       instance: relais.url,
     }));
     const { send } = page;

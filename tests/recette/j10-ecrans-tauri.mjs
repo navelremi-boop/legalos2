@@ -5,10 +5,10 @@
  */
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 
-process.env.LEGALOS_CARGO_TARGET = "C:\\Users\\PC\\legalos2\\.worktrees\\j9\\target";
 const ui = creerSession("j10");
 const {
   api,
@@ -59,10 +59,6 @@ async function attendreSqlite(id, sql, predicat) {
     await sleep(1000);
   }
   fail(`SQLite : ${dernier}`);
-}
-
-async function cliquer(send, selecteur) {
-  await evaluate(send, `document.querySelector(${JSON.stringify(selecteur)})?.click()`);
 }
 
 async function attendreSelecteur(send, selecteur) {

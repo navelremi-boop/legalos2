@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { cliquer, presser, taperDans } from "./lib/cliquer.mjs";
 
 /**
  * @param {object} ctx
@@ -22,10 +23,10 @@ import { randomUUID } from "node:crypto";
  * @param {object} [ctx.auth]
  */
 export async function prouverPucesTauriClasseur(ctx) {
-  const { ok, fail, evaluate, sleep, dossierId, jeton, api, sqlServeur, page } = ctx;
+  const { ok, fail, evaluate, sleep, dossierId, jeton, api, sqlServeur, page, session } = ctx;
+  const clic = (selecteur, options) => cliquer(page.send, selecteur, options);
 
   async function touche(modifiers, key, windowsVirtualKeyCode) {
-    if (!page?.send) return false;
     await page.send("Input.dispatchKeyEvent", {
       type: "keyDown",
       modifiers,
@@ -42,8 +43,8 @@ export async function prouverPucesTauriClasseur(ctx) {
       windowsVirtualKeyCode,
       nativeVirtualKeyCode: windowsVirtualKeyCode,
     });
-    return true;
   }
+  const CTRL = 2;
 
   async function attendre(label, expr, ms = 30_000) {
     const debut = Date.now();
@@ -78,21 +79,51 @@ export async function prouverPucesTauriClasseur(ctx) {
   }
 
   async function ouvrirIntercalaireDocuments() {
-    await evaluate(
-      `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    await sleep(400);
-    await attendre(
-      "liste dossier",
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)}))`,
-      60_000,
-    );
-    await evaluate(
-      `document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)})?.click()`,
-    );
-    await sleep(600);
-    await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
+    // Retour par la liste : l'écran relit la base.
+    await clic("[data-testid=nav-dossiers]");
+    await session.ouvrirDossier(page.send, dossierId);
+    await clic("[data-testid=intercalaire-documents]");
     await attendre("arbre documents", `Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
+  }
+
+  const lireLigne = (sql, ...args) =>
+    evaluate(`(async () => (await window.__legalosRecette.lireSqlite(${JSON.stringify(sql)}, ${JSON.stringify(args)}))?.[0] ?? null)()`);
+
+  const ouvrirRacine = () => clic("[data-testid=documents-fil] > button:first-child");
+
+  const nomDansArbre = (id) =>
+    `[data-testid=repertoire][data-repertoire-id="${id}"] > .classeur-arbre__ligne > [data-testid=documents-nom-sous-chemise]`;
+
+  /** Ouvre la sous-chemise dans l'arbre, depuis la racine : une sous-chemise fermée cache ses enfants. */
+  async function ouvrirSousChemise(id) {
+    const chemin = [id];
+    for (let parent = id; parent; ) {
+      parent = (await lireLigne("SELECT parent_id FROM repertoires WHERE id = ?", parent))?.parent_id;
+      if (parent) chemin.unshift(parent);
+    }
+    for (const etape of chemin) await clic(nomDansArbre(etape), { delaiMs: 20_000 });
+  }
+
+  /** Montre le document dans sa sous-chemise et le choisit. */
+  async function choisirDocument(id) {
+    const { repertoire_id } = await lireLigne("SELECT repertoire_id FROM documents WHERE id = ?", id);
+    if (repertoire_id) await ouvrirSousChemise(repertoire_id);
+    else await ouvrirRacine();
+    await clic(`[data-testid=document][data-document-id="${id}"]`, { delaiMs: 20_000 });
+  }
+
+  async function saisir(champ, valeur) {
+    await taperDans(page.send, champ, valeur);
+    await presser(page.send, "Enter", 13, "\r");
+  }
+
+  async function creerSousChemiseUi(nom) {
+    await clic("[data-testid=documents-nouvelle-sous-chemise]");
+    await saisir("[data-testid=documents-creation] input", nom);
+    await attendre(`« ${nom} » créée`, `document.querySelector("[data-testid=documents-creation]") === null`, 20_000);
+    const id = (await lireLigne("SELECT id FROM repertoires WHERE dossier_id = ? AND nom = ? AND (supprime_le IS NULL OR supprime_le = '')", dossierId, nom))?.id ?? null;
+    if (id) await attendre(`« ${nom} » dans l'arbre`, `document.querySelector(${JSON.stringify(nomDansArbre(id))}) !== null`, 10_000);
+    return id;
   }
 
   const tmpRoot = mkdtempSync(join(tmpdir(), "legalos-classeur-"));
@@ -253,8 +284,7 @@ export async function prouverPucesTauriClasseur(ctx) {
 
     // ——— 5. Chrono après import ; corbeille absente du Chrono ———
     const idChrono = bilanFichier.reussis[0].documentId;
-    await evaluate(`document.querySelector("[data-testid=intercalaire-chrono]")?.click()`);
-    await sleep(800);
+    await clic("[data-testid=intercalaire-chrono]");
     const dansChrono = await evaluate(
       `(async () => {
         const items = await window.__legalosRecette.lireSqlite(
@@ -272,49 +302,27 @@ export async function prouverPucesTauriClasseur(ctx) {
       20_000,
     );
     // Corbeille
-    await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
-    await sleep(600);
-    await evaluate(
+    await clic("[data-testid=intercalaire-documents]");
+    await choisirDocument(idChrono);
+    await touche(0, "Delete", 46);
+    await attendre(
+      "document à la corbeille",
       `(async () => {
-        const el = document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${idChrono}"]`)});
-        el?.click();
-        return Boolean(el);
+        const rows = await window.__legalosRecette.lireSqlite("SELECT supprime_le FROM documents WHERE id = ?", [${JSON.stringify(idChrono)}]);
+        return Boolean(rows?.[0]?.supprime_le);
       })()`,
+      10_000,
     );
-    await sleep(200);
-    await evaluate(
-      `document.querySelector("[data-testid=documents-contenu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }))`,
-    );
-    // Focus sur le classeur root
-    await evaluate(
+    await clic("[data-testid=intercalaire-chrono]");
+    // piece-seule (2) reste ; l'original corbeillé doit être absent
+    await attendre(
+      "document à la corbeille absent du Chrono affiché",
       `(() => {
-        const root = document.querySelector("[data-testid=documents-arbre]")?.closest("[tabindex],div");
-        root?.focus?.();
-        root?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
-        return true;
+        const pieces = [...document.querySelectorAll("[data-testid=chrono-item]")].map((el) => el.textContent || "").filter((t) => t.includes("piece-seule"));
+        return pieces.length > 0 && pieces.every((t) => t.includes("(2)"));
       })()`,
+      10_000,
     );
-    await sleep(1_500);
-    // Soft-delete via hook local si UI n'a pas capté
-    const dejaCorb = await evaluate(
-      `(async () => {
-        const rows = await window.__legalosRecette.lireSqlite(
-          "SELECT supprime_le FROM documents WHERE id = ?",
-          [${JSON.stringify(idChrono)}],
-        );
-        return rows?.[0]?.supprime_le != null && rows[0].supprime_le !== "";
-      })()`,
-    );
-    if (!dejaCorb) {
-      await json(`/documents/${idChrono}/corbeille`, "POST", { idempotence_cle: randomUUID() });
-      await sleep(2_000);
-    }
-    await evaluate(`document.querySelector("[data-testid=intercalaire-chrono]")?.click()`);
-    await sleep(1_000);
-    const encoreChrono = await evaluate(
-      `([...document.querySelectorAll("[data-testid=chrono-item]")].some((el) => (el.textContent || "").includes("piece-seule") && !(el.textContent || "").includes("(2)")))`,
-    );
-    // piece-seule (2) peut rester ; l'original corbeillé doit être absent
     const sqlChrono = await evaluate(
       `(async () => {
         const rows = await window.__legalosRecette.lireSqlite(
@@ -340,62 +348,17 @@ export async function prouverPucesTauriClasseur(ctx) {
       })()`,
     );
     if (!repUi) fail("sous-chemise UI absente pour renommage");
-    await attendre(
-      "rep UI visible",
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repUi}"] [data-testid=documents-nom-sous-chemise]`)}))`,
-      20_000,
-    );
-    // Ouvrir (sélection) puis double-clic / F2.
-    await evaluate(
-      `document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repUi}"] [data-testid=documents-nom-sous-chemise]`)})?.click()`,
-    );
-    await sleep(500);
-    await evaluate(
-      `(() => {
-        const nom = document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repUi}"] [data-testid=documents-nom-sous-chemise]`)});
-        nom?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2, view: window }));
-        return Boolean(nom);
-      })()`,
-    );
-    await sleep(500);
-    let aInput = await evaluate(`Boolean(document.querySelector("[data-testid=documents-renommage]"))`);
-    if (!aInput) {
-      await evaluate(
-        `(() => {
-          const root = document.querySelector("[data-testid=arborescence]");
-          root?.focus();
-          root?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true, view: window }));
-          return true;
-        })()`,
-      );
-      await sleep(500);
-      aInput = await evaluate(`Boolean(document.querySelector("[data-testid=documents-renommage]"))`);
-    }
-    if (!aInput) {
-      // Dernier recours : double-clic sur la ligne contenu si présente.
-      await evaluate(
-        `(() => {
-          const lig = document.querySelector(${JSON.stringify(`[data-testid=contenu-repertoire][data-repertoire-id="${repUi}"]`)});
-          lig?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2, view: window }));
-          return Boolean(lig);
-        })()`,
-      );
-      await sleep(500);
-      aInput = await evaluate(`Boolean(document.querySelector("[data-testid=documents-renommage]"))`);
-    }
-    if (!aInput) fail("saisie renommage F2/double-clic absente");
-    const renomme = await evaluate(
-      `(() => {
-        const input = document.querySelector("[data-testid=documents-renommage]");
-        if (!input) return false;
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-        setter?.call(input, "Sous-chemise renommee F2");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        return true;
-      })()`,
-    );
-    if (!renomme) fail("saisie renommage F2/double-clic absente");
+    const renommage = "[data-testid=documents-renommage]";
+    const renommagePresent = (attendu) => attendre(`renommage ${attendu ? "ouvert" : "fermé"}`, `(document.querySelector("${renommage}") !== null) === ${String(attendu)}`, 5_000);
+    // Double clic, abandonné par Échap, puis F2.
+    await clic(nomDansArbre(repUi), { fois: 2, delaiMs: 20_000 });
+    await renommagePresent(true);
+    await presser(page.send, "Escape", 27);
+    await renommagePresent(false);
+    await ouvrirSousChemise(repUi);
+    await presser(page.send, "F2", 113);
+    await renommagePresent(true);
+    await saisir(renommage, "Sous-chemise renommee F2");
     await attendre(
       "renommage appliqué",
       `(async () => {
@@ -411,126 +374,20 @@ export async function prouverPucesTauriClasseur(ctx) {
 
     // ——— 7. Déplacement DnD interne + Ctrl+X/V ———
     // Revenir à la racine pour créer les deux sous-chemises au même niveau.
-    await evaluate(
-      `(() => {
-        const racine = [...document.querySelectorAll("[data-testid=documents-fil] button, [data-testid=documents-fil] a")]
-          .find((b) => /Documents/i.test(b.textContent || ""));
-        racine?.click();
-        return true;
-      })()`,
-    );
-    await sleep(300);
-    async function creerSousChemiseUi(nom) {
-      await evaluate(`document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click()`);
-      await sleep(300);
-      const okSaisie = await evaluate(
-        `(() => {
-          const input = document.querySelector("[data-testid=documents-creation] input");
-          if (!input) return false;
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-          setter?.call(input, ${JSON.stringify(nom)});
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-          return true;
-        })()`,
-      );
-      if (!okSaisie) fail(`saisie création « ${nom} » absente`);
-      await sleep(1_800);
-    }
-    await creerSousChemiseUi("CibleColler");
-    await evaluate(
-      `(() => {
-        const racine = [...document.querySelectorAll("[data-testid=documents-fil] button, [data-testid=documents-fil] a")]
-          .find((b) => /Documents/i.test(b.textContent || ""));
-        racine?.click();
-        return true;
-      })()`,
-    );
-    await sleep(300);
-    await creerSousChemiseUi("ADeplacer");
-    const idsMove = await evaluate(
-      `(async () => {
-        const a = await window.__legalosRecette.lireSqlite(
-          "SELECT id FROM repertoires WHERE dossier_id = ? AND nom = ? AND (supprime_le IS NULL OR supprime_le = '') LIMIT 1",
-          [${JSON.stringify(dossierId)}, "ADeplacer"],
-        );
-        const b = await window.__legalosRecette.lireSqlite(
-          "SELECT id FROM repertoires WHERE dossier_id = ? AND nom = ? AND (supprime_le IS NULL OR supprime_le = '') LIMIT 1",
-          [${JSON.stringify(dossierId)}, "CibleColler"],
-        );
-        return { a: a?.[0]?.id ?? null, b: b?.[0]?.id ?? null };
-      })()`,
-    );
+    await ouvrirRacine();
+    const cible = await creerSousChemiseUi("CibleColler");
+    await ouvrirRacine();
+    const idsMove = { a: await creerSousChemiseUi("ADeplacer"), b: cible };
     if (!idsMove?.a || !idsMove?.b) fail(`reps déplacement absentes : ${JSON.stringify(idsMove)}`);
-    // Ctrl+X / Ctrl+V : clic sur le nom (ouvre + sélectionne), puis keydown sur l'arborescence.
-    const clickNomRep = async (id) => {
-      await attendre(
-        `rep visible ${id.slice(0, 8)}`,
-        `Boolean(document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${id}"]`)}))`,
-        20_000,
-      );
-      const okClick = await evaluate(
-        `(() => {
-          const rep = document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${id}"]`)});
-          if (!rep) return false;
-          const nom = rep.querySelector("[data-testid=documents-nom-sous-chemise]");
-          if (nom) {
-            nom.click();
-            return true;
-          }
-          // Fallback : ligne contenu / bouton générique.
-          const btn = rep.querySelector("button.classeur-arbre__nom, button");
-          btn?.click();
-          return Boolean(btn);
-        })()`,
-      );
-      if (!okClick) fail(`nom sous-chemise introuvable pour ${id}`);
-      await sleep(400);
-    };
-    await clickNomRep(idsMove.a);
-    const cutOk = await evaluate(
-      `(() => {
-        const root = document.querySelector("[data-testid=arborescence]");
-        if (!root) return false;
-        root.focus();
-        return root.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "x",
-            code: "KeyX",
-            ctrlKey: true,
-            bubbles: true,
-            cancelable: true,
-            view: window,
-          }),
-        );
-      })()`,
+    await ouvrirSousChemise(idsMove.a);
+    await touche(CTRL, "x", 88);
+    await attendre(
+      "Ctrl+X : avis « prêt à déplacer »",
+      `/pret a deplacer/i.test((document.querySelector("[data-testid=documents-avis]")?.textContent ?? "").normalize("NFD").replace(/\\p{M}/gu, ""))`,
+      5_000,
     );
-    await sleep(400);
-    const avisCouper = String(
-      (await evaluate(`document.querySelector("[data-testid=documents-avis]")?.textContent ?? ""`)) ?? "",
-    );
-    const avisNorm = avisCouper.normalize("NFD").replace(/\p{M}/gu, "");
-    if (!/pret a deplacer/i.test(avisNorm)) {
-      fail(`Ctrl+X : avis « prêt à déplacer » absent (cutOk=${cutOk} avis=${JSON.stringify(avisCouper)})`);
-    }
-    await clickNomRep(idsMove.b);
-    await evaluate(
-      `(() => {
-        const root = document.querySelector("[data-testid=arborescence]");
-        root?.focus();
-        root?.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "v",
-            code: "KeyV",
-            ctrlKey: true,
-            bubbles: true,
-            cancelable: true,
-            view: window,
-          }),
-        );
-        return true;
-      })()`,
-    );
+    await ouvrirSousChemise(idsMove.b);
+    await touche(CTRL, "v", 86);
     await attendre(
       "Ctrl+X/V",
       `(async () => {
@@ -543,37 +400,8 @@ export async function prouverPucesTauriClasseur(ctx) {
       20_000,
     );
     // DnD interne : créer C à la racine puis la glisser sous CibleColler.
-    await evaluate(
-      `(() => {
-        const racine = [...document.querySelectorAll("[data-testid=documents-fil] button, [data-testid=documents-fil] a")]
-          .find((b) => /Documents/i.test(b.textContent || ""));
-        racine?.click();
-        return true;
-      })()`,
-    );
-    await sleep(400);
-    await evaluate(`document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click()`);
-    await sleep(300);
-    await evaluate(
-      `(() => {
-        const input = document.querySelector("[data-testid=documents-creation] input");
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-        setter?.call(input, "AGlisser");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        return true;
-      })()`,
-    );
-    await sleep(2_000);
-    const idGlisse = await evaluate(
-      `(async () => {
-        const rows = await window.__legalosRecette.lireSqlite(
-          "SELECT id FROM repertoires WHERE dossier_id = ? AND nom = ? LIMIT 1",
-          [${JSON.stringify(dossierId)}, "AGlisser"],
-        );
-        return rows?.[0]?.id ?? null;
-      })()`,
-    );
+    await ouvrirRacine();
+    const idGlisse = await creerSousChemiseUi("AGlisser");
     if (!idGlisse) fail("AGlisser absente");
     const dndOk = await evaluate(
       `(async () => {
@@ -624,41 +452,10 @@ export async function prouverPucesTauriClasseur(ctx) {
       })()`,
     );
     if (versionsAvant < 1) fail(`document sans version avant move : ${versionsAvant}`);
-    // Afficher le document (racine ou sous-chemise) puis Ctrl+X → coller sous CibleColler.
-    await evaluate(
-      `(() => {
-        const racine = [...document.querySelectorAll("[data-testid=documents-fil] button, [data-testid=documents-fil] a")]
-          .find((b) => /Documents/i.test(b.textContent || ""));
-        racine?.click();
-        return true;
-      })()`,
-    );
-    await sleep(400);
-    if (docMove.repertoire_id) {
-      await clickNomRep(docMove.repertoire_id);
-    }
-    await evaluate(
-      `document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${docMove.id}"]`)})?.click()`,
-    );
-    await sleep(400);
-    await evaluate(
-      `(() => {
-        const root = document.querySelector("[data-testid=arborescence]");
-        root?.focus();
-        root?.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", ctrlKey: true, bubbles: true, cancelable: true, view: window }));
-        return true;
-      })()`,
-    );
-    await sleep(400);
-    await clickNomRep(idsMove.b);
-    await evaluate(
-      `(() => {
-        const root = document.querySelector("[data-testid=arborescence]");
-        root?.focus();
-        root?.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", ctrlKey: true, bubbles: true, cancelable: true, view: window }));
-        return true;
-      })()`,
-    );
+    await choisirDocument(docMove.id);
+    await touche(CTRL, "x", 88);
+    await ouvrirSousChemise(idsMove.b);
+    await touche(CTRL, "v", 86);
     await attendre(
       "doc déplacé",
       `(async () => {
@@ -677,48 +474,9 @@ export async function prouverPucesTauriClasseur(ctx) {
       20_000,
     );
     // Renommage F2 du document (extension conservée).
-    await evaluate(
-      `document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${docMove.id}"]`)})?.click()`,
-    );
-    await sleep(400);
-    await evaluate(
-      `(() => {
-        const root = document.querySelector("[data-testid=arborescence]");
-        root?.focus();
-        root?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true, view: window }));
-        return true;
-      })()`,
-    );
-    await sleep(400);
-    let renDocInput = await evaluate(
-      `Boolean(document.querySelector("[data-testid=documents-renommage-document]"))`,
-    );
-    if (!renDocInput) {
-      await evaluate(
-        `(() => {
-          const cell = document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${docMove.id}"]`)});
-          cell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, view: window }));
-          return Boolean(cell);
-        })()`,
-      );
-      await sleep(400);
-      renDocInput = await evaluate(
-        `Boolean(document.querySelector("[data-testid=documents-renommage-document]"))`,
-      );
-    }
-    if (!renDocInput) fail("saisie renommage document absente (F2 / double-clic)");
-    const renDoc = await evaluate(
-      `(() => {
-        const input = document.querySelector("[data-testid=documents-renommage-document]");
-        if (!input) return false;
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-        setter?.call(input, "piece-renommee");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        return true;
-      })()`,
-    );
-    if (!renDoc) fail("saisie renommage document absente");
+    await clic(`[data-testid=document][data-document-id="${docMove.id}"]`);
+    await presser(page.send, "F2", 113);
+    await saisir("[data-testid=documents-renommage-document]", "piece-renommee");
     await attendre(
       "doc renommé",
       `(async () => {
@@ -756,24 +514,9 @@ export async function prouverPucesTauriClasseur(ctx) {
       })()`,
     );
     await ouvrirIntercalaireDocuments();
-    await evaluate(
-      `(() => {
-        const racine = [...document.querySelectorAll("[data-testid=documents-fil] button, [data-testid=documents-fil] a")]
-          .find((b) => /Documents/i.test(b.textContent || ""));
-        racine?.click();
-        return true;
-      })()`,
-    );
-    await sleep(500);
-    await clickNomRep(idParentCorb);
-    await evaluate(
-      `(() => {
-        const root = document.querySelector("[data-testid=arborescence]");
-        root?.focus();
-        root?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true, view: window }));
-        return true;
-      })()`,
-    );
+    await ouvrirRacine();
+    await ouvrirSousChemise(idParentCorb);
+    await touche(0, "Delete", 46);
     await attendre(
       "corbeille UI",
       `(async () => {
@@ -801,15 +544,7 @@ export async function prouverPucesTauriClasseur(ctx) {
     );
     if (Number(enfantsCorb) < 1) fail("corbeille : parent sans contenu suivi");
     // Homonyme à la racine pour forcer le suffixe à la restauration
-    await evaluate(
-      `(() => {
-        const racine = [...document.querySelectorAll("[data-testid=documents-fil] button, [data-testid=documents-fil] a")]
-          .find((b) => /Documents/i.test(b.textContent || ""));
-        racine?.click();
-        return true;
-      })()`,
-    );
-    await sleep(400);
+    await ouvrirRacine();
     // Homonyme créé via API (présent immédiatement pour le contrôle de suffixe).
     const idHomonyme = randomUUID();
     const creeHomo = await json("/repertoires", "POST", {
@@ -857,28 +592,7 @@ export async function prouverPucesTauriClasseur(ctx) {
     await evaluate(`window.__legalosRecette.disconnectSync()`);
     await sleep(500);
     await ouvrirIntercalaireDocuments();
-    await evaluate(`document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click()`);
-    await sleep(300);
-    await evaluate(
-      `(() => {
-        const input = document.querySelector("[data-testid=documents-creation] input");
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-        setter?.call(input, "HlUiCree");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        return true;
-      })()`,
-    );
-    await sleep(1_500);
-    const idHlUi = await evaluate(
-      `(async () => {
-        const rows = await window.__legalosRecette.lireSqlite(
-          "SELECT id FROM repertoires WHERE dossier_id = ? AND nom = ? LIMIT 1",
-          [${JSON.stringify(dossierId)}, "HlUiCree"],
-        );
-        return rows?.[0]?.id ?? null;
-      })()`,
-    );
+    const idHlUi = await creerSousChemiseUi("HlUiCree");
     if (!idHlUi) fail("création hors ligne absente en local");
     const serveurPendant = await sqlServeur(
       `SELECT COUNT(*) FROM repertoires WHERE id = '${idHlUi}'`,
@@ -905,15 +619,9 @@ export async function prouverPucesTauriClasseur(ctx) {
     if (localApres?.nom !== "HlUiRenomme" || localApres?.parent_id !== repUi) {
       fail(`renommage/déplacement hors ligne local : ${JSON.stringify(localApres)}`);
     }
-    await evaluate(
-      `(() => {
-        const el = document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${idHlUi}"]`)});
-        el?.click();
-        const root = document.querySelector("[data-testid=documents-arbre]")?.parentElement;
-        root?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
-        return Boolean(el);
-      })()`,
-    );
+    await ouvrirIntercalaireDocuments();
+    await ouvrirSousChemise(idHlUi);
+    await touche(0, "Delete", 46);
     await sleep(1_500);
     const softLocal = await evaluate(
       `(async () => {

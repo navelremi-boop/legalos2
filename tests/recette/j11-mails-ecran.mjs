@@ -2,7 +2,7 @@
 /**
  * J11 étape 4 partie A — écran Mails d'après design/maquettes/prototype-mails.html, dans l'app Tauri,
  * sur des données réelles synchronisées (PowerSync). Services requis : instance Docker (Postgres,
- * PowerSync, API) et GreenMail (états de la file d'envoi).
+ * PowerSync, API), GreenMail (états de la file d'envoi) et Dovecot d'essai (instance/imap-test, boîte du mail à pièce jointe).
  *
  * Prouve, par le DOM de l'app, chacun avec un essai négatif :
  *  1. trois volets (rail, liste, lecture) ;
@@ -22,8 +22,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { cliquer as cliquerDans } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
-import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
+import { MOT_IMAP_TEST, agirImap, attendreSql, connecterAuReseauApi, conteneur } from "./lib/moteur-mail.mjs";
+import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
 import { retirerBoitesSansEchec } from "./lib/retirer-boites.mjs";
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -74,11 +76,11 @@ function essaiNegatif(nom, condition) {
   if (condition) fail(`essai négatif muet : ${nom}`);
 }
 
-const cliquer = (selecteur) =>
-  evaluate(
-    send,
-    `(() => { const b = document.querySelector(${JSON.stringify(selecteur)}); if (!b) return false; b.click(); return true; })()`,
-  );
+const cliquer = (selecteur, options) => cliquerDans(send, selecteur, options);
+async function filtrer(filtre) {
+  await cliquer(`[data-testid=filtre-mails][data-filtre=${filtre}]`);
+  await attendre(`filtre ${filtre}`, () => present(`[data-testid=filtre-mails][data-filtre=${filtre}][aria-pressed=true]`), Boolean, 5_000);
+}
 const texteDe = async (selecteur) =>
   String((await evaluate(send, `document.querySelector(${JSON.stringify(selecteur)})?.innerText ?? null`)) ?? "");
 const present = (selecteur) =>
@@ -148,6 +150,24 @@ async function capturer(nom, theme) {
 
 /** Boîtes créées par la recette, retirées en toute fin (même si le lancement du poste échoue avant le `try` de `main`). */
 const adressesARetirer = [];
+
+/** Dépose le message dans une boîte neuve du serveur d'essai, la connecte au compte de démonstration et attend sa relève. */
+async function releverMail(jeton, { adresse, utilisateur, messageId, ...message }) {
+  if (conteneur("legalos-imap-test-dovecot").length === 0) {
+    const run = spawnSync("docker", ["compose", "-f", "instance/imap-test/docker-compose.yml", "up", "-d", "--wait"], {
+      cwd: racineInstance(),
+      stdio: "inherit",
+    });
+    if (run.status !== 0) fail(`docker compose (imap-test) exit ${String(run.status)}`);
+  }
+  const dovecot = conteneur("legalos-imap-test-dovecot")[0];
+  connecterAuReseauApi(dovecot);
+  agirImap({ hote: "127.0.0.1", port: 1143, utilisateur, action: "ajouter_piece", uid: "1", messageId, a: adresse, ...message });
+  const id = randomUUID();
+  adressesARetirer.push(adresse);
+  await json("/messagerie/comptes", jeton, "POST", { id, adresse, hote: dovecot, port: 143, utilisateur, mot_de_passe: MOT_IMAP_TEST, tls: false });
+  return attendreSql(`SELECT id FROM messages WHERE compte_id = '${id}' AND message_id = ${lit(messageId)}`, (v) => v !== "", 60_000);
+}
 
 async function main() {
   await session.assurerInstance();
@@ -246,15 +266,6 @@ async function main() {
     ancien: `Ancien ${marque}`,
     releve: `Releve ${marque}`,
   };
-  await message("suggestion", {
-    objet: objets.suggestion,
-    etat: "suggestion",
-    suggestion: dossierA,
-    expediteur: `Greffe ${marque} <greffe.${marque}@justice.example>`,
-    pieces: "Avis.pdf",
-    texte: `Le greffe vous avise. ${motCle}`,
-    secondes: 1,
-  });
   await message("horsDossier", { objet: objets.horsDossier, lu: true, secondes: 2 });
   await message("classeB", { objet: objets.classeB, etat: "classe", dossier: dossierB, secondes: 3 });
   await message("invitation", {
@@ -313,6 +324,25 @@ async function main() {
   await envoi("envoye", "envoye");
   await envoi("confirme", "copie_envoyes_confirmee");
   await envoi("echec", "echec");
+
+  // Classer un mail dépose ses pièces jointes, lues sur le serveur de messagerie : celui-ci vient d'une vraie boîte. Elle
+  // est créée après les envois, qui partent de la première boîte.
+  const expediteur = `Greffe ${marque} <greffe.${marque}@justice.example>`;
+  const texteSuggestion = `Le greffe vous avise. ${motCle}`;
+  ids.suggestion = await releverMail(jeton, {
+    adresse: `j11.pieces.${marque}@cabinet.example`,
+    utilisateur: `j11m-${marque}`,
+    messageId: `<j11m-suggestion-${marque}@cabinet.example>`,
+    sujet: objets.suggestion,
+    de: expediteur,
+    texte: texteSuggestion,
+    piece: "Avis.pdf",
+  });
+  // La relève ne garde que l'adresse de l'expéditeur : le nom est posé ici, comme pour les autres mails du jeu.
+  await sqlServeur(
+    `UPDATE messages SET expediteur = ${lit(expediteur)}, etat_classement = 'suggestion', suggestion_dossier_id = '${dossierA}', texte_brut = ${lit(texteSuggestion)}
+     WHERE id = '${ids.suggestion}'`,
+  );
 
   const sqlAClasser = `SELECT COUNT(*) FROM messages WHERE cabinet_id = '${cabinet}'
     AND etat_classement IN ('a_classer', 'suggestion')
@@ -458,16 +488,13 @@ async function main() {
     );
     essaiNegatif("un mail classé porte la pastille « À classer »", await present(`${ligne("classeB")} [data-testid=etiquette-a-classer]`));
     // Filtres
-    await cliquer("[data-testid=filtre-mails][data-filtre=nonlus]");
-    await sleep(300);
+    await filtrer("nonlus");
     const nonLus = await evaluate(send, `[...document.querySelectorAll("[data-testid=mail-ligne]")].map((n) => n.getAttribute("data-lu"))`);
     verifier("Non lus : uniquement des mails non lus", nonLus.length > 0 && nonLus.every((v) => v === "false"));
     essaiNegatif("le filtre Non lus laisse un mail lu", nonLus.some((v) => v === "true"));
-    await cliquer("[data-testid=filtre-mails][data-filtre=pj]");
-    await sleep(300);
+    await filtrer("pj");
     verifier("Pièces jointes : le mail avec pièce, pas les autres", (await present(ligne("suggestion"))) && !(await present(ligne("horsDossier"))));
-    await cliquer("[data-testid=filtre-mails][data-filtre=tous]");
-    await sleep(300);
+    await filtrer("tous");
     ok("liste groupée par jour, étiquettes de dossier, pastille, filtres");
 
     // 5. « À classer » : uniquement des mails à classer
@@ -494,8 +521,8 @@ async function main() {
     await cliquer("[data-testid=bouton-autre-dossier]");
     await attendre("sélecteur de dossier", () => present("[data-testid=classer-dossier]"), Boolean);
     verifier("« Classer » désactivé tant qu'aucun dossier n'est choisi", (await evaluate(send, `document.querySelector("[data-testid=bouton-classer]").disabled`)) === true);
-    await cliquer("[data-testid=bouton-classer]");
-    await sleep(1500);
+    const refus = await cliquer("[data-testid=bouton-classer]", { delaiMs: 500 }).then(() => "", (err) => err.message);
+    verifier("la souris ne peut pas classer sans dossier choisi", refus.endsWith("inactif"), refus);
     verifier(
       "aucun classement sans dossier choisi (serveur)",
       (await sqlServeur(`SELECT etat_classement FROM messages WHERE id = '${ids.horsDossier}'`)) === "a_classer",
@@ -564,9 +591,9 @@ async function main() {
     essaiNegatif("un brouillon est annulable", await actionsLigne("brouillon", "file-envoi-annuler"));
     essaiNegatif("un envoi confirmé a une nouvelle tentative", await actionsLigne("confirme", "file-envoi-reessayer"));
     essaiNegatif("un échec est annulable", await actionsLigne("echec", "file-envoi-annuler"));
-    await evaluate(send, `document.querySelector('[data-testid=file-envoi-ligne][data-id="${envois.attente.id}"] [data-testid=file-envoi-annuler]').click()`);
+    await cliquer(`[data-testid=file-envoi-ligne][data-id="${envois.attente.id}"] [data-testid=file-envoi-annuler]`);
     await attendre("annulation", () => etatLigne("attente"), (v) => v === "brouillon");
-    await evaluate(send, `document.querySelector('[data-testid=file-envoi-ligne][data-id="${envois.echec.id}"] [data-testid=file-envoi-reessayer]').click()`);
+    await cliquer(`[data-testid=file-envoi-ligne][data-id="${envois.echec.id}"] [data-testid=file-envoi-reessayer]`);
     await attendre("nouvelle tentative", () => etatLigne("echec"), (v) => v === "copie_envoyes_confirmee", 90_000);
     ok("file d'envoi dans le rail : cinq états, annulation, nouvelle tentative");
 
@@ -647,14 +674,13 @@ async function main() {
       await attendre("retour à la lecture", () => present("[data-testid=mails-lecture]"), Boolean);
       essaiNegatif("la rédaction reste ouverte après le choix d'un mail", await present("[data-testid=mails-redaction]"));
     }
-    await evaluate(send, `[...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => b.innerText.includes("Nouveau mail"))?.click()`);
+    await session.cliquerAction(send, "Nouveau mail");
     await attendre("rédaction d'un message neuf", () => evaluate(send, `document.querySelector("[data-testid=mails-redaction]")?.getAttribute("data-genre") ?? null`), (g) => g === "nouveau", 20_000);
     essaiNegatif("le dock reste affiché pendant la rédaction", await present("[data-testid=barre-actions]"));
     await cliquer(ligne("classeB"));
     await attendre("retour à la lecture (2)", () => present("[data-testid=mails-lecture]"), Boolean);
-    await cliquer("[data-testid=filtre-mails][data-filtre=nonlus]");
-    await sleep(300);
-    await cliquer("[data-testid=filtre-mails][data-filtre=tous]");
+    await filtrer("nonlus");
+    await filtrer("tous");
     verifier("« Ouvrir le dossier » pour un mail classé", dock.includes("Ouvrir le dossier"));
     await cliquer(ligne("autreSujet"));
     await attendre("lecture d'un mail non classé", () => texteDe("[data-testid=lecture-objet]"), (t) => t.includes(objets.autreSujet));
@@ -685,7 +711,7 @@ async function main() {
     await attendre("réception (3)", () => present(ligne("classeB")), Boolean);
     await cliquer(ligne("classeB"));
     await attendre("lecture du mail classé (3)", () => texteDe("[data-testid=lecture-objet]"), (t) => t.includes(objets.classeB));
-    await evaluate(send, `[...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => b.innerText.includes("Ouvrir le dossier"))?.click()`);
+    await session.cliquerAction(send, "Ouvrir le dossier");
     await attendre(
       "dossier ouvert",
       () => evaluate(send, `document.querySelector("[data-testid=ecran-dossier]")?.getAttribute("data-dossier-id") ?? null`),

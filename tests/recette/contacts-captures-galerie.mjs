@@ -70,7 +70,7 @@ async function ouvrirContacts() {
 async function scene(s) {
   // Repart d'un écran neuf : le panneau de création ne garde rien d'une scène à l'autre.
   await page.keyboard.press("Escape");
-  await page.locator("[data-testid=galerie-vue-dossiers]").click({ force: true });
+  await page.locator("[data-testid=galerie-vue-dossiers]").click();
   await ouvrirContacts();
   if (s.mode === "personne") {
     await page.locator("[data-testid=contacts-nouveau]").click();

@@ -127,7 +127,6 @@ async function parcours() {
     password: demoPassword,
     secret: totpSecretB32,
     nomAppareil: `Poste distant ${marque}`,
-    mode: "copie",
   });
   try {
     ok("connexion en HTTPS");

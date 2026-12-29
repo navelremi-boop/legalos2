@@ -17,14 +17,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { effacerPosteLocal, lieuxPoste } from "./lib/effacer-poste.mjs";
 import { renommageAccepte, tenirFichier } from "./lib/poste-essai.mjs";
 import { creerSession, sqlServeur } from "./lib/poste-session.mjs";
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const modeBuild = process.argv.includes("--build");
 const session = creerSession("poste-synchro");
 const { fail, ok, ouvrirPoste, stopApp, evaluate, deconnecter, login, apiJson, assurerInstance, fermer } = session;
 const marque = String(Date.now()).slice(-6);
@@ -53,7 +51,6 @@ let child = null;
 let page = null;
 
 async function main() {
-  preparerPosteRecette({ construire: modeBuild, etiquette: "poste-synchro" });
   await assurerInstance();
 
   const corps = corpsConnectPowersync();
@@ -90,13 +87,11 @@ async function main() {
   }
 
   process.env.LEGALOS_RECETTE = "1";
-  const mode = "copie";
   ({ child, page } = await ouvrirPoste(posteId, 9377, {
     email: demoEmail,
     password: demoPassword,
     secret: totpSecretB32,
     nomAppareil: `Poste synchro ${marque}`,
-    mode,
   }));
 
   const debutDossier = Date.now();
@@ -145,7 +140,6 @@ async function main() {
     password: demoPassword,
     secret: totpSecretB32,
     nomAppareil: `Poste synchro ${marque}`,
-    mode,
   }));
   await attendreNomDossier(dossierId, nomHorsLigne, 90_000);
 

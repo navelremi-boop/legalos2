@@ -7,7 +7,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cliquer, taperDans } from "./cliquer.mjs";
+import { attendrePage, cliquer, taperDans } from "./cliquer.mjs";
+import { preparerPosteRecette } from "./construire-poste.mjs";
 import { totpNow } from "./demo-auth.mjs";
 import { effacerPosteLocal, exigerPosteEssai } from "./effacer-poste.mjs";
 import {
@@ -185,7 +186,9 @@ export function sqliteLocal(id, requete) {
   });
 }
 
+/** Toujours l'application construite : `tauri dev` recharge la page pendant l'essai (dette du 10/10/2026). */
 export function creerSession(etiquette) {
+  if (process.env.LEGALOS_POSTE_PROFIL !== "release") preparerPosteRecette({ etiquette });
   const root = repoRoot;
   const poste = join(root, "apps/poste");
   const instanceUrl = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -282,8 +285,7 @@ export function creerSession(etiquette) {
   }
 
   function cheminBinairePoste() {
-    // `.cargo/config.toml` fixe `target-dir = "target"` à la racine du dépôt.
-    const target = process.env.CARGO_TARGET_DIR ?? join(root, "target");
+    const target = process.env.CARGO_TARGET_DIR;
     const profil = process.env.LEGALOS_POSTE_PROFIL === "release" ? "release" : "debug";
     return join(target, profil, "legal-os-poste.exe");
   }
@@ -323,65 +325,7 @@ export function creerSession(etiquette) {
     return filet;
   }
 
-  function pidsImage(image) {
-    const r = spawnSync("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/FO", "CSV", "/NH"], {
-      encoding: "utf8",
-      windowsHide: true,
-    });
-    const pids = [];
-    for (const ligne of String(r.stdout ?? "").split(/\r?\n/u)) {
-      const m = /^"[^"]+","(\d+)"/u.exec(ligne.trim());
-      if (m) pids.push(m[1]);
-    }
-    return pids;
-  }
-
-  /** Le lancement `tauri dev` n'est pas le poste : on attache le filet quand `legal-os-poste.exe` apparaît. */
-  function surveillerPoste(child) {
-    if (process.platform !== "win32") return;
-    const deja = new Set(pidsImage("legal-os-poste.exe"));
-    const timer = setInterval(() => {
-      if (child.filet) {
-        clearInterval(timer);
-        return;
-      }
-      for (const pid of pidsImage("legal-os-poste.exe")) {
-        if (!deja.has(pid)) {
-          child.filet = attacherFiletCdb(pid);
-          clearInterval(timer);
-          return;
-        }
-      }
-    }, 1000);
-    child.filetTimer = timer;
-    child.on("exit", () => clearInterval(timer));
-  }
-
-  function ecrireConfig(id, port) {
-    const configPath = join(tmpdir(), `legalos-${etiquette}-${id}-${marque}.json`);
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        // Hypothèse « course au démarrage de Vite » : avec LEGALOS_VITE_PRECHAUFFE=1, Vite est chauffé avant que le
-        // port 1420 s'ouvre, donc avant que Tauri lance l'application. Sans guillemets : Tauri les transmet tels quels.
-        ...(process.env.LEGALOS_VITE_PRECHAUFFE === "1"
-          ? { build: { beforeDevCommand: `node ${join(root, "tests/recette/lib/vite-prechauffe.mjs")}` } }
-          : {}),
-        app: {
-          windows: [
-            {
-              width: 1280,
-              height: 900,
-              additionalBrowserArgs: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
-            },
-          ],
-        },
-      }),
-    );
-    return configPath;
-  }
-
-  function startApp(id, port, mode, args = []) {
+  function startApp(id, port, args = []) {
     exigerPosteEssai(id);
     const dir = join(tmpdir(), `legalos-webview-${etiquette}-${id}-${marque}`);
     mkdirSync(dir, { recursive: true });
@@ -391,49 +335,30 @@ export function creerSession(etiquette) {
       RUST_BACKTRACE: "1",
       LEGALOS_POSTE_ID: id,
       WEBVIEW2_USER_DATA_FOLDER: dir,
-      CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "2",
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`,
       VITE_LEGALOS_RECETTE_HOOKS: "1",
-      LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin",
     };
-    if (process.env.LEGALOS_CARGO_TARGET) {
-      env.CARGO_TARGET_DIR = process.env.LEGALOS_CARGO_TARGET;
-    } else {
-      delete env.CARGO_TARGET_DIR;
-    }
-    let child;
-    if (mode === "copie") {
-      const src = cheminBinairePoste();
-      if (!existsSync(src)) throw new Error(`binaire absent (${src})`);
-      // Série A Stabilisation : IFEO / LocalDumps / gflags ciblent legal-os-poste.exe.
-      // Copier sous ce nom exact dans un dossier unique, sinon le tas pleine page et les clichés WER ne s'appliquent pas.
-      const dest =
-        process.env.LEGALOS_POSTE_IMAGE_IFEO === "1"
-          ? (() => {
-              const dir = join(tmpdir(), `legalos-poste-ifeo-${etiquette}-${id}-${marque}`);
-              mkdirSync(dir, { recursive: true });
-              return join(dir, "legal-os-poste.exe");
-            })()
-          : join(tmpdir(), `legal-os-poste-${etiquette}-${id}-${marque}.exe`);
-      copyFileSync(src, dest);
-      env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`;
-      child = spawn(dest, args, { cwd: poste, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-      child.exeCopie = dest;
-      // Sous IFEO/LocalDumps (série A), le filet cdb provoque des 0xC0000354 hors corruption :
-      // les clichés WER suffisent ; pas d'attache.
-      child.filet =
-        process.env.LEGALOS_POSTE_IMAGE_IFEO === "1" || process.env.LEGALOS_SANS_FILET === "1"
-          ? null
-          : attacherFiletCdb(child.pid);
-    } else {
-      const configPath = ecrireConfig(id, port);
-      child = spawn("cmd.exe", ["/d", "/s", "/c", `pnpm tauri dev --config ${configPath}`], {
-        cwd: poste,
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      });
-      surveillerPoste(child);
-    }
+    const src = cheminBinairePoste();
+    if (!existsSync(src)) throw new Error(`binaire absent (${src})`);
+    // Série A Stabilisation : IFEO / LocalDumps / gflags ciblent legal-os-poste.exe.
+    // Copier sous ce nom exact dans un dossier unique, sinon le tas pleine page et les clichés WER ne s'appliquent pas.
+    const dest =
+      process.env.LEGALOS_POSTE_IMAGE_IFEO === "1"
+        ? (() => {
+            const dir = join(tmpdir(), `legalos-poste-ifeo-${etiquette}-${id}-${marque}`);
+            mkdirSync(dir, { recursive: true });
+            return join(dir, "legal-os-poste.exe");
+          })()
+        : join(tmpdir(), `legal-os-poste-${etiquette}-${id}-${marque}.exe`);
+    copyFileSync(src, dest);
+    const child = spawn(dest, args, { cwd: poste, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    child.exeCopie = dest;
+    // Sous IFEO/LocalDumps (série A), le filet cdb provoque des 0xC0000354 hors corruption :
+    // les clichés WER suffisent ; pas d'attache.
+    child.filet =
+      process.env.LEGALOS_POSTE_IMAGE_IFEO === "1" || process.env.LEGALOS_SANS_FILET === "1"
+        ? null
+        : attacherFiletCdb(child.pid);
     let log = "";
     const onData = (chunk) => {
       log += chunk.toString();
@@ -444,18 +369,11 @@ export function creerSession(etiquette) {
     child.port = port;
     postesLances.push(child);
     child.logTail = () => log.slice(-2_000);
-    child.logVite = (n = 3_000) =>
-      log
-        .replace(/\x1b\[[0-9;]*m/g, "")
-        .split(/\r?\n/)
-        .filter((l) => l.trim() !== "" && !/Building \[|Compiling/.test(l))
-        .join(" ⏎ ")
-        .slice(-n);
     child.on("exit", (code) => {
       // Marqueur machine-lisible pour les séries Stabilisation (jamais de jugement par recherche de texte).
-      if (mode === "copie" && code !== null) {
+      if (code !== null) {
         const u = code < 0 ? code + 2 ** 32 : code;
-        const image = child.exeCopie ? child.exeCopie.split(/[/\\]/u).pop() : "legal-os-poste.exe";
+        const image = child.exeCopie.split(/[/\\]/u).pop();
         console.error(`POSTE_EXIT code=${code} unsigned=0x${u.toString(16)} pid=${child.pid} image=${image}`);
       }
       if (code === null || code === 0 || code === 1) return;
@@ -508,7 +426,6 @@ export function creerSession(etiquette) {
   }
 
   async function stopApp(child) {
-    if (child?.filetTimer) clearInterval(child.filetTimer);
     if (child?.filet && child.filet.exitCode === null) {
       if (child.exitCode !== null) {
         const debut = Date.now();
@@ -546,15 +463,14 @@ export function creerSession(etiquette) {
    * L'image porte le nom du poste d'essai et de cette exécution : aucun autre poste ne peut être pris pour elle.
    */
   async function adopterRelance(ancien, delaiMs = 60_000) {
-    if (!ancien.exeCopie) throw new Error("relance suivie seulement pour un binaire de recette");
     const image = ancien.exeCopie.split(/[/\\]/u).pop();
     const debut = Date.now();
     while (Date.now() - debut < delaiMs) {
       const r = spawnSync("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
       const pids = [...String(r.stdout).matchAll(/^"[^"]+","(\d+)"/gmu)].map((m) => Number(m[1]));
       if (pids.length === 1 && pids[0] !== ancien.pid) {
-        const { port, exeCopie, logTail, logVite } = ancien;
-        const relancee = { pid: pids[0], port, exeCopie, logTail, logVite, exitCode: null, filet: null };
+        const { port, exeCopie, logTail } = ancien;
+        const relancee = { pid: pids[0], port, exeCopie, logTail, exitCode: null, filet: null };
         postesLances.push(relancee);
         return relancee;
       }
@@ -645,7 +561,8 @@ export function creerSession(etiquette) {
         const proto = el.tagName === "SELECT"
           ? Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")
           : Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-        if (el._valueTracker) el._valueTracker.setValue("");
+        // React ignore une valeur égale à celle qu'il suit : on lui en donne une autre.
+        if (el._valueTracker) el._valueTracker.setValue(${JSON.stringify(value === "" ? " " : "")});
         proto.set.call(el, ${JSON.stringify(value)});
         el.dispatchEvent(new Event("input", { bubbles: true }));
         el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -773,7 +690,7 @@ export function creerSession(etiquette) {
    * Relance unique d'un lancement (dette conflits-poste-tauri, décision du 10/10/2026) : un échec de
    * lancement portant la signature « #root vide, sans erreur JavaScript, Vite répond » est relancé UNE
    * fois ; la relance est journalisée et comptée, la deuxième de l'exécution fait échouer la recette ;
-   * tout autre échec n'est jamais relancé. Sans serveur Vite (mode « copie »), aucune relance.
+   * tout autre échec n'est jamais relancé. L'application construite n'a pas de serveur Vite : aucune relance.
    */
   const relance = creerRelanceUnique({ etiquette });
   process.on("exit", () => {
@@ -784,9 +701,9 @@ export function creerSession(etiquette) {
    * Lance le poste, attend la webview, connecte CDP et authentifie. Retourne { child, page } ;
    * l'appelant arrête l'app (stopApp) et ferme la page. Une application d'un essai raté est arrêtée.
    */
-  function ouvrirPoste(id, port, { email, password, secret, nomAppareil, mode, forcer = false, instance = instanceUrl } = {}) {
+  function ouvrirPoste(id, port, { email, password, secret, nomAppareil, forcer = false, instance = instanceUrl } = {}) {
     return relance.lancer(`poste ${id}`, async () => {
-      const child = startApp(id, port, mode);
+      const child = startApp(id, port);
       let page;
       try {
         await waitCdp(child);
@@ -803,7 +720,7 @@ export function creerSession(etiquette) {
             collecteur: page.send.collecteur,
             dossierCaptures: tmpdir(),
             marque,
-            modeBuild: mode === "copie",
+            modeBuild: true,
           });
           echec = new EchecLancement(`${err.message} — ${diag.texte}`, { signatureRootVide: diag.signature });
         }
@@ -821,6 +738,12 @@ export function creerSession(etiquette) {
         throw echec;
       }
     });
+  }
+
+  /** Commande de la barre d'actions, par son libellé ; le raccourci affiché à côté ne compte pas. */
+  function cliquerAction(send, libelle, options) {
+    const bouton = "[data-testid=barre-actions] button";
+    return cliquer(send, bouton, { dans: { selecteur: bouton, texte: libelle }, ...options });
   }
 
   /** Palette de commandes, par le bouton « Rechercher » de la barre du haut. */
@@ -841,6 +764,12 @@ export function creerSession(etiquette) {
       if (Date.now() - debut > 5_000) throw new Error("panneau resté ouvert");
       await sleep(100);
     }
+  }
+
+  /** Ferme le panneau latéral ouvert : son contenu reste dans la page, masqué. */
+  async function fermerPanneauLateral(send) {
+    await cliquer(send, ".panneau-lateral:not([hidden]) [data-fermer]");
+    await attendrePage(send, "panneau latéral resté ouvert", `document.querySelector(".panneau-lateral:not([hidden])") === null`, 5_000);
   }
 
   async function ouvrirReglages(send) {
@@ -886,24 +815,14 @@ export function creerSession(etiquette) {
     if (apres !== 0) throw new Error(`synchro encore active après la coupure (${apres})`);
   }
 
+  /** Formulaire « Nouveau dossier » de l'écran Dossiers. Déjà ouvert, il est gardé. */
   async function ouvrirFormulaire(send) {
     if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    await sleep(400);
+    await cliquer(send, "[data-testid=nav-dossiers]");
+    await attendrePage(send, "écran Dossiers absent", `Boolean(document.querySelector("[data-testid=ecran-dossiers]"))`);
     if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-    );
-    const debut = Date.now();
-    while (Date.now() - debut < 15_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-      await sleep(200);
-    }
-    throw new Error("formulaire dossier absent");
+    await cliquer(send, "[data-testid=dossiers-nouveau]");
+    await attendrePage(send, "formulaire dossier absent", `Boolean(document.getElementById("dossier-nom"))`);
   }
 
   async function creerDossier(send, { nom, juridiction, rg, partie, typeDossier, etape, precedent = "" }) {
@@ -932,7 +851,7 @@ export function creerSession(etiquette) {
       send,
       `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`,
     );
-    await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+    await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
     const debut = Date.now();
     while (Date.now() - debut < 45_000) {
       const cree = await evaluate(
@@ -954,39 +873,11 @@ export function creerSession(etiquette) {
   }
 
   async function ouvrirDossier(send, id) {
-    const deja = await evaluate(
-      send,
-      `document.querySelector("[data-testid=ecran-dossier]")?.getAttribute("data-dossier-id") === ${JSON.stringify(id)}`,
-    );
-    if (deja) return;
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    const debut = Date.now();
-    while (Date.now() - debut < 20_000) {
-      const clicked = await evaluate(
-        send,
-        `(() => {
-          const b = document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${id}"]`)});
-          if (!b) return false;
-          b.click();
-          return true;
-        })()`,
-      );
-      if (clicked) break;
-      await sleep(300);
-    }
-    const fin = Date.now();
-    while (Date.now() - fin < 15_000) {
-      const ouvert = await evaluate(
-        send,
-        `document.querySelector("[data-testid=ecran-dossier]")?.getAttribute("data-dossier-id") === ${JSON.stringify(id)}`,
-      );
-      if (ouvert) return;
-      await sleep(200);
-    }
-    throw new Error(`dossier ${id} non ouvert`);
+    const ouvert = `document.querySelector("[data-testid=ecran-dossier]")?.getAttribute("data-dossier-id") === ${JSON.stringify(id)}`;
+    if (await evaluate(send, ouvert)) return;
+    await cliquer(send, "[data-testid=nav-dossiers]");
+    await cliquer(send, `[data-testid=liste-dossier][data-dossier-id="${id}"]`, { delaiMs: 20_000 });
+    await attendrePage(send, `dossier ${id} non ouvert`, ouvert);
   }
 
   async function texte(send, testid) {
@@ -1047,13 +938,16 @@ export function creerSession(etiquette) {
     attendreEcran,
     coquePrete,
     deconnecter,
+    cliquerAction,
     ouvrirPalette,
     fermerPanneau,
+    fermerPanneauLateral,
     ouvrirReglages,
     seReconnecter,
     couperSynchro,
     saisirConnexion,
     login,
+    ouvrirFormulaire,
     creerDossier,
     ouvrirDossier,
     texte,

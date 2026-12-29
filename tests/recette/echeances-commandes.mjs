@@ -15,7 +15,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calculerDelaiComplet, ecrireDate, joursFeriesMetropole } from "../../apps/poste/src/delais/moteur.ts";
 import { eprouverCliquer, presser } from "./lib/cliquer.mjs";
-import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 import { effacerPosteLocal, empreintePosteDeveloppement } from "./lib/effacer-poste.mjs";
 import { creerPosteEssai, norme } from "./lib/poste-essai.mjs";
@@ -102,6 +101,8 @@ async function creerCabinet() {
           (VALUES ('${randomUUID()}', ${lit(ctx.titulaire)}, 'administrateur'), ('${randomUUID()}', ${lit(ctx.collab)}, 'collaborateur')) AS v (id, email, role)
      WHERE u.id = '${b.json.id}'`,
   );
+  // Cabinet d'essai : l'instance ne va pas lui chercher le référentiel des juridictions chaque mois.
+  await sqlServeur(`INSERT INTO cabinet_referentiel_prefs (cabinet_id, maj_le) VALUES ('${ctx.cabinet}', '2999-01-01')`);
 }
 
 /** Le jeton expire au bout de 15 minutes : chaque groupe en demande un neuf. */
@@ -1313,6 +1314,11 @@ async function essaiB10(poste) {
       await affiche("Classement impossible");
     });
     verifier("le mail reste à classer", await poste.present(ligne));
+    // Le choix ouvert passe sous la ligne : il n'écrase pas le texte du mail.
+    const largeur = () => poste.js(`document.querySelector(${JSON.stringify(`${ligne} .ligne-journee__corps`)})?.getBoundingClientRect().width ?? 0`);
+    await poste.clic(`${ligne} [data-testid=journee-autre-dossier]`);
+    await poste.attendre("choix du dossier ouvert", () => poste.present(`${ligne} .journee-classement`), 5_000);
+    verifier("« Autre dossier » laisse le texte du mail lisible", (await largeur()) >= 200, String(await largeur()));
   });
   await eprouver("dossier, intercalaire impossible à créer", async () => {
     await poste.ouvrirDossier(dossier);
@@ -2072,7 +2078,6 @@ const GROUPES = [
 async function main() {
   const inconnus = (choix ?? []).filter((nom) => !GROUPES.some(([g]) => g === nom));
   if (inconnus.length > 0) throw new Error(`essais inconnus : ${inconnus.join(", ")}`);
-  preparerPosteRecette({ construire: process.argv.includes("--build"), etiquette: "echeances-commandes" });
   await session.assurerInstance();
   const developpement = empreintePosteDeveloppement();
   await creerCabinet();

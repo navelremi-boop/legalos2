@@ -15,7 +15,7 @@ import {
   demoPassword,
   totpSecretB32,
 } from "./lib/demo-auth.mjs";
-import { cliquer } from "./lib/cliquer.mjs";
+import { cliquer, presser, taperDans } from "./lib/cliquer.mjs";
 import { creerSession, racineInstance, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 
 const session = creerSession("intercalaires-tauri");
@@ -70,28 +70,8 @@ function portPoste(id) {
   throw new Error(`poste inconnu: ${id}`);
 }
 
-async function ouvrirFormulaireDossier(send) {
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(400);
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  const debut = Date.now();
-  while (Date.now() - debut < 15_000) {
-    if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-    await sleep(200);
-  }
-  throw new Error("formulaire dossier absent");
-}
-
 async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie, restreint = false }) {
-  await ouvrirFormulaireDossier(send);
+  await session.ouvrirFormulaire(send);
   await setField(send, "dossier-nom", nom);
   await evaluate(
     send,
@@ -121,13 +101,13 @@ async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie, res
     await sleep(300);
   }
   if (restreint) {
-    await evaluate(send, `document.getElementById("dossier-restreint")?.click()`);
+    await cliquer(send, "#dossier-restreint");
   }
   await evaluate(
     send,
     `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`,
   );
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   const debut = Date.now();
   while (Date.now() - debut < 45_000) {
     const id = await evaluate(
@@ -166,37 +146,9 @@ async function creerIntercalaireUi(send, nom) {
   if (!(await evaluate(send, `Boolean(document.querySelector("[data-testid=intercalaires]"))`))) {
     throw new Error("bandeau intercalaires absent");
   }
-  const clique = await evaluate(
-    send,
-    `(() => {
-      const b = document.querySelector("[data-testid=intercalaire-ajout]");
-      if (!b) return false;
-      b.click();
-      return true;
-    })()`,
-  );
-  if (!clique) throw new Error("bouton + Intercalaire absent");
-  const debut = Date.now();
-  while (Date.now() - debut < 10_000) {
-    if (await evaluate(send, `Boolean(document.querySelector("[data-testid=intercalaire-saisie]"))`)) {
-      break;
-    }
-    await sleep(150);
-  }
-  const saisieOk = await evaluate(
-    send,
-    `(() => {
-      const el = document.querySelector("[data-testid=intercalaire-saisie]");
-      if (!el) return false;
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (el._valueTracker) el._valueTracker.setValue("");
-      proto.set.call(el, ${JSON.stringify(nom)});
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!saisieOk) throw new Error("saisie intercalaire absente");
+  await cliquer(send, "[data-testid=intercalaire-ajout]");
+  await taperDans(send, "[data-testid=intercalaire-saisie]", nom);
+  await presser(send, "Enter", 13, "\r");
   const wait = Date.now();
   while (Date.now() - wait < 30_000) {
     const id = await evaluate(
@@ -302,8 +254,8 @@ async function main() {
   if (!jeton) fail("jeton démo absent");
 
   const enfants = [];
-  const lancer = async (id, mode) => {
-    const child = session.startApp(id, portPoste(id), mode);
+  const lancer = async (id) => {
+    const child = session.startApp(id, portPoste(id));
     enfants.push(child);
     await waitCdp(child);
     const page = await connectCdp(child.port);
@@ -321,7 +273,7 @@ async function main() {
   };
 
   try {
-    const a = await lancer("ia", "dev");
+    const a = await lancer("ia");
     await login(a.send, demoEmail, demoPassword, totpSecretB32, `Inter A ${marque}`);
     ok("poste A connecté");
 
@@ -401,7 +353,7 @@ async function main() {
     if (pieceSurA !== 1) fail("pièce absente du poste qui l'a déposée");
     ok("pièce présente sur le poste A");
 
-    const b = await lancer("ib", "copie");
+    const b = await lancer("ib");
     await login(b.send, demoEmail, demoPassword, totpSecretB32, `Inter B ${marque}`);
     ok("poste B connecté");
 
@@ -447,10 +399,10 @@ async function main() {
       if (Number(nFile) < 1) fail("file du poste vide après écriture hors ligne");
     }
     ok("écritures hors ligne dans la file du poste");
-    // Un seul `tauri dev` à la fois (le serveur Vite). Chaque poste relancé envoie sa file seul.
+    // Chaque poste relancé envoie sa file seul : l'ordre d'arrivée au serveur est connu.
     await arreter(b);
     await arreter(a);
-    const a2 = await lancer("ia", "dev");
+    const a2 = await lancer("ia");
     await login(a2.send, demoEmail, demoPassword, totpSecretB32, `Inter A2 ${marque}`);
     await attendreSql(
       `SELECT nom FROM intercalaires_personnalises WHERE id = '${intercalaireId}'`,
@@ -459,7 +411,7 @@ async function main() {
     );
     ok("premier envoi hors ligne arrivé au serveur");
     await arreter(a2);
-    const b2 = await lancer("ib", "dev");
+    const b2 = await lancer("ib");
     await login(b2.send, demoEmail, demoPassword, totpSecretB32, `Inter B2 ${marque}`);
 
     await attendreSql(
@@ -484,18 +436,11 @@ async function main() {
     if (!dejaSurDossier) {
       await ouvrirDossierListe(b2.send, dossierId, nomDossier);
     }
-    await evaluate(
-      b2.send,
-      `document.querySelector(${JSON.stringify(`[data-testid=intercalaire-perso-${intercalaireId}]`)})?.click()`,
-    );
+    await cliquer(b2.send, `[data-testid=intercalaire-perso-${intercalaireId}]`, { delaiMs: 20_000 });
     const debutSignal = Date.now();
     let signal = false;
     let nLocal = 0;
     while (Date.now() - debutSignal < 45_000) {
-      await evaluate(
-        b2.send,
-        `document.querySelector(${JSON.stringify(`[data-testid=intercalaire-perso-${intercalaireId}]`)})?.click()`,
-      );
       nLocal = Number(
         await evaluate(
           b2.send,
@@ -515,16 +460,8 @@ async function main() {
     if (nLocal < 1) fail("conflit absent du journal local");
     ok("conflit signalé dans l'interface");
 
-    const croix = await evaluate(
-      b2.send,
-      `(() => {
-        const c = document.querySelector(${JSON.stringify(`[data-testid=intercalaire-retirer-${intercalaireId}]`)});
-        if (!c) return false;
-        c.click();
-        return true;
-      })()`,
-    );
-    if (!croix) fail("croix de retrait absente sur personnalisé");
+    // Visible sur l'intercalaire ouvert.
+    await cliquer(b2.send, `[data-testid=intercalaire-retirer-${intercalaireId}]`);
 
     await attendreSql(
       `SELECT COUNT(*) FROM intercalaires_personnalises WHERE id = '${intercalaireId}'`,
@@ -564,7 +501,7 @@ async function main() {
     ok("poste B : pièce conservée, intercalaire retiré");
     await arreter(b2);
 
-    const a3 = await lancer("ia", "dev");
+    const a3 = await lancer("ia");
     await login(a3.send, demoEmail, demoPassword, totpSecretB32, `Inter A3 ${marque}`);
     const debutA3 = Date.now();
     let pieceChezA = 0;
@@ -647,7 +584,7 @@ async function main() {
     );
     ok(`intercalaire restreint ${interRestreint.slice(0, 8)}`);
 
-    const c = await lancer("ic", "dev");
+    const c = await lancer("ic");
     const jetonCollab = await accessToken(api, {
       email: collabEmail,
       password: collabPassword,

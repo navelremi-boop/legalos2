@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliquer } from "./lib/cliquer.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -91,7 +92,6 @@ const { child, page } = await session.ouvrirPoste(posteId, port, {
   password: demoPassword,
   secret: totpSecretB32,
   nomAppareil: `Tableau ${marque}`,
-  mode: "dev",
 });
 
 try {
@@ -113,7 +113,7 @@ try {
   }
 
   await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-compte]"))`);
-  await evaluate(`document.querySelector("[data-testid=nav-facturation]")?.click()`);
+  await cliquer(page.send, "[data-testid=nav-facturation]");
   await attendre(
     "écran facturation",
     `Boolean(document.querySelector("[data-testid=ecran-facturation]"))`,

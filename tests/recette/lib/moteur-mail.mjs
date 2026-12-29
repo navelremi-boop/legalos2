@@ -99,7 +99,20 @@ export function envoyerSmtp({ port, de, a, messageId, sujet }) {
   });
 }
 
-export function agirImap({ hote, port, utilisateur, action, uid, messageId, sujet }) {
+/** `de`, `a`, `texte` et `piece` (nom du PDF joint) : message de l'action `ajouter_piece`. */
+export function agirImap({
+  hote,
+  port,
+  utilisateur,
+  action,
+  uid,
+  messageId,
+  sujet,
+  de = "tiers@example.com",
+  a = "capa@localhost",
+  texte = "Texte de la convocation fictive.",
+  piece = "Convocation.pdf",
+}) {
   const script = [
     "import imaplib, os, sys",
     "hote, port, utilisateur, action, uid = sys.argv[1:6]",
@@ -130,8 +143,8 @@ export function agirImap({ hote, port, utilisateur, action, uid, messageId, suje
     "    mid = os.environ['IMAP_MID']",
     "    sujet = os.environ['IMAP_SUJET']",
     "    brut = (",
-    "        'From: tiers@example.com\\r\\n'",
-    "        'To: capa@localhost\\r\\n'",
+    "        'From: ' + os.environ['IMAP_DE'] + '\\r\\n'",
+    "        'To: ' + os.environ['IMAP_A'] + '\\r\\n'",
     "        'Subject: ' + sujet + '\\r\\n'",
     "        'Message-ID: ' + mid + '\\r\\n'",
     "        'MIME-Version: 1.0\\r\\n'",
@@ -140,10 +153,10 @@ export function agirImap({ hote, port, utilisateur, action, uid, messageId, suje
     "        '--limite\\r\\n'",
     "        'Content-Type: text/plain; charset=utf-8\\r\\n'",
     "        '\\r\\n'",
-    "        'Texte de la convocation fictive.\\r\\n'",
+    "        + os.environ['IMAP_TEXTE'] + '\\r\\n'",
     "        '--limite\\r\\n'",
-    "        'Content-Type: application/pdf; name=\"Convocation.pdf\"\\r\\n'",
-    "        'Content-Disposition: attachment; filename=\"Convocation.pdf\"\\r\\n'",
+    "        'Content-Type: application/pdf; name=\"' + os.environ['IMAP_PIECE'] + '\"\\r\\n'",
+    "        'Content-Disposition: attachment; filename=\"' + os.environ['IMAP_PIECE'] + '\"\\r\\n'",
     "        'Content-Transfer-Encoding: base64\\r\\n'",
     "        '\\r\\n'",
     "        'JVBERi0x\\r\\n'",
@@ -168,6 +181,10 @@ export function agirImap({ hote, port, utilisateur, action, uid, messageId, suje
       IMAP_SECRET: MOT_IMAP_TEST,
       IMAP_MID: messageId ?? "",
       IMAP_SUJET: sujet ?? "",
+      IMAP_DE: de,
+      IMAP_A: a,
+      IMAP_TEXTE: texte,
+      IMAP_PIECE: piece,
     },
   });
   if (run.status !== 0) {

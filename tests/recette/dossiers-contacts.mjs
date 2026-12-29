@@ -6,6 +6,7 @@
  * un SIREN, un n° TVA et un type_client (professionnel, particulier, étranger — F8).
  */
 import { randomUUID } from "node:crypto";
+import { attendrePage, cliquer, taperDans } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur, sqliteLocal } from "./lib/poste-session.mjs";
 
@@ -207,7 +208,7 @@ if (!creation.ok && creation.status !== 409 && creation.status !== 400) {
 }
 
 session.resetPostes(["dca", "dcb"]);
-const posteA = session.startApp("dca", "9271", "dev");
+const posteA = session.startApp("dca", "9271");
 try {
   await session.waitCdp(posteA);
   const a = await session.connectCdp(posteA.port);
@@ -256,9 +257,11 @@ try {
     } else {
       await session.setField(a.send, "contact-nom", "");
     }
-    await session.evaluate(a.send, `document.getElementById("partie-nom")?.closest("form")?.requestSubmit()`);
-    await sleep(400);
+    await cliquer(a.send, "[data-testid=partie-ajouter]");
+    // Le formulaire se vide une fois la partie enregistrée.
+    await attendrePage(a.send, `partie ${role} non enregistrée`, `document.getElementById("partie-nom")?.value === ""`);
   }
+  await cliquer(a.send, "[data-testid=panneau-parties-ouvrir]");
   await ajouterPartie("adversaire", `Adverse UI 1 ${session.marque}`);
   await ajouterPartie("adversaire", `Adverse UI 2 ${session.marque}`);
   await ajouterPartie(
@@ -277,6 +280,7 @@ try {
     "physique",
     "etranger",
   );
+  await session.fermerPanneauLateral(a.send);
 
   const debutParties = Date.now();
   while (Date.now() - debutParties < 15_000) {
@@ -326,8 +330,10 @@ try {
     precedent: idUi,
   });
   await session.ouvrirDossier(a.send, idUi);
-  await session.setField(a.send, "lien-cible", idB);
-  await session.evaluate(a.send, `document.getElementById("lien-cible")?.closest("form")?.requestSubmit()`);
+  await cliquer(a.send, "[data-testid=panneau-parties-ouvrir]");
+  await taperDans(a.send, "[data-testid=lien-recherche]", `Lie UI ${session.marque}`);
+  await cliquer(a.send, "[data-testid=lien-resultat]", { dans: { selecteur: "[data-testid=lien-resultat]", texte: `Lie UI ${session.marque}` } });
+  await cliquer(a.send, "[data-testid=lien-ajouter]");
   const debutLien = Date.now();
   while (Date.now() - debutLien < 15_000) {
     const liens = await session.texte(a.send, "dossier-liens");
@@ -337,6 +343,7 @@ try {
   if (!(await session.texte(a.send, "dossier-liens")).includes(`Lie UI ${session.marque}`)) {
     fail("lien absent du dossier source");
   }
+  await session.fermerPanneauLateral(a.send);
   await session.ouvrirDossier(a.send, idB);
   const debutInverse = Date.now();
   while (Date.now() - debutInverse < 15_000) {
@@ -363,7 +370,7 @@ try {
   await session.stopApp(posteA);
 }
 
-const posteB = session.startApp("dcb", "9272", "dev");
+const posteB = session.startApp("dcb", "9272");
 try {
   await session.waitCdp(posteB);
   const b = await session.connectCdp(posteB.port);

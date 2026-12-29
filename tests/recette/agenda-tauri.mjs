@@ -82,7 +82,7 @@ if (!creation.ok && creation.status !== 409 && creation.status !== 400) {
 }
 
 session.resetPostes(["aga", "b"]);
-let posteA = session.startApp("aga", "9281", "dev");
+let posteA = session.startApp("aga", "9281");
 let dossierPublic = "";
 try {
   await session.waitCdp(posteA);
@@ -181,18 +181,11 @@ try {
   ok("notification Tauri émise");
 
   await session.ouvrirDossier(a.send, dossierPublic);
-  await session.evaluate(
-    a.send,
-    `([...document.querySelectorAll("button")].find((b) => /délai/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  const debutForm = Date.now();
-  while (Date.now() - debutForm < 15_000) {
-    if (await session.evaluate(a.send, `Boolean(document.getElementById("delai-origine"))`)) break;
-    await sleep(200);
-  }
+  await clic("[data-testid=barre-actions] button", { texte: "Calculer un délai" });
+  await attendre("formulaire de délai absent", () => present("#delai-origine"));
   await session.setField(a.send, "delai-origine", "2026-01-06");
   await session.setField(a.send, "delai-jours", "15");
-  await session.evaluate(a.send, `document.getElementById("delai-origine")?.closest("form")?.requestSubmit()`);
+  await clic("form:has(#delai-origine) button[type=submit]");
   const debutEch = Date.now();
   let echeance = "";
   while (Date.now() - debutEch < 10_000) {
@@ -209,7 +202,7 @@ try {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(echeance)) fail(`échéance non calculée (${echeance})`);
   const visibleEcheance = (await session.texte(a.send, "delai-echeance")).trim();
   if (/\d{4}-\d{2}-\d{2}/.test(visibleEcheance)) fail(`date ISO affichée (${visibleEcheance})`);
-  await session.evaluate(a.send, `document.querySelector("[data-testid=delai-inscrire]")?.click()`);
+  await clic("[data-testid=delai-inscrire]");
   const debutInscrit = Date.now();
   let inscrit = "";
   while (Date.now() - debutInscrit < 10_000) {
@@ -399,7 +392,7 @@ try {
   if (patchRappel.status !== 200) {
     fail(`rappel échu non enregistré (${patchRappel.status} ${patchRappel.texte.slice(0, 160)})`);
   }
-  posteA = session.startApp("aga", "9281", "dev");
+  posteA = session.startApp("aga", "9281");
   await session.waitCdp(posteA);
   const relance = await session.connectCdp(posteA.port);
   await session.login(relance.send, demoEmail, demoPassword, totpSecretB32, `Agenda A2 ${session.marque}`);
@@ -419,7 +412,7 @@ try {
   await session.stopApp(posteA);
 }
 
-const posteB = session.startApp("b", "9282", "dev");
+const posteB = session.startApp("b", "9282");
 try {
   await session.waitCdp(posteB);
   const b = await session.connectCdp(posteB.port);
@@ -502,8 +495,8 @@ try {
   let repriseA = null;
   let repriseD = null;
   try {
-    copieA = session.startApp("agc", "9281", "copie");
-    copieD = session.startApp("agd", "9283", "copie");
+    copieA = session.startApp("agc", "9281");
+    copieD = session.startApp("agd", "9283");
     await session.waitCdp(copieA);
     await session.waitCdp(copieD);
     const ca = await session.connectCdp(copieA.port);
@@ -532,7 +525,7 @@ try {
   }
 
   await session.stopApp(posteB);
-  repriseA = session.startApp("agc", "9281", "dev");
+  repriseA = session.startApp("agc", "9281");
   try {
     await session.waitCdp(repriseA);
     const ra = await session.connectCdp(repriseA.port);
@@ -563,7 +556,7 @@ try {
     await session.stopApp(repriseA);
   }
 
-  repriseD = session.startApp("agd", "9282", "dev");
+  repriseD = session.startApp("agd", "9282");
   try {
     await session.waitCdp(repriseD);
     const rd = await session.connectCdp(repriseD.port);
@@ -582,10 +575,7 @@ try {
     }
     if (Number(traceConflit) < 1) fail("conflit d'agenda sans révision de base");
     ok("conflit journalisé avec révision de base");
-    await session.evaluate(
-      rd.send,
-      `([...document.querySelectorAll("button")].find((btn) => /^Agenda$/u.test((btn.textContent || "").trim())) || null)?.click()`,
-    );
+    await cliquer(rd.send, "[data-testid=nav-agenda]");
     const debutSignal = Date.now();
     let signal = "";
     while (Date.now() - debutSignal < 120_000) {

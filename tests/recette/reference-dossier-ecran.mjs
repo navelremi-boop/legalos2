@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { lieuxPoste } from "./lib/effacer-poste.mjs";
 import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
@@ -40,22 +41,6 @@ async function attendre(send, expression, delai, libelle) {
     await sleep(250);
   }
   throw new Error(`délai dépassé : ${libelle}`);
-}
-
-async function ecranDossiers(send) {
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /dossiers/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  await sleep(400);
-  if (!(await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`))) {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-    );
-  }
-  await attendre(send, `Boolean(document.getElementById("dossier-nom"))`, 15_000, "écran Dossiers");
 }
 
 function compose(args) {
@@ -111,11 +96,9 @@ async function lireEcran(send, nom) {
   const brut = JSON.parse(String(await evaluate(send, lirePiste)));
   let onglet = brut.onglet ? { ou: "piste", ...brut.onglet } : null;
   if (!onglet) {
-    await evaluate(
-      send,
-      `(() => { const b = document.querySelector("[data-testid=onglets-overflow]"); if (b && b.getAttribute("aria-expanded") !== "true") b.click(); })()`,
-    );
-    await sleep(300);
+    if (await evaluate(send, `document.querySelector("[data-testid=onglets-overflow]")?.getAttribute("aria-expanded") === "false"`)) {
+      await cliquer(send, "[data-testid=onglets-overflow]");
+    }
     const item = JSON.parse(
       String(
         await evaluate(
@@ -146,13 +129,13 @@ if (!sante?.ok) {
 }
 
 session.resetPostes([posteId]);
-const app = session.startApp(posteId, port, "dev");
+const app = session.startApp(posteId, port);
 let enPause = false;
 try {
   await waitCdp(app);
   const { send, ws } = await connectCdp(port);
   await session.login(send, demoEmail, demoPassword, totpSecretB32, "Poste contrôle référence");
-  await ecranDossiers(send);
+  await session.ouvrirFormulaire(send);
   console.log("reference-dossier-ecran: connecté, écran Dossiers");
 
   // La liste Dossiers n'affiche que les 50 premiers noms (tri binaire SQLite) : le nom doit passer en tête.
@@ -164,7 +147,7 @@ try {
   await setField(send, "dossier-rg", `RG${marque}E`);
   await setField(send, "dossier-partie", `Partie ${marque}`);
   await evaluate(send, `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`);
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   await attendre(
     send,
     `/[0-9a-f-]{36}/i.test(document.querySelector("[data-testid=dossier-cree]")?.textContent ?? "")`,
@@ -187,7 +170,7 @@ try {
   }
   console.log(`reference-dossier-ecran: OK — liste : « ${ligne} »`);
 
-  await evaluate(send, `${trouverLigne}?.click()`);
+  await cliquer(send, `[data-testid=liste-dossier][data-dossier-id="${idDossier}"]`);
   await attendre(send, `Boolean(document.querySelector("[data-testid=etiquette-dossier]"))`, 10_000, "étiquette du dossier");
   await sleep(500);
   const horsLigne = await lireEcran(send, nom);

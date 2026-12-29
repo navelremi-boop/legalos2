@@ -386,11 +386,11 @@ async function capturesLargeurs(browser, outDir) {
     { fichier: "journee", vue: "La journée", attendre: "ecran-journee" },
     { fichier: "dossiers", vue: "Dossiers", attendre: "ecran-dossiers" },
     { fichier: "dossier", vue: "Dossier", attendre: "ecran-dossier" },
-    { fichier: "dossier-convention", vue: "Dossier", attendre: "ecran-dossier", clic: "convention-ouvrir" },
+    { fichier: "dossier-convention", vue: "Dossier", attendre: "ecran-dossier", clic: "convention-ouvrir", panneau: true },
     { fichier: "mails", vue: "Mails", attendre: "banniere-classer" },
     { fichier: "agenda-jour", vue: "Agenda", attendre: "ecran-agenda", clic: "agenda-vue-jour" },
     { fichier: "agenda-semaine", vue: "Agenda", attendre: "ecran-agenda", clic: "agenda-vue-semaine" },
-    { fichier: "agenda-nouvel-element", vue: "Agenda", attendre: "ecran-agenda", clic: "agenda-creer" },
+    { fichier: "agenda-nouvel-element", vue: "Agenda", attendre: "ecran-agenda", clic: "agenda-creer", panneau: true },
     { fichier: "temps", vue: "Temps", attendre: "ecran-temps" },
     { fichier: "facturation", vue: "Facturation", attendre: "ecran-facturation" },
     { fichier: "reglages", vue: "Réglages", attendre: "ecran-reglages" },
@@ -412,6 +412,7 @@ async function capturesLargeurs(browser, outDir) {
           }
           await page.waitForSelector(`[data-testid=${ecran.attendre}]`);
           if (ecran.clic) await page.getByTestId(ecran.clic).click();
+          if (ecran.panneau) await page.locator(".panneau-lateral:not([hidden])").waitFor({ timeout: 5_000 });
           await page.evaluate(() => window.scrollTo(0, 0));
           await page.waitForTimeout(200);
           const mesure = await page.evaluate(() => {

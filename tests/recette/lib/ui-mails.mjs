@@ -2,12 +2,13 @@
  * Aides des recettes qui pilotent l'écran Mails de l'app Tauri par le DOM (CDP) : évaluation dans la page, clics,
  * saisie dans un champ React, frappe au clavier, dépôt de fichiers, captures, attentes et essais négatifs.
  *
- * Reprises à l'identique de `j11-redaction.mjs` (qui garde les siennes, inchangées). Le poste courant change quand
+ * Reprises de `j11-redaction.mjs` (qui garde les siennes). Le poste courant change quand
  * une recette ouvre un second poste : `creerUi` reçoit donc une fonction qui rend le `send` CDP du poste actif.
  * Ne journalise aucun secret ni contenu : les messages d'échec nomment la vérification.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cliquer as cliquerDans } from "./cliquer.mjs";
 import { sleep } from "./poste-session.mjs";
 
 export const FORM = "[data-testid=mails-redaction]";
@@ -51,8 +52,7 @@ export function creerUi({ getSend, fail, dossierCaptures }) {
     if (err) throw new Error(String(err.exception?.description ?? err.text ?? "évaluation").slice(0, 400));
     return msg.result?.result?.value;
   };
-  const cliquer = (sel) =>
-    js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true; })()`);
+  const cliquer = (sel, options) => cliquerDans(send, sel, options);
   const texteDe = async (sel) => String((await js(`document.querySelector(${JSON.stringify(sel)})?.innerText ?? null`)) ?? "");
   const present = (sel) => js(`Boolean(document.querySelector(${JSON.stringify(sel)}))`);
   const compter = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
@@ -140,6 +140,12 @@ export function creerUi({ getSend, fail, dossierCaptures }) {
     return fail(`${description} : délai dépassé (dernière valeur ${JSON.stringify(dernier)})`);
   }
 
+  /** Bouton de mise en forme : l'éditeur reprend le curseur un instant après le clic. */
+  async function outil(sel) {
+    await cliquer(sel);
+    await attendre("curseur rendu au texte", () => js(`document.activeElement?.isContentEditable === true`), Boolean, 5_000);
+  }
+
   function verifier(nom, condition, detail = "") {
     if (!condition) fail(`${nom}${detail === "" ? "" : ` — ${detail}`}`);
   }
@@ -152,6 +158,7 @@ export function creerUi({ getSend, fail, dossierCaptures }) {
     send,
     js,
     cliquer,
+    outil,
     texteDe,
     present,
     compter,

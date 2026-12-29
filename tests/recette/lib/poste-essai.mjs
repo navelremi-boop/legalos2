@@ -65,10 +65,9 @@ export function tenirFichier(fichier, facon) {
 
 /**
  * @param {ReturnType<import("./poste-session.mjs").creerSession>} session
- * @param {{ id: string, port: number, instance: string, mode?: "copie" | "dev" }} options `instance` : adresse saisie à la
- * connexion ; `mode` : binaire de recette (défaut) ou `tauri dev`.
+ * @param {{ id: string, port: number, instance: string }} options `instance` : adresse saisie à la connexion.
  */
-export function creerPosteEssai(session, { id, port, instance, mode = "copie" }) {
+export function creerPosteEssai(session, { id, port, instance }) {
   const lieux = lieuxPoste(id);
   let child = null;
   let page = null;
@@ -155,7 +154,7 @@ export function creerPosteEssai(session, { id, port, instance, mode = "copie" })
 
     async demarrer() {
       if (child !== null) throw new Error(`poste ${id} déjà lancé`);
-      child = session.startApp(id, port, mode);
+      child = session.startApp(id, port);
       await session.waitCdp(child);
       page = await session.connectCdp(port, { diagnostic: true });
       await attendre("interface chargée", () => js(`typeof window.__legalosRecette?.lireSqlite === "function"`), 60_000);

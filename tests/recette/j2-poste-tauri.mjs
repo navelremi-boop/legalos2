@@ -15,7 +15,6 @@ const poste = creerPosteEssai(session, {
   id: `jdeux${marque}`,
   port: process.env.LEGALOS_WEBVIEW_PORT ?? "9222",
   instance: session.instanceUrl,
-  mode: "dev",
 });
 
 /** État que le Rust donne à l'interface : jamais de jeton ni de vérificateur. */

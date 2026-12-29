@@ -49,7 +49,7 @@ async function choisir(send, testid) {
   await attendre("fermeture du menu", `!document.querySelector("[data-testid=menu-compte-liste]")`, send, 5_000);
 }
 
-const creds = { email: demoEmail, password: demoPassword, secret: totpSecretB32, nomAppareil: `Menu compte ${marque}`, mode: "dev" };
+const creds = { email: demoEmail, password: demoPassword, secret: totpSecretB32, nomAppareil: `Menu compte ${marque}` };
 
 // ——— application connectée ———
 {
@@ -81,9 +81,7 @@ const creds = { email: demoEmail, password: demoPassword, secret: totpSecretB32,
       `JSON.stringify([...document.querySelectorAll("[data-testid=menu-compte-liste] [role=menuitem]")].map((e) => e.textContent.trim()))`,
     );
     const attendues = ["Mon profil", "Temps", "Réglages", "Palette de commandes", "Verrouiller", "Se déconnecter"];
-    // Hors build distribué, une entrée « Galerie (dev) » s'ajoute : elle n'est pas comptée.
-    const reelles = JSON.parse(entrees).filter((e) => e !== "Galerie (dev)");
-    if (JSON.stringify(reelles) !== JSON.stringify(attendues)) fail(`entrées du menu : ${entrees}`);
+    if (entrees !== JSON.stringify(attendues)) fail(`entrées du menu : ${entrees}`);
     await cliquer(send, "[data-testid=menu-compte]");
     await attendre("fermeture", `!document.querySelector("[data-testid=menu-compte-liste]")`, send, 5_000);
     ok("menu : Mon profil, Temps, Réglages, Palette de commandes, Verrouiller, Se déconnecter");
@@ -124,7 +122,7 @@ const creds = { email: demoEmail, password: demoPassword, secret: totpSecretB32,
 
 // ——— application relancée : la connexion reste demandée, puis Verrouiller ———
 {
-  const poste = creerPosteEssai(session, { id: POSTE, port: PORT, instance: session.instanceUrl, mode: "dev" });
+  const poste = creerPosteEssai(session, { id: POSTE, port: PORT, instance: session.instanceUrl });
   /** Ce que l'utilisateur doit retrouver : le nombre de lignes de chaque table qu'il consulte. */
   const releve = async () => {
     const tables = ["cabinets", "dossiers", "contacts", "utilisateurs"];

@@ -76,12 +76,10 @@ async function attendreFichier(chemin, delaiMs) {
 let enfant = null;
 
 async function main() {
-  if (!existsSync(exe)) fail(`binaire de la série absent (${exe})`);
   copier(exe, join(sauvegarde, "legal-os-poste.exe"));
   copier(pdb, join(sauvegarde, "legal_os_poste.pdb"));
-  process.env.CARGO_TARGET_DIR = cible;
   construire();
-  enfant = startApp("filet", 9391, "copie", ["--lever-corruption-tas"]);
+  enfant = startApp("filet", 9391, ["--lever-corruption-tas"]);
   const filet = enfant.filet;
   if (!filet) fail("le filet cdb n'est pas posé");
   const debut = Date.now();

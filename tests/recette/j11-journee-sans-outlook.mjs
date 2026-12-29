@@ -54,7 +54,7 @@ const marque = String(Date.now()).slice(-6);
 let send;
 const ui = creerUi({ getSend: () => send, fail, dossierCaptures });
 const {
-  js, cliquer, texteDe, present, compter, sqliteLocal, htmlCorps, idBrouillon, desactive, valeurDe, saisir,
+  js, cliquer, outil, texteDe, present, compter, sqliteLocal, htmlCorps, idBrouillon, desactive, valeurDe, saisir,
   choisirOption, taper, touche, entree, focusCorps, curseurFinCorps, deposer, capturer, attendre, verifier,
   essaiNegatif,
 } = ui;
@@ -421,8 +421,7 @@ async function main() {
     const adressesChamp = (champ) =>
       js(`[...document.querySelectorAll("[data-testid=puce-${champ}]")].map((p) => p.getAttribute("data-adresse"))`);
     const lignesListe = () => js(`[...document.querySelectorAll("[data-testid=mail-ligne]")].map((l) => l.innerText)`);
-    const nouveauMail = () =>
-      js(`[...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => b.innerText.includes("Nouveau mail"))?.click()`);
+    const nouveauMail = () => session.cliquerAction(send, "Nouveau mail");
     const blocSig = (compteId) => `[data-testid=signature-compte][data-compte-id="${compteId}"]`;
     const signatureServeur = (compteId) =>
       sqlServeur(`SELECT COALESCE((SELECT html FROM signatures_messagerie WHERE compte_id = '${compteId}' AND utilisateur_id = '${demoId}'), '')`);
@@ -499,9 +498,9 @@ async function main() {
       await js(`document.querySelector(${JSON.stringify(`${blocSig(compteId)} [data-testid=reglages-signature-corps]`)}).focus()`);
       await js(`document.execCommand("selectAll")`);
       await touche("Backspace", "Backspace", 8);
-      if (avecGras) await cliquer(`${blocSig(compteId)} [data-testid=outil-gras]`);
+      if (avecGras) await outil(`${blocSig(compteId)} [data-testid=outil-gras]`);
       await taper(lignes[0]);
-      if (avecGras) await cliquer(`${blocSig(compteId)} [data-testid=outil-gras]`);
+      if (avecGras) await outil(`${blocSig(compteId)} [data-testid=outil-gras]`);
       for (const ligneSignature of lignes.slice(1)) {
         await entree();
         await taper(ligneSignature);
@@ -815,7 +814,6 @@ async function main() {
       password: demoPassword,
       secret: totpSecretB32,
       nomAppareil: `Journée B ${marque}`,
-      mode: "copie",
     });
     send = posteB.page.send;
     const ligneB = await attendre("brouillon synchronisé sur le second poste", () => sqliteLocal(`SELECT objet, corps_html FROM brouillons_message WHERE id = '${idBrouillonRepris}'`), (r) => Array.isArray(r) && r.length === 1, 180_000);
@@ -1031,7 +1029,6 @@ async function main() {
       password: collab.password,
       secret: collab.totp,
       nomAppareil: `Journée C ${marque}`,
-      mode: "copie",
     });
     const sendC = posteC.page.send;
 
@@ -1060,6 +1057,17 @@ async function main() {
     ok("Agenda : la demande (Paris) et la visio de New York (convertie) s'affichent chez l'avocat, pas chez C");
 
     // --- « Ouvrir le mail », réponse et réouverture ---
+    // Un rendez-vous du cabinet à la même heure : il se range à côté de l'invitation, son lien reste cliquable.
+    const idMemeHeure = randomUUID();
+    await json(`/dossiers/${dossierId}/agenda`, jeton, "POST", {
+      id: idMemeHeure,
+      idempotence_cle: `jso-ag-${idMemeHeure}`,
+      type_element: "rendez_vous",
+      titre: `Même heure ${marque}`,
+      debut: instantDepuisMur(jourUn, 10, 0, "Europe/Paris").toISOString(),
+    });
+    await allerAuJour(jourUn);
+    await attendre("rendez-vous de la même heure affiché", () => present(`[data-testid=agenda-element][data-id="${idMemeHeure}"]`), Boolean, 60_000);
     await ouvrirMailDeInvitation(jourUn, uidAg);
     verifier("le lien ouvre le mail de l'invitation : titre de la carte et objet du message",
       (await texteDe("[data-testid=invitation-titre]")) === titreAg && (await texteDe("[data-testid=lecture-objet]")).includes(titreAg));
@@ -1268,7 +1276,6 @@ async function main() {
       password: demoPassword,
       secret: totpSecretB32,
       nomAppareil: `Journée B2 ${marque}`,
-      mode: "copie",
     });
     send = posteB.page.send;
     await attendre(

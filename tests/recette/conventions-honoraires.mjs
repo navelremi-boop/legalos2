@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -19,7 +20,6 @@ const creds = {
   email: demoEmail,
   password: demoPassword,
   secret: totpSecretB32,
-  mode: "dev",
 };
 const { child, page } = await session.ouvrirPoste("cho", "9299", {
   ...creds,
@@ -95,11 +95,7 @@ try {
     120_000,
   );
 
-  await attendre(
-    "intercalaire diligences",
-    `Boolean(document.querySelector("button[data-testid=intercalaire-diligences]"))`,
-  );
-  await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click()`);
+  await cliquer(send, "button[data-testid=intercalaire-diligences]");
   await attendre(
     "panneau diligences",
     `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
@@ -109,16 +105,17 @@ try {
     `Boolean(document.querySelector("[data-testid=diligences-ligne]"))`,
     60_000,
   );
-  await evaluate(send, `document.querySelector("[data-testid=diligences-preparer-facture]")?.click()`);
+  await cliquer(send, "[data-testid=diligences-preparer-facture]");
   await attendre(
     "alerte préparateur",
     `Boolean(document.querySelector("[data-testid=alerte-convention-preparer]"))`,
   );
   ok("alerte de convention manquante dans Préparer une facture");
-  await evaluate(send, `document.querySelector("[data-testid=diligences-panneau-annuler]")?.click()`);
+  await cliquer(send, "[data-testid=diligences-panneau-annuler]");
 
+  await cliquer(send, "[data-testid=convention-ouvrir]");
   await setField(send, "convention-mode", "forfait");
-  await evaluate(send, `document.querySelector("[data-testid=convention-produire]")?.click()`);
+  await cliquer(send, "[data-testid=convention-produire]");
   await attendre(
     "brouillon",
     `document.querySelector("[data-testid=convention-ligne]")?.getAttribute("data-statut") === "brouillon" && document.querySelector("[data-testid=convention-ligne]")?.getAttribute("data-mode") === "forfait"`,
@@ -129,7 +126,6 @@ try {
   const ouvertB = await session.ouvrirPoste("chb", "9298", {
     ...creds,
     nomAppareil: `Conventions B ${session.marque}`,
-    mode: "copie",
   });
   childB = ouvertB.child;
   pageB = ouvertB.page;
@@ -150,7 +146,7 @@ try {
   await attendreSur(sendB, "alerte second poste", `Boolean(document.querySelector("[data-testid=alerte-convention]"))`);
   ok("deuxième poste : convention et alerte synchronisées");
 
-  await evaluate(send, `document.querySelector("[data-testid=convention-envoyer]")?.click()`);
+  await cliquer(send, "[data-testid=convention-envoyer]");
   await attendre(
     "envoyée",
     `document.querySelector("[data-testid=convention-ligne]")?.getAttribute("data-statut") === "envoyee"`,
@@ -197,7 +193,7 @@ try {
 
   for (const mode of ["temps", "resultat"]) {
     await setField(send, "convention-mode", mode);
-    await evaluate(send, `document.querySelector("[data-testid=convention-produire]")?.click()`);
+    await cliquer(send, "[data-testid=convention-produire]");
     await attendre(
       mode,
       `[...document.querySelectorAll("[data-testid=convention-ligne]")].some((ligne) => ligne.getAttribute("data-mode") === ${JSON.stringify(mode)})`,
@@ -205,10 +201,10 @@ try {
     );
   }
   ok("modes temps passé et résultat enregistrés");
+  await session.fermerPanneauLateral(send);
 
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-  await attendre("menu temps", `Boolean(document.querySelector("[data-testid=menu-compte-temps]"))`, 5_000);
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte-temps]")?.click()`);
+  await cliquer(send, "[data-testid=menu-compte]");
+  await cliquer(send, "[data-testid=menu-compte-temps]");
   await attendre("temps", `Boolean(document.getElementById("temps-dossier"))`);
   await attendre(
     "dossier dans le temps",
@@ -233,9 +229,11 @@ try {
   });
   await session.ouvrirDossier(send, idLevee);
   await attendre("alerte levée", `Boolean(document.querySelector("[data-testid=alerte-convention]"))`);
+  await cliquer(send, "[data-testid=convention-ouvrir]");
   await setField(send, "convention-motif", "dossier_interne");
-  await evaluate(send, `document.querySelector("[data-testid=convention-lever]")?.click()`);
+  await cliquer(send, "[data-testid=convention-lever]");
   await attendre("alerte partie", `!document.querySelector("[data-testid=alerte-convention]")`);
+  await session.fermerPanneauLateral(send);
   const motif = await evaluate(
     send,
     `(async () => (await window.__legalosRecette.lireSqlite(
@@ -255,9 +253,8 @@ try {
     etape: "ouverture",
     precedent: idLevee,
   });
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-  await attendre("menu temps 2", `Boolean(document.querySelector("[data-testid=menu-compte-temps]"))`, 5_000);
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte-temps]")?.click()`);
+  await cliquer(send, "[data-testid=menu-compte]");
+  await cliquer(send, "[data-testid=menu-compte-temps]");
   await attendre(
     "dossier nu",
     `Boolean(document.querySelector(${JSON.stringify(`#temps-dossier option[value="${idNu}"]`)}))`,

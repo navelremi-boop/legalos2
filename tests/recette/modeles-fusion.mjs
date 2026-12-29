@@ -11,6 +11,7 @@ import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -121,10 +122,8 @@ async function attendre(nom, expression, send, delaiMs = 20_000) {
 }
 
 async function ouvrirModeles(send) {
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-  await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-reglages]"))`, send, 5_000);
-  await evaluate(send, `document.querySelector("[data-testid=menu-reglages]")?.click()`);
-  await evaluate(send, `document.querySelector("[data-testid=reglages-section-modeles]")?.click()`);
+  await session.ouvrirReglages(send);
+  await cliquer(send, "[data-testid=reglages-section-modeles]");
   await attendre("panneau", `Boolean(document.querySelector("[data-testid=reglages-modeles]"))`, send);
 }
 
@@ -170,7 +169,6 @@ const creds = {
   password: demoPassword,
   secret: totpSecretB32,
   nomAppareil: `Modèles ${session.marque}`,
-  mode: "dev",
 };
 const { child, page } = await session.ouvrirPoste(POSTE, PORT, creds);
 const send = page.send;
@@ -225,7 +223,7 @@ try {
       send,
       `document.querySelector("[data-testid=fusion-resultat]")?.getAttribute("data-document-id") ?? ""`,
     );
-    await evaluate(send, `document.querySelector("[data-testid=fusion-produire]")?.click()`);
+    await cliquer(send, "[data-testid=fusion-produire]");
     await attendre(
       `production ${genre}`,
       `(() => {
@@ -278,61 +276,51 @@ try {
     "Devant {juridiction_nom}",
     "Contre la décision {instance_precedente_decision} du {instance_precedente_nom}, RG {instance_precedente_rg}",
   ]);
-  const b64Appel = await evaluate(
-    send,
-    `(async () => {
-      const { champsInstancesFusion } = await import("/src/modeles/champsFusionInstances.ts");
-      const { fusionnerDocx } = await import("/src/modeles/fusionDocx.ts");
-      const { champsFicheVides } = await import("/src/contacts/listeContacts.ts");
-      const org = (id, nom) => ({
-        id,
-        nature: "morale",
-        nom,
-        siren: null,
-        numeroTva: null,
-        typeClient: "professionnel",
-        professionReglementee: false,
-        ...champsFicheVides(),
-        natureAnnuaire: "organisme",
-        organismeGenre: "juridiction",
-        adresseNormalisee: null,
-      });
-      const champs = champsInstancesFusion({
-        contacts: [
-          org("tj-appel", "Tribunal judiciaire de Lyon"),
-          org("ca-appel", "Cour d'appel de Lyon"),
-        ],
-        instances: [
-          {
-            ordre: 1,
-            degre: "premiere_instance",
-            juridictionContactId: "tj-appel",
-            chambre: "4e chambre civile",
-            numeroRg: "23/06118",
-            dateDecision: "2026-06-12",
-            natureDecision: "jugement",
-          },
-          {
-            ordre: 2,
-            degre: "appel",
-            juridictionContactId: "ca-appel",
-            chambre: "1re chambre civile",
-            numeroRg: "26/04417",
-            dateDecision: null,
-            natureDecision: null,
-          },
-        ],
-      });
-      const bin = Uint8Array.from(atob(${JSON.stringify(modeleAppel.toString("base64"))}), (c) =>
-        c.charCodeAt(0),
-      );
-      const produit = fusionnerDocx(bin, champs);
-      let s = "";
-      for (const b of produit) s += String.fromCharCode(b);
-      return btoa(s);
-    })()`,
+  // Le code du poste, sans la page : l'application construite ne sert plus ses modules un par un.
+  await import("./lib/enregistrer-alias.mjs");
+  const { champsInstancesFusion } = await import("../../apps/poste/src/modeles/champsFusionInstances.ts");
+  const { fusionnerDocx } = await import("../../apps/poste/src/modeles/fusionDocx.ts");
+  const { champsFicheVides } = await import("../../apps/poste/src/contacts/listeContacts.ts");
+  const juridiction = (id, nom) => ({
+    id,
+    nature: "morale",
+    nom,
+    siren: null,
+    numeroTva: null,
+    typeClient: "professionnel",
+    professionReglementee: false,
+    ...champsFicheVides(),
+    natureAnnuaire: "organisme",
+    organismeGenre: "juridiction",
+    adresseNormalisee: null,
+  });
+  const produitAppel = fusionnerDocx(
+    modeleAppel,
+    champsInstancesFusion({
+      contacts: [juridiction("tj-appel", "Tribunal judiciaire de Lyon"), juridiction("ca-appel", "Cour d'appel de Lyon")],
+      instances: [
+        {
+          ordre: 1,
+          degre: "premiere_instance",
+          juridictionContactId: "tj-appel",
+          chambre: "4e chambre civile",
+          numeroRg: "23/06118",
+          dateDecision: "2026-06-12",
+          natureDecision: "jugement",
+        },
+        {
+          ordre: 2,
+          degre: "appel",
+          juridictionContactId: "ca-appel",
+          chambre: "1re chambre civile",
+          numeroRg: "26/04417",
+          dateDecision: null,
+          natureDecision: null,
+        },
+      ],
+    }),
   );
-  const texteAppel = texteDe(Buffer.from(String(b64Appel), "base64")).replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  const texteAppel = texteDe(Buffer.from(produitAppel)).replace(/&apos;/g, "'").replace(/&amp;/g, "&");
   const attendusAppel = [
     "Cour d'appel de Lyon",
     "jugement du 2026-06-12",
@@ -350,7 +338,7 @@ try {
   await setField(send, "fusion-genre", "courrier");
   await sleep(300);
   await remplacer(send, cheminIncomplet);
-  await evaluate(send, `document.querySelector("[data-testid=fusion-produire]")?.click()`);
+  await cliquer(send, "[data-testid=fusion-produire]");
   await attendre(
     "champ manquant",
     `document.querySelector("[data-testid=fusion-message]")?.textContent?.includes("champ_fantome")`,
@@ -366,7 +354,7 @@ try {
     send,
     `(() => { window.__fetchModele = window.fetch.bind(window); window.fetch = () => Promise.reject(new TypeError("réseau coupé")); return true; })()`,
   );
-  await evaluate(send, `document.querySelector("[data-testid=fusion-produire]")?.click()`);
+  await cliquer(send, "[data-testid=fusion-produire]");
   await attendre(
     "génération hors ligne",
     `document.querySelector("[data-testid=fusion-resultat]")?.getAttribute("data-attente") === "oui"`,
@@ -379,7 +367,7 @@ try {
   const compteCoupe = await sqlServeur(`SELECT COUNT(*) FROM documents WHERE dossier_id = '${dossierId}'`);
   if (compteCoupe !== avantHorsLigne) fail("un document a été versé alors que le réseau était coupé");
   await evaluate(send, `(() => { window.fetch = window.__fetchModele; return true; })()`);
-  await evaluate(send, `document.querySelector("[data-testid=fusion-reprendre]")?.click()`);
+  await cliquer(send, "[data-testid=fusion-reprendre]");
   await attendre(
     "reprise",
     `document.querySelector("[data-testid=fusion-message]")?.textContent?.includes("versés")`,

@@ -121,8 +121,7 @@ function sleep(ms) {
 }
 
 /**
- * Diagnostic d'un écran absent : état de la page, requêtes du module d'entrée, état de Vite, journal
- * de Vite, version de WebView2, capture d'écran, processus et ports. Retourne le texte (une ligne)
+ * Diagnostic d'un écran absent : état de la page, requêtes du module d'entrée, état de Vite, version de WebView2, capture d'écran, processus et ports. Retourne le texte (une ligne)
  * et la signature.
  *
  * @param {{ send: Function, evaluer: Function, child: any, collecteur: ReturnType<typeof creerCollecteur>, dossierCaptures: string, marque: string, modeBuild?: boolean }} p
@@ -217,7 +216,6 @@ export async function diagnosticLancement({ send, evaluer, child, collecteur, do
     `vite=[${vite}]`,
     `webview2=${navigateur}`,
     `capture=${capture}`,
-    `journalVite=[${child.logVite ? child.logVite(2500) : ""}]`,
     `cibles=[${cibles}]`,
     `processus=[${processus}]`,
   ].join(" ");

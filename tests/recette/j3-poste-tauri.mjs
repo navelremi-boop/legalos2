@@ -5,6 +5,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { DEMO_CABINET_ID } from "../../apps/poste/src/sync/demoCabinet.ts";
+import { attendrePage, cliquer } from "./lib/cliquer.mjs";
 import { demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -19,7 +20,7 @@ const nomConflitA = `Conflit A ${marque}`;
 const nomConflitB = `Conflit B ${marque}`;
 const slugCoupure = `coupure${marque}`;
 
-const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232", "dev");
+const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232");
 const login = (send, nomAppareil) => session.login(send, demoEmail, demoPassword, totpSecretB32, nomAppareil);
 
 /** Un échec ne laisse jamais l'instance arrêtée ou en pause. */
@@ -94,13 +95,10 @@ async function attendreSql(requete, attendu) {
 async function editer(send, id, valeur) {
   await attendreCoque(send);
   await ouvrirReglages(send);
-  const start = Date.now();
-  while (Date.now() - start < 20_000) {
-    if (await evaluate(send, `Boolean(document.getElementById(${JSON.stringify(id)}))`)) break;
-    await sleep(200);
-  }
+  await cliquer(send, "[data-testid=reglages-section-cabinet]");
+  await attendrePage(send, `${id} absent`, `document.getElementById(${JSON.stringify(id)}) !== null`, 20_000);
   await setField(send, id, valeur);
-  await evaluate(send, `document.getElementById("reglages-cabinet").requestSubmit()`);
+  await cliquer(send, "#reglages-cabinet button[type=submit]", { delaiMs: 15_000 });
   // L'écriture est dans la base locale avant l'arrêt du poste : sinon l'essai ne dirait rien de sa conservation.
   const colonne = id === "cabinet-nom" ? "nom" : "slug";
   const debut = Date.now();

@@ -13,10 +13,8 @@
  * L'API doit exposer `temps_saisis.revision` (migration 019). Sinon le script échoue.
  *
  * Usage : node tests/recette/conflits-poste-tauri.mjs [--build]
- * Par défaut, l'app est lancée par `tauri dev` (serveur Vite). Avec --build, elle est construite avec
- * l'interface embarquée (`tauri build --debug --no-bundle`, dossier cible `target-recette`) et lancée
- * sans serveur Vite : mode du critère de solde de la dette « instabilité au lancement » (30 passes
- * consécutives). Jamais le mode par défaut.
+ * L'app est toujours l'application construite, interface embarquée (`target-recette`). `--build` la reconstruit ; sans
+ * lui, un binaire plus ancien que le code est refusé.
  * Ne journalise aucun secret.
  */
 import { randomUUID } from "node:crypto";
@@ -25,7 +23,6 @@ import {
   CHAMP_SEUL_PAR_TABLE,
   TABLES_MODIFIABLES,
 } from "../../apps/poste/src/sync/uploadContrat.ts";
-import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import {
   demoAccessToken,
   demoEmail,
@@ -62,9 +59,6 @@ function portPoste(id) {
   throw new Error(`poste inconnu: ${id}`);
 }
 
-/** Mode build : binaire à interface embarquée, sans serveur Vite (voir l'en-tête). */
-const modeBuild = process.argv.includes("--build");
-
 function compose(args) {
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -94,7 +88,6 @@ async function avecPoste(id, email, password, secret, nom, fn) {
     password,
     secret,
     nomAppareil: nom,
-    mode: modeBuild ? "copie" : "dev",
   });
   try {
     return await fn(page.send, child);
@@ -342,8 +335,6 @@ if (!(await apiConflitsPrete())) {
 for (const table of TABLES_MODIFIABLES) {
   if (!CHAMP_SEUL_PAR_TABLE[table]) fail(`champ seul manquant pour ${table}`);
 }
-
-if (modeBuild) preparerPosteRecette({ construire: true, etiquette: "conflits-poste" });
 
 // Reprise si un run précédent a laissé api/powersync en pause.
 await compose(["unpause", "api", "powersync"]).catch(() => undefined);

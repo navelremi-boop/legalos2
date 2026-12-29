@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
+import { attendrePage, cliquer, survoler } from "./lib/cliquer.mjs";
 import { demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
@@ -188,7 +189,6 @@ const creds = {
   password: demoPassword,
   secret: totpSecretB32,
   nomAppareil: `Captures tenue ${session.marque}`,
-  mode: "dev",
 };
 
 // Registre fictif et API de démonstration relancée vers lui. Les volumes de la pile de démonstration restent intacts.
@@ -282,6 +282,20 @@ async function attendre(nom, expression, delaiMs = 20_000) {
   fail(`${nom} : condition non atteinte`);
 }
 
+const clic = (selecteur, options) => cliquer(send, selecteur, options);
+
+/** Ligne d'un dossier du jeu Tenue, ou la première de la liste. */
+async function ligneTenue(fragment = "Tenue") {
+  const id = await evaluate(
+    send,
+    `(() => {
+      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
+      return (lignes.find((ligne) => (ligne.textContent || "").includes(${JSON.stringify(fragment)})) ?? lignes[0])?.dataset.dossierId ?? "";
+    })()`,
+  );
+  return `[data-testid=liste-dossier][data-dossier-id="${id}"]`;
+}
+
 async function vue(largeur, hauteur) {
   const reponse = await send("Emulation.setDeviceMetricsOverride", {
     width: largeur,
@@ -300,10 +314,8 @@ async function theme(valeur) {
   await sleep(200);
   const deja = await evaluate(send, `Boolean(document.getElementById("theme") && document.getElementById("theme").offsetParent)`);
   if (!deja) {
-    await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-    await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-reglages]"))`, 5_000);
-    await evaluate(send, `document.querySelector("[data-testid=menu-reglages]")?.click()`);
-    await evaluate(send, `document.querySelector("[data-testid=reglages-section-apparence]")?.click()`);
+    await session.ouvrirReglages(send);
+    await clic("[data-testid=reglages-section-apparence]");
   }
   await attendre("thème", `Boolean(document.getElementById("theme"))`);
   await setField(send, "theme", valeur);
@@ -315,27 +327,15 @@ async function theme(valeur) {
 
 async function aller(ecran) {
   if (ecran.menu) {
-    await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-    await attendre(ecran.menu, `Boolean(document.querySelector("[data-testid=${ecran.menu}]"))`, 5_000);
-    await evaluate(send, `document.querySelector("[data-testid=${ecran.menu}]")?.click()`);
-    if (ecran.section) {
-      await attendre(ecran.section, `Boolean(document.querySelector("[data-testid=${ecran.section}]"))`, 10_000);
-      await evaluate(send, `document.querySelector("[data-testid=${ecran.section}]")?.click()`);
-    }
+    await clic("[data-testid=menu-compte]");
+    await clic(`[data-testid=${ecran.menu}]`);
+    if (ecran.section) await clic(`[data-testid=${ecran.section}]`, { delaiMs: 10_000 });
   } else {
-    await evaluate(send, `document.querySelector("[data-testid=${ecran.nav}]")?.click()`);
+    await clic(`[data-testid=${ecran.nav}]`);
   }
   if (ecran.ouvrir) {
     await attendre("liste", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
-    await evaluate(
-      send,
-      `(() => {
-        const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
-        const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
-        (tenue ?? lignes[0])?.click();
-        return true;
-      })()`,
-    );
+    await clic(await ligneTenue());
   }
   await attendre(ecran.id, `Boolean(document.querySelector("[data-testid=${ecran.testid}]"))`);
   if (ecran.contacts) await etapeContacts(ecran.contacts);
@@ -350,28 +350,17 @@ async function aller(ecran) {
 /** Intercalaire Documents du dossier Tenue (arbre, saisie, refus, corbeille, dépôt). */
 async function etapeDocuments(mode) {
   await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
-  await evaluate(
-    send,
-    `(() => {
-      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
-      const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
-      (tenue ?? lignes[0])?.click();
-      return true;
-    })()`,
-  );
+  await clic(await ligneTenue());
   await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
-  await evaluate(send, `document.querySelector("[data-testid=intercalaire-documents]")?.click(); true`);
+  await clic("[data-testid=intercalaire-documents]");
   await attendre("arbre documents", `Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
   await attendre(
     "sous-chemises modèle",
     `document.querySelectorAll("[data-testid=repertoire]").length > 0`,
   );
   // Ouvre la première sous-chemise (captures « sous-chemise ouverte »).
-  await evaluate(
-    send,
-    `document.querySelector("[data-testid=repertoire] .classeur-arbre__nom")?.click()
-      || document.querySelector("[data-testid=repertoire]")?.click(); true`,
-  );
+  const premiere = await evaluate(send, `document.querySelector("[data-testid=documents-arbre] [data-testid=repertoire]").dataset.repertoireId`);
+  await clic(`[data-testid=documents-arbre] [data-repertoire-id="${premiere}"] > .classeur-arbre__ligne > .classeur-arbre__nom`);
   await attendre(
     "contenu sous-chemise ou vide",
     `Boolean(document.querySelector("[data-testid=documents-contenu]"))`,
@@ -379,13 +368,8 @@ async function etapeDocuments(mode) {
   await sleep(300);
   if (mode === "creation") {
     // Création à la racine : plus prévisible pour le champ visible dans l'arbre.
-    await evaluate(
-      send,
-      `document.querySelector("[data-testid=documents-fil] button")?.click()
-        || document.querySelector("[data-testid=documents-arbre]")?.click(); true`,
-    );
-    await sleep(200);
-    await evaluate(send, `document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click(); true`);
+    await clic("[data-testid=documents-fil] > button:first-child");
+    await clic("[data-testid=documents-nouvelle-sous-chemise]");
     await attendre("saisie sous-chemise", `Boolean(document.querySelector("[data-testid=documents-creation] input"))`);
   }
   if (mode === "refus") {
@@ -397,13 +381,8 @@ async function etapeDocuments(mode) {
       })()`,
     );
     if (!nomExistant || typeof nomExistant !== "string") fail("refus doublon : nom de sous-chemise introuvable");
-    await evaluate(
-      send,
-      `document.querySelector("[data-testid=documents-fil] button")?.click()
-        || document.querySelector("[data-testid=documents-arbre]")?.click(); true`,
-    );
-    await sleep(200);
-    await evaluate(send, `document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click(); true`);
+    await clic("[data-testid=documents-fil] > button:first-child");
+    await clic("[data-testid=documents-nouvelle-sous-chemise]");
     await attendre("saisie sous-chemise", `Boolean(document.querySelector("[data-testid=documents-creation] input"))`);
     const nomJson = JSON.stringify(nomExistant);
     await evaluate(
@@ -425,10 +404,7 @@ async function etapeDocuments(mode) {
     );
   }
   if (mode === "corbeille") {
-    await evaluate(
-      send,
-      `document.querySelector("[data-testid=documents-corbeille] button")?.click() || document.querySelector("[data-testid=documents-corbeille]")?.click(); true`,
-    );
+    await clic("[data-testid=documents-corbeille] button");
     await attendre(
       "corbeille active",
       `document.querySelector("[data-testid=documents-corbeille]")?.getAttribute("aria-selected") === "true"`,
@@ -482,7 +458,7 @@ async function etapeFacturation(onglet) {
       : onglet === "tableau"
         ? "facturation-onglet-tableau"
         : "facturation-onglet-factures";
-  await evaluate(send, `document.querySelector("[data-testid=${testid}]")?.click(); true`);
+  await clic(`[data-testid=${testid}]`);
   await attendre(
     `onglet ${onglet}`,
     `document.querySelector("[data-testid=ecran-facturation]")?.dataset?.onglet === ${JSON.stringify(onglet)}`,
@@ -494,22 +470,20 @@ const LIGNE_CONTACT = `[...document.querySelectorAll("[data-testid=contacts-lign
 
 /** Ouvre la fiche dont la ligne contient `contient` sans contenir `exclut`, et la ramène dans la liste visible. */
 async function ouvrirFiche(nom, contient, exclut = []) {
-  await attendre(`liste des contacts (${nom})`, `${LIGNE_CONTACT}.length > 10`);
-  const choisie = await evaluate(
+  const choisie = await attendrePage(
     send,
+    `fiche de démonstration absente : ${nom} (node tests/recette/tenue-demo.mjs)`,
     `(() => {
       const contient = ${JSON.stringify(contient)};
       const exclut = ${JSON.stringify(exclut)};
-      const ligne = ${LIGNE_CONTACT}.find((l) => {
+      return ${LIGNE_CONTACT}.find((l) => {
         const t = (l.textContent || "").replace(/[\\u00a0\\u202f]/g, " ");
         return contient.every((m) => t.includes(m)) && !exclut.some((m) => t.includes(m));
-      });
-      if (!ligne) return false;
-      ligne.click();
-      return true;
+      })?.dataset.contactId ?? null;
     })()`,
+    30_000,
   );
-  if (!choisie) fail(`fiche de démonstration absente : ${nom} (node tests/recette/tenue-demo.mjs)`);
+  await clic(`[data-testid=contacts-ligne][data-contact-id="${choisie}"]`);
   await attendre(`fiche ${nom}`, `document.querySelector("[data-testid=contacts-ligne][data-selected=true]") !== null`);
   await sleep(500);
 }
@@ -578,9 +552,9 @@ async function etapeOrganismes(etape) {
     })()`,
     90_000,
   );
-  await evaluate(send, `document.querySelector("[data-testid=nav-dossiers]")?.click(); true`);
-  await sleep(400);
-  await evaluate(send, `document.querySelector("[data-testid=nav-contacts]")?.click(); true`);
+  await clic("[data-testid=nav-dossiers]");
+  await attendre("dossiers", `Boolean(document.querySelector("[data-testid=ecran-dossiers]"))`);
+  await clic("[data-testid=nav-contacts]");
   await attendre("contacts", `Boolean(document.querySelector("[data-testid=ecran-contacts]"))`);
 
   const motifs =
@@ -590,14 +564,14 @@ async function etapeOrganismes(etape) {
   const needle = motifs[0];
 
   // Filtre organismes, puis recherche du nom si la liste filtrée reste vide (poll Contacts).
-  await evaluate(send, `document.querySelector("[data-testid=contacts-filtre-organismes]")?.click(); true`);
+  await clic("[data-testid=contacts-filtre-organismes]");
   await sleep(500);
   let listeOk = await evaluate(
     send,
     `Number(document.querySelector("[data-testid=contacts-liste]")?.getAttribute("data-total") ?? "0") >= 1`,
   );
   if (!listeOk) {
-    await evaluate(send, `document.querySelector("[data-testid=contacts-filtre-tous]")?.click(); true`);
+    await clic("[data-testid=contacts-filtre-tous]");
     await evaluate(
       send,
       `(() => {
@@ -618,26 +592,12 @@ async function etapeOrganismes(etape) {
     );
   }
 
-  const choisie = await evaluate(
-    send,
-    `(() => {
-      const contient = ${JSON.stringify(motifs)};
-      const ligne = ${LIGNE_CONTACT}.find((l) => {
-        const t = (l.textContent || "").replace(/[\\u00a0\\u202f]/g, " ");
-        return contient.every((m) => t.includes(m));
-      });
-      if (!ligne) return false;
-      ligne.click();
-      return true;
-    })()`,
-  );
-  if (!choisie) fail(`organisme de démonstration absent : ${etape} (node tests/recette/tenue-demo.mjs)`);
-  await attendre(`fiche ${etape}`, `document.querySelector("[data-testid=contacts-ligne][data-selected=true]") !== null`);
+  await ouvrirFiche(etape, motifs);
   if (etape === "juridiction-chambres") {
-    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-chambres]")?.click(); true`);
+    await clic("[data-testid=contacts-onglet-chambres]");
     await attendre("chambres", `Boolean(document.querySelector("[data-testid=fiche-chambres-services]"))`);
   } else {
-    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-general]")?.click(); true`);
+    await clic("[data-testid=contacts-onglet-general]");
     await attendre(`général ${etape}`, `Boolean(document.querySelector("[data-testid=fiche-organisme-general]"))`);
   }
   await cadrerContacts(etape);
@@ -649,107 +609,62 @@ async function etapeDiligences(mode) {
   if (mode === "facturees") {
     // tenue-demo pose la facturée sur le premier « Tenue — … » (ORDER BY nom → Bernard).
     // La liste UI n'est pas triée comme SQL : on ouvre ce dossier par son nom, puis on attend la sync.
-    await evaluate(send, `document.querySelector("[data-testid=nav-dossiers]")?.click(); true`);
+    await clic("[data-testid=nav-dossiers]");
     await attendre(
       "dossier Tenue Bernard",
       `[...document.querySelectorAll("[data-testid=liste-dossier]")].some((l) => (l.textContent || "").includes("Tenue — Bernard"))`,
       120_000,
     );
-    const ouvert = await evaluate(
-      send,
-      `(() => {
-        const ligne = [...document.querySelectorAll("[data-testid=liste-dossier]")]
-          .find((l) => (l.textContent || "").includes("Tenue — Bernard"));
-        ligne?.click();
-        return Boolean(ligne);
-      })()`,
-    );
-    if (!ouvert) fail("dossier Tenue — Bernard absent (node tests/recette/tenue-demo.mjs)");
+    await clic(await ligneTenue("Tenue — Bernard"));
     await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
-    await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click(); true`);
+    await clic("button[data-testid=intercalaire-diligences]");
     await attendre(
       "panneau diligences",
       `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
     );
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("Facturées")) || null)?.click(); true`,
-    );
+    await clic("[data-testid=diligences-filtre][data-filtre=facturees]");
     await attendre(
       "ligne diligence facturée",
       `Boolean(document.querySelector("[data-testid=diligences-ligne][data-etat=facturee]"))`,
       120_000,
     );
   } else {
-    await evaluate(
-      send,
-      `(() => {
-        const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
-        const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
-        (tenue ?? lignes[0])?.click();
-        return true;
-      })()`,
-    );
+    await clic(await ligneTenue());
     await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`);
-    await evaluate(send, `document.querySelector("button[data-testid=intercalaire-diligences]")?.click(); true`);
+    await clic("button[data-testid=intercalaire-diligences]");
     await attendre(
       "panneau diligences",
       `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
     );
   }
   if (mode === "selection") {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("À facturer") || (b.textContent || "").includes("Toutes")) || null)?.click(); true`,
-    );
+    await clic("[data-testid=diligences-filtre][data-filtre=a_facturer]");
     await attendre(
       "ligne diligence libre",
       `Boolean(document.querySelector("[data-testid^=diligences-coche-]"))`,
       90_000,
     );
-    await evaluate(
-      send,
-      `(() => {
-        const coche = document.querySelector("[data-testid^=diligences-coche-]");
-        coche?.click();
-        return Boolean(coche);
-      })()`,
-    );
+    const coche = await evaluate(send, `document.querySelector("[data-testid^=diligences-coche-]").dataset.testid`);
+    await clic(`[data-testid="${coche}"]`);
     await attendre("dock sélection", `Boolean(document.querySelector("[data-testid=diligences-deplacer]"))`);
   }
   if (mode === "brouillon") {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("[data-testid=diligences-filtre]")].find((b) => (b.textContent || "").includes("À facturer") || (b.textContent || "").includes("Toutes")) || null)?.click(); true`,
-    );
+    await clic("[data-testid=diligences-filtre][data-filtre=a_facturer]");
     await attendre(
       "ligne diligence libre",
       `Boolean(document.querySelector("[data-testid^=diligences-coche-]"))`,
       90_000,
     );
-    await attendre(
-      "préparer facture",
-      `Boolean(document.querySelector("[data-testid=diligences-preparer-facture]"))`,
-      60_000,
-    );
-    await evaluate(
-      send,
-      `document.querySelector("[data-testid=diligences-preparer-facture]")?.click(); true`,
-    );
+    await clic("[data-testid=diligences-preparer-facture]", { delaiMs: 60_000 });
     await attendre(
       "panneau brouillon",
       `Boolean(document.querySelector("[data-testid=diligences-panneau-brouillon]"))`,
       60_000,
     );
-    await evaluate(
-      send,
-      `(() => {
-        const rel = document.querySelector("[data-testid=diligences-releve-detaille]");
-        if (rel && !rel.checked) rel.click();
-        document.querySelector("[data-testid=diligences-afficher-releve]")?.click();
-        return true;
-      })()`,
-    );
+    if (!(await evaluate(send, `document.querySelector("[data-testid=diligences-releve-detaille]").checked`))) {
+      await clic("[data-testid=diligences-releve-detaille]");
+    }
+    await clic("[data-testid=diligences-afficher-releve]");
     await attendre(
       "relevé affiché",
       `Boolean(document.querySelector("[data-testid=diligences-releve]"))`,
@@ -762,17 +677,7 @@ async function etapeDiligences(mode) {
 async function etapeInstances() {
   await attendre("liste dossiers", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`);
   // Survol seulement : un clic ouvre le dossier plein écran et quitte l'aperçu (où vit BlocInstances).
-  await evaluate(
-    send,
-    `(() => {
-      const lignes = [...document.querySelectorAll("[data-testid=liste-dossier]")];
-      const tenue = lignes.find((ligne) => (ligne.textContent || "").includes("Tenue"));
-      const cible = tenue ?? lignes[0];
-      if (!cible) return false;
-      cible.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
-      return true;
-    })()`,
-  );
+  await survoler(send, await ligneTenue());
   await attendre(
     "apercu Tenue",
     `(() => {
@@ -782,7 +687,7 @@ async function etapeInstances() {
       return titre.includes("Tenue") || document.querySelector("[data-testid=dossier-instances]") !== null;
     })()`,
   );
-  await evaluate(send, `document.querySelector("[data-testid=dossier-instances-ajouter]")?.click(); true`);
+  await clic("[data-testid=dossier-instances-ajouter]");
   await attendre(
     "sélecteur instances",
     `Boolean(document.querySelector("[data-testid=instance-selecteur-juridiction]"))`,
@@ -800,6 +705,8 @@ async function etapeInstances() {
   await sleep(400);
 }
 
+const SEGMENT = "[data-testid=fiche-structure] .segment button";
+
 async function preparerContacts(etape) {
   // Une création restée ouverte d'un passage précédent est refermée (Échap), l'onglet Général est rouvert.
   await evaluate(
@@ -814,7 +721,8 @@ async function preparerContacts(etape) {
     // Fiche affichée par défaut : celle de la première ligne.
     const selectionnee = await evaluate(send, `document.querySelector("[data-testid=contacts-ligne][data-selected=true]") !== null`);
     if (!selectionnee) {
-      await evaluate(send, `${LIGNE_CONTACT}[0]?.click(); true`);
+      const premiere = await evaluate(send, `${LIGNE_CONTACT}[0].dataset.contactId`);
+      await clic(`[data-testid=contacts-ligne][data-contact-id="${premiere}"]`);
       await attendre("fiche par défaut", `document.querySelector("[data-testid=contacts-ligne][data-selected=true]") !== null`);
     }
     await sleep(500);
@@ -822,40 +730,24 @@ async function preparerContacts(etape) {
   }
   if (etape === "societe") {
     await ouvrirFiche("société", ["Ferrand Métal"]);
-    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-general]")?.click(); true`);
+    await clic("[data-testid=contacts-onglet-general]");
     await attendre("fiche société", `Boolean(document.querySelector("[data-testid=contacts-siren]"))`);
     await sleep(300);
     return;
   }
   if (etape === "structure" || etape === "structure-vote" || etape === "structure-2020") {
     await ouvrirFiche("société", ["Ferrand Métal"]);
-    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-structure]")?.click(); true`);
+    await clic("[data-testid=contacts-onglet-structure]");
     await attendre(
       "onglet Structure",
       `Boolean(document.querySelector("[data-testid=fiche-structure], [data-testid=structure-vide]"))`,
     );
     if (etape === "structure-2020") {
-      await evaluate(
-        send,
-        `(() => {
-          const btns = [...document.querySelectorAll('[data-testid=fiche-structure] .segment button')];
-          const cible = btns.find((b) => (b.textContent || '').includes('2020'));
-          cible?.click();
-          return Boolean(cible);
-        })()`,
-      );
+      await clic(SEGMENT, { dans: { selecteur: SEGMENT, texte: "2020" } });
       await sleep(400);
     }
     if (etape === "structure-vote") {
-      await evaluate(
-        send,
-        `(() => {
-          const btns = [...document.querySelectorAll('[data-testid=fiche-structure] .segment button')];
-          const cible = btns.find((b) => (b.textContent || '').includes('Droits de vote') || (b.textContent || '').includes('vote'));
-          cible?.click();
-          return Boolean(cible);
-        })()`,
-      );
+      await clic(SEGMENT, { dans: { selecteur: SEGMENT, texte: "vote" } });
       await sleep(400);
     }
     await sleep(300);
@@ -863,7 +755,7 @@ async function preparerContacts(etape) {
   }
   if (etape === "participations") {
     await ouvrirFiche("personne", ["Antoine", "Ferrand"], ["Métal"]);
-    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-participations]")?.click(); true`);
+    await clic("[data-testid=contacts-onglet-participations]");
     await attendre(
       "onglet Participations",
       `Boolean(document.querySelector("[data-testid=fiche-participations], [data-testid=participations-vide]"))`,
@@ -873,13 +765,13 @@ async function preparerContacts(etape) {
   }
   if (etape === "personne") {
     await ouvrirFiche("personne", ["Antoine", "Ferrand"], ["Métal"]);
-    await evaluate(send, `document.querySelector("[data-testid=contacts-onglet-general]")?.click(); true`);
+    await clic("[data-testid=contacts-onglet-general]");
     await attendre("fiche personne", `Boolean(document.querySelector("[data-testid=contacts-date-naissance]"))`);
     await sleep(300);
     return;
   }
   if (etape === "siren") {
-    await evaluate(send, `document.querySelector("[data-testid=contacts-importer-siren]")?.click(); true`);
+    await clic("[data-testid=contacts-importer-siren]");
     await attendre("création", `Boolean(document.querySelector("[data-testid=contacts-creation-siren]"))`);
     await evaluate(
       send,
@@ -891,7 +783,7 @@ async function preparerContacts(etape) {
       })()`,
     );
     await attendre("bouton du registre", `document.querySelector("[data-testid=contacts-creation-interroger]")?.disabled === false`, 5_000);
-    await evaluate(send, `document.querySelector("[data-testid=contacts-creation-interroger]")?.click(); true`);
+    await clic("[data-testid=contacts-creation-interroger]");
     await attendre(
       "proposition du registre",
       `Boolean(document.querySelector("[data-testid=contacts-creation-proposition]")) && (document.querySelector("[data-testid=contacts-creation-denomination]")?.value ?? "") !== ""`,

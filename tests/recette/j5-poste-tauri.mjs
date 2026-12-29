@@ -6,6 +6,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { lieuxPoste } from "./lib/effacer-poste.mjs";
 import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
@@ -23,32 +24,11 @@ const collabEmail = "collab-j5@cabinet-fictif.example";
 const collabPassword = "MotDePasseCollab123!";
 const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
-const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232", "dev");
+const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232");
 
 async function login(send, email, password, secret, nomAppareil) {
   await session.login(send, email, password, secret, nomAppareil);
-  await ouvrirFormulaireDossier(send);
-}
-
-/** Coque : le formulaire n'est plus sur La journée — Dossiers ou panneau « Nouveau dossier ». */
-async function ouvrirFormulaireDossier(send) {
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /dossiers/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  await sleep(400);
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  const debut = Date.now();
-  while (Date.now() - debut < 15_000) {
-    if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-    await sleep(200);
-  }
-  throw new Error("formulaire dossier absent (coque)");
+  await session.ouvrirFormulaire(send);
 }
 
 /** Coupure réelle : `pause` gèle api + powersync (clé JWT éphémère conservée, contrairement à `stop`). */
@@ -184,19 +164,19 @@ async function peuplerDossierRestreint(jeton, dossierId) {
 }
 
 async function creerDossier(send, { nom, rg, restreint, precedent = "" }) {
-  await ouvrirFormulaireDossier(send);
+  await session.ouvrirFormulaire(send);
   await setField(send, "dossier-nom", nom);
   await setField(send, "dossier-juridiction", "TJ de Lyon");
   await setField(send, "dossier-rg", rg);
   await setField(send, "dossier-partie", `Partie ${rg}`);
   if (restreint) {
-    await evaluate(send, `document.getElementById("dossier-restreint")?.click()`);
+    await cliquer(send, "#dossier-restreint");
   }
   await evaluate(
     send,
     `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`,
   );
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   const debut = Date.now();
   while (Date.now() - debut < 45_000) {
     const cree = await evaluate(send, `document.querySelector("[data-testid=dossier-cree]")?.textContent ?? ""`);

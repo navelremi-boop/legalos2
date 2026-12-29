@@ -16,7 +16,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { eprouverCliquer, presser } from "./lib/cliquer.mjs";
-import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import {
   effacerPosteLocal,
@@ -1225,7 +1224,6 @@ const GROUPES = [
 async function main() {
   const inconnus = (choix ?? []).filter((nom) => !GROUPES.some(([g]) => g === nom));
   if (inconnus.length > 0) throw new Error(`essais inconnus : ${inconnus.join(", ")}`);
-  preparerPosteRecette({ construire: process.argv.includes("--build"), etiquette: "reprises-session" });
   await session.assurerInstance();
   const developpement = empreintePosteDeveloppement();
   await preparer();

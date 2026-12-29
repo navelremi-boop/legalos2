@@ -8,15 +8,12 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
+import { attendrePage, cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 
 const ui = creerSession("annuaire");
 const { api, fail, ok, resetPostes, startApp, stopApp, waitCdp, connectCdp, login, evaluate, fermer } = ui;
-
-function cliquer(send, selecteur) {
-  return evaluate(send, `document.querySelector(${JSON.stringify(selecteur)})?.click()`);
-}
 
 async function attendre(send, selecteur) {
   const debut = Date.now();
@@ -117,7 +114,9 @@ async function supprimerContactsMesure() {
   await sqlServeur(
     `DELETE FROM contact_coordonnees WHERE contact_id IN (SELECT id FROM contacts WHERE source_import = '${marque}')`,
   );
-  await sqlServeur(`DELETE FROM contacts WHERE source_import = '${marque}'`);
+  // Sans les contrôles de clé étrangère : deux d'entre eux (`cour_appel_ressort_id`, `fusionnee_dans`) parcourent toute la
+  // table à chaque ligne, soit plusieurs minutes. Rien d'autre que les coordonnées ne pointe ces contacts.
+  await sqlServeur(`BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM contacts WHERE source_import = '${marque}'; COMMIT`);
   const reste = (
     await sqlServeur(
       `SELECT (SELECT COUNT(*) FROM contacts WHERE source_import = '${marque}') || '|' ||
@@ -476,6 +475,13 @@ try {
     await cliquer(cdp.send, `[data-testid=${entree}]`);
   }
 
+  /** Choisit un contact dans la liste et attend que ce soit sa fiche qui s'affiche. */
+  async function choisirFiche(id) {
+    const ligne = `[data-testid=contacts-ligne][data-contact-id="${id}"]`;
+    await cliquer(cdp.send, ligne, { delaiMs: 20_000 });
+    await attendre(cdp.send, `${ligne}[data-selected=true]`);
+  }
+
   // — « Mon profil » : identité saisie en ligne, invitation tant qu'elle est vide, erreurs en français —
   await ouvrirMenuCompte("menu-compte-profil");
   await attendre(cdp.send, "[data-testid=mon-profil]");
@@ -570,10 +576,7 @@ try {
     if (!creationTexte.replace(/’/g, "'").includes(attendu)) fail(`création : « ${attendu} » absent`);
   }
   await cliquer(cdp.send, "[data-testid=contacts-creation-annuler]");
-  await sleep(300);
-  if ((await evaluate(cdp.send, `document.querySelector("[data-testid=contacts-nouveau-contact]") !== null`)) === true) {
-    fail("la création reste ouverte après Annuler");
-  }
+  await attendrePage(cdp.send, "la création reste ouverte après Annuler", `document.querySelector("[data-testid=contacts-nouveau-contact]") === null`);
   // Enregistrement d'une société depuis le formulaire : SIREN contrôlé, TVA calculée, adresse assemblée.
   const nomCreation = `Atelier ${marque}`;
   // SIREN propre à chaque exécution (clé de Luhn valide) : l'annuaire d'un poste de développement
@@ -640,9 +643,7 @@ try {
     fail("la création reste ouverte après Enregistrer");
   }
   ok("société créée depuis le formulaire");
-  await attendre(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${personneId}"]`);
-  await cliquer(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${personneId}"]`);
-  await sleep(400);
+  await choisirFiche(personneId);
   // Comme la maquette, « Factures » n'apparaît que pour un contact qui en a : la personne en a une,
   // lue en base locale après l'ouverture de la fiche.
   {
@@ -766,11 +767,12 @@ try {
 
     // Nombre de lignes que la liste doit afficher pour une saisie : même règle que l'index FTS5 du poste (mots en
     // préfixe, sans accent ni casse, sur prénoms, nom, SIREN, e-mails, téléphones et villes) calculée par le serveur
-    // sur tous les contacts du cabinet.
+    // sur tous les contacts du cabinet. Casse par ICU : la base est en locale « C », où `lower()` laisse « Î » tel quel
+    // et le fait passer pour un séparateur (« Île » comptait pour « l »).
     const corps = `translate(lower(concat_ws(' ', c.prenoms, c.nom, regexp_replace(coalesce(c.siren, ''), '[^0-9]', '', 'g'),
         (SELECT string_agg(k.valeur, ' ') FROM contact_coordonnees k WHERE k.contact_id = c.id AND k.genre = 'email'),
         (SELECT string_agg(regexp_replace(k.valeur, '[^0-9]', '', 'g'), ' ') FROM contact_coordonnees k WHERE k.contact_id = c.id AND k.genre = 'telephone'),
-        (SELECT string_agg(substring(k.valeur from '[0-9]{5}[[:space:]]+(.+)$'), ' ') FROM contact_coordonnees k WHERE k.contact_id = c.id AND k.genre = 'adresse'))),
+        (SELECT string_agg(substring(k.valeur from '[0-9]{5}[[:space:]]+(.+)$'), ' ') FROM contact_coordonnees k WHERE k.contact_id = c.id AND k.genre = 'adresse')) COLLATE "und-x-icu"),
       'àâäéèêëîïôöùûüç', 'aaaeeeeiioouuuc')`;
     async function attendu(saisie) {
       if (saisie === "") return Number((await sqlServeur(`SELECT COUNT(*) FROM contacts WHERE cabinet_id = '${cabinetId}'`)).trim());
@@ -784,9 +786,9 @@ try {
     }
 
     // Retour à l'écran Contacts : la liste relit la base locale et l'index se construit sur les 10 000 fiches.
-    await cliquer(cdp.send, "[data-testid=nav-dossiers]");
-    await sleep(500);
-    await cliquer(cdp.send, "[data-testid=nav-contacts]");
+    await cliquer(cdp.send, "[data-testid=nav-dossiers]", { delaiMs: 30_000 });
+    await attendre(cdp.send, "[data-testid=ecran-dossiers]");
+    await cliquer(cdp.send, "[data-testid=nav-contacts]", { delaiMs: 30_000 });
     await attendre(cdp.send, "[data-testid=contacts-recherche]");
 
     /** Frappe : durée jusqu'à ce que la liste annonce `nombre` résultats et affiche son premier lot, plus un rendu d'image. */
@@ -1046,8 +1048,7 @@ try {
   if (telApres !== "1") fail(`téléphone dupliqué : ${telApres}`);
   ok("doublon fusionné");
 
-  await cliquer(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${societeId}"]`);
-  await sleep(400);
+  await choisirFiche(societeId);
   const societeEcran = await evaluate(
     cdp.send,
     `(() => {
@@ -1172,11 +1173,9 @@ try {
   // Écart 15 : « Créer une fiche » crée la fiche ET le lien dans la même transaction locale, la fiche avant le lien.
   await evaluate(cdp.send, `window.__legalosRecette.disconnectSync()`);
   await sleep(500);
-  const creer = await evaluate(
-    cdp.send,
-    `(() => { const boutons = document.querySelectorAll("[data-testid=contacts-dirigeant-creer]"); boutons[2]?.click(); return boutons.length; })()`,
-  );
+  const creer = await evaluate(cdp.send, `document.querySelectorAll("[data-testid=contacts-dirigeant-creer]").length`);
   if (creer !== 3) fail(`boutons créer : ${String(creer)}`);
+  await cliquer(cdp.send, "[data-testid=contacts-dirigeant]:nth-child(3) [data-testid=contacts-dirigeant-creer]");
   const debutCreationFiche = Date.now();
   while (Date.now() - debutCreationFiche < 10_000) {
     etatDirigeant = String(
@@ -1207,11 +1206,9 @@ try {
     "1",
   );
   ok("fiche du dirigeant et lien créés ensemble");
-  const ignore = await evaluate(
-    cdp.send,
-    `(() => { const boutons = document.querySelectorAll("[data-testid=contacts-dirigeant-ignorer]"); boutons[1]?.click(); return boutons.length; })()`,
-  );
+  const ignore = await evaluate(cdp.send, `document.querySelectorAll("[data-testid=contacts-dirigeant-ignorer]").length`);
   if (ignore !== 3) fail(`boutons ignorer : ${String(ignore)}`);
+  await cliquer(cdp.send, "[data-testid=contacts-dirigeant]:nth-child(2) [data-testid=contacts-dirigeant-ignorer]");
   const debutIgnore = Date.now();
   while (Date.now() - debutIgnore < 5_000) {
     etatDirigeant = String(
@@ -1241,8 +1238,7 @@ try {
   await sqlServeur(`UPDATE contacts SET nom = '${nomSociete}' WHERE id = '${societeId}'`);
   await attendreSqlite(posteId, `SELECT nom FROM contacts WHERE id = '${societeId}'`, (v) => v === nomSociete);
   async function ouvrirFormulaireLien() {
-    await cliquer(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${personneId}"]`);
-    await attendre(cdp.send, "[data-testid=contacts-onglet-liens]");
+    await choisirFiche(personneId);
     await cliquer(cdp.send, "[data-testid=contacts-onglet-liens]");
     await attendre(cdp.send, "[data-testid=contacts-lien-ajouter]");
     const ouvert = await evaluate(cdp.send, `Boolean(document.querySelector("[data-testid=contacts-lien-formulaire]"))`);
@@ -1293,19 +1289,10 @@ try {
 
   // Date de fin posée sur un mandat : « Modifier ».
   async function modifierLigne(motif) {
-    const clique = await evaluate(
-      cdp.send,
-      `(() => {
-        const ligne = [...document.querySelectorAll("[data-testid=contacts-lien]")].find((li) => ${motif}.test(li.textContent || ""));
-        const bouton = ligne?.querySelector("[data-testid=contacts-lien-modifier]");
-        bouton?.click();
-        return Boolean(bouton);
-      })()`,
-    );
-    if (!clique) fail(`ligne de lien absente : ${motif}`);
+    await cliquer(cdp.send, "[data-testid=contacts-lien-modifier]", { dans: { selecteur: "[data-testid=contacts-lien]", texte: motif } });
     await attendre(cdp.send, "[data-testid=contacts-lien-edition]");
   }
-  await modifierLigne("/G[ée]rant/");
+  await modifierLigne("Gérant");
   await saisir(cdp.send, "[data-testid=contacts-lien-edition-fin]", "2024-06-30");
   await cliquer(cdp.send, "[data-testid=contacts-lien-edition-enregistrer]");
   await attendreTexteDe("[data-testid=contacts-lien-edition-message]", "Indiquez la date de début pour poser une date de fin.", 8_000);
@@ -1385,7 +1372,7 @@ try {
   await attendre(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${coupeId}"]`);
   ok("refus de l'API lisible");
 
-  await cliquer(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${coupeId}"]`);
+  await choisirFiche(coupeId);
   await attendre(cdp.send, "[data-testid=contacts-import-siren]");
   await cliquer(cdp.send, "[data-testid=contacts-import-siren]");
   const coupeEcran = await attendreImport(cdp.send);
@@ -1418,7 +1405,7 @@ try {
   if (journalSuppression === "0") fail("la suppression n'est pas journalisée");
   ok("contact jamais lié supprimé");
 
-  await cliquer(cdp.send, `[data-testid=contacts-ligne][data-contact-id="${societeId}"]`);
+  await choisirFiche(societeId);
   await attendre(cdp.send, "[data-testid=contacts-archiver]");
   await cliquer(cdp.send, "[data-testid=contacts-archiver]");
   const debutArchive = Date.now();
@@ -1448,9 +1435,9 @@ try {
 
   await mesurerRecherche();
 
-  await cliquer(cdp.send, "[data-testid=nav-dossiers]");
-  await sleep(300);
-  await cliquer(cdp.send, "[aria-label='Palette de commandes']");
+  await cliquer(cdp.send, "[data-testid=nav-dossiers]", { delaiMs: 30_000 });
+  await attendre(cdp.send, "[data-testid=ecran-dossiers]");
+  await ui.ouvrirPalette(cdp.send);
   await attendre(cdp.send, "[data-testid=palette-contacts]");
   await cliquer(cdp.send, "[data-testid=palette-contacts]");
   await attendre(cdp.send, "[data-testid=ecran-contacts]");

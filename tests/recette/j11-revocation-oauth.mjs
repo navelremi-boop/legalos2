@@ -8,17 +8,13 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { demarrerBancOauth, portRepond } from "./lib/banc-oauth-poste.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { DOSSIER_CLICHES_POSTE, creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 import { autoriserDansLeNavigateur } from "./lib/simulateur-oauth.mjs";
 import { creerUi, lit, norm } from "./lib/ui-mails.mjs";
 
-const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const cible = join(racine, "target-recette");
-const exe = join(cible, "debug", "legal-os-poste.exe");
 const ITERATIONS = 50;
 const JOURNAL = join(tmpdir(), "j11-revocation-banc.jsonl");
 const session = creerSession("j11-revocation");
@@ -140,8 +136,6 @@ async function ouvrirReglages(poste) {
 }
 
 async function main() {
-  if (!existsSync(exe)) fail(`binaire construit absent (${exe}). La série ne reconstruit pas un autre binaire pour ce banc.`);
-  process.env.CARGO_TARGET_DIR = cible;
   await session.assurerInstance();
   const jeton = await demoAccessToken(api, `j11-revocation-${marque}`);
   const demoId = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = ${lit(demoEmail)}`);
@@ -158,7 +152,6 @@ async function main() {
       password: demoPassword,
       secret: totpSecretB32,
       nomAppareil: `Revocation ${marque}`,
-      mode: "copie",
     });
     await ouvrirReglages(poste);
     idOauth = await connecter(adresse, banc);
@@ -182,7 +175,6 @@ async function main() {
             password: demoPassword,
             secret: totpSecretB32,
             nomAppareil: `Revocation ${marque}`,
-            mode: "copie",
           });
           await ouvrirReglages(poste);
           await js(

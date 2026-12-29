@@ -5,7 +5,7 @@
  * tout le temps passé, sur trois dossiers calculés à la main dont un entièrement facturé, et un quatrième annulé par un
  * avoir total. La validation depuis le formulaire et le temps d'un mail sont joués par s9-poste-tauri et j11-redaction.
  *
- * Prérequis : pile legalos-demo (Caddy 8188). Source et unitaires, puis API et app Tauri (mode dev).
+ * Prérequis : pile legalos-demo (Caddy 8188). Source et unitaires, puis API et app Tauri.
  * LEGALOS_SKIP_TAURI=1 : saute le poste (ne vaut pas recette).
  */
 import { spawnSync } from "node:child_process";
@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliquer as cliquerDans } from "./lib/cliquer.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -21,8 +22,9 @@ process.env.LEGALOS_INSTANCE_URL = instance;
 const api = `${instance.replace(/\/$/, "")}/api`;
 
 function fail(message) {
+  // Lève sans arrêter Node : l'application lancée est toujours arrêtée.
   console.error(`reprises-non-facture: FAIL — ${message}`);
-  process.exit(1);
+  throw new Error(message);
 }
 const ok = (etape) => console.log(`reprises-non-facture: ${etape}`);
 
@@ -213,7 +215,6 @@ const { child, page } = await session.ouvrirPoste(posteId, "9391", {
   password: demoPassword,
   secret: totpSecretB32,
   nomAppareil: `Non facture ${session.marque}`,
-  mode: "dev",
 });
 const evaluer = (expression) => session.evaluate(page.send, expression);
 
@@ -228,8 +229,7 @@ function centimesDe(texte) {
 }
 const texteDe = (selecteur) =>
   evaluer(`document.querySelector(${JSON.stringify(selecteur)})?.textContent ?? null`);
-const cliquer = (selecteur) =>
-  evaluer(`(() => { const e = document.querySelector(${JSON.stringify(selecteur)}); e?.click(); return Boolean(e); })()`);
+const cliquer = (selecteur, options) => cliquerDans(page.send, selecteur, options);
 
 async function attendre(nom, lire, delaiMs = 90_000) {
   const debut = Date.now();
@@ -265,9 +265,7 @@ async function verifierTotaux(etape, attendu) {
     return egal(vu) || vu;
   });
 
-  await evaluer(
-    `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Ouvrir le temps")?.click()`,
-  );
+  await cliquer("[data-testid=ecran-journee] button", { texte: "Ouvrir le temps" });
   await attendre(`${etape} : Temps, attendu ${JSON.stringify(attendu)}`, async () => {
     // Le montant est lu dans son propre paragraphe : collé à la durée, « 45 » et « 8 047,40 » feraient 458 047,40.
     const texte = await texteDe(".temps-volet__total + p");

@@ -54,8 +54,8 @@ await creer(`/dossiers/${dossierId}/parties`, {
 });
 ok("dossier et contact créés");
 
-async function lancer(id, port, mode) {
-  const child = session.startApp(id, port, mode);
+async function lancer(id, port) {
+  const child = session.startApp(id, port);
   await session.waitCdp(child);
   const cdp = await session.connectCdp(child.port);
   return { child, send: cdp.send, ws: cdp.ws };
@@ -85,7 +85,7 @@ async function attendreSql(requete, predicat, delai = 90_000) {
 }
 
 session.resetPostes(["dca", "dcb"]);
-let a = await lancer("dca", "9271", "dev");
+let a = await lancer("dca", "9271");
 let autre = null;
 try {
   await session.login(a.send, demoEmail, demoPassword, totpSecretB32, `DCC A ${session.marque}`);
@@ -98,7 +98,7 @@ try {
   if (!vu) fail("contact absent du poste A");
   ok("poste A a le contact");
 
-  const b = await lancer("dcb", "9272", "copie");
+  const b = await lancer("dcb", "9272");
   autre = b;
   await session.login(b.send, demoEmail, demoPassword, totpSecretB32, `DCC B ${session.marque}`);
   const vuB = await attendreLocal(
@@ -144,7 +144,7 @@ try {
   await session.stopApp(a.child);
 
   // Relancés, les postes envoient leur file seuls : la session est au trousseau.
-  a = await lancer("dca", "9271", "dev");
+  a = await lancer("dca", "9271");
   await session.login(a.send, demoEmail, demoPassword, totpSecretB32, `DCC A2 ${session.marque}`);
   const nomServeur = await attendreSql(
     `SELECT nom FROM contacts WHERE id = '${contactId}'`,
@@ -154,7 +154,7 @@ try {
   ok(`premier nom arrivé (${nomServeur})`);
   await session.stopApp(a.child);
 
-  const b2 = await lancer("dcb", "9272", "dev");
+  const b2 = await lancer("dcb", "9272");
   autre = b2;
   await session.login(b2.send, demoEmail, demoPassword, totpSecretB32, `DCC B2 ${session.marque}`);
   const conflits = await attendreSql(

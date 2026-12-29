@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 /**
  * Acceptation jalon Vue scindée — intercalaire Chrono (§ 7.4).
- * App Tauri ; instance http://127.0.0.1:8088 (démarrée si absente).
+ * App Tauri : le chrono d'un dossier réel, vide. Puis la galerie dans Chromium (serveur Vite), avec son jeu fictif :
+ * périodes, filtres, aperçus et badges. Instance http://127.0.0.1:8088 (démarrée si absente).
  * Si le worktree n'a pas de `.env`, compose utilise le checkout principal
  * (deux niveaux au-dessus) sans afficher le fichier.
  */
-import { cliquer } from "./lib/cliquer.mjs";
+import { chromium } from "playwright";
+import { attendrePage, cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
+import { arreterVite, attendreUrl, demarrerVite, URL_GALERIE } from "./lib/vite-dev.mjs";
 
 const session = creerSession("vue-scindee");
 const { fail, ok, api, stopApp, waitCdp, connectCdp, evaluate, setField, assurerInstance } = session;
@@ -30,25 +33,7 @@ async function attendreCoque(send) {
 }
 
 async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie }) {
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(400);
-  if (!(await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`))) {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-    );
-    const debut = Date.now();
-    while (Date.now() - debut < 15_000) {
-      if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) break;
-      await sleep(200);
-    }
-  }
-  if (!(await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`))) {
-    throw new Error("formulaire nouveau dossier absent");
-  }
+  await session.ouvrirFormulaire(send);
   await setField(send, "dossier-nom", nom);
   await evaluate(
     send,
@@ -77,7 +62,7 @@ async function creerDossierUi(send, { nom, chemise, juridiction, rg, partie }) {
     if (pretResp) break;
     await sleep(300);
   }
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   const debut = Date.now();
   while (Date.now() - debut < 30_000) {
     const id = await evaluate(
@@ -169,27 +154,39 @@ async function etatChrono(send) {
 }
 
 async function cliquerFiltre(send, id) {
-  await evaluate(
-    send,
-    `document.querySelector("[data-testid=chrono-filtre-${id}]")?.click()`,
-  );
-  await sleep(150);
+  const filtre = `[data-testid=chrono-filtre-${id}]`;
+  await cliquer(send, filtre);
+  await attendrePage(send, `filtre ${id} non appliqué`, `document.querySelector("${filtre}[aria-pressed=true]") !== null`, 5_000);
 }
 
 async function cliquerItemType(send, type) {
-  const okClick = await evaluate(
-    send,
-    `(() => {
-      const el = [...document.querySelectorAll("[data-testid=chrono-item]")].find(
-        (n) => n.getAttribute("data-type") === ${JSON.stringify(type)},
-      );
-      if (!el) return false;
-      el.click();
-      return true;
-    })()`,
-  );
-  if (!okClick) throw new Error(`item type ${type} absent`);
-  await sleep(150);
+  const id = await evaluate(send, `document.querySelector("[data-testid=chrono-item][data-type=${type}]")?.getAttribute("data-id") ?? ""`);
+  if (id === "") throw new Error(`item type ${type} absent`);
+  const item = `[data-testid=chrono-item][data-id="${id}"]`;
+  await cliquer(send, item);
+  await attendrePage(send, `item ${type} non choisi`, `document.querySelector(${JSON.stringify(`${item}[aria-selected=true]`)}) !== null`, 5_000);
+}
+
+/** Dossier du jeu fictif, dans la galerie : elle n'existe que servie par Vite, jamais dans l'application construite. */
+async function ouvrirGalerie() {
+  const vite = demarrerVite(session.root);
+  let navigateur = null;
+  const fermer = async () => {
+    await navigateur?.close();
+    arreterVite(vite);
+  };
+  try {
+    await attendreUrl(URL_GALERIE, 60_000);
+    navigateur = await chromium.launch();
+    const page = await navigateur.newPage({ viewport: { width: 1320, height: 900 } });
+    await page.goto(URL_GALERIE, { waitUntil: "networkidle" });
+    await page.getByTestId("galerie-commandes").getByRole("button", { name: "Dossier", exact: true }).click();
+    const cdp = await page.context().newCDPSession(page);
+    return { send: async (methode, parametres) => ({ result: await cdp.send(methode, parametres) }), fermer };
+  } catch (err) {
+    await fermer();
+    throw err;
+  }
 }
 
 async function main() {
@@ -198,7 +195,7 @@ async function main() {
   if (!jeton) fail("jeton démo absent");
 
   session.resetPostes([posteId]);
-  const app = session.startApp(posteId, cdpPort, "dev");
+  const app = session.startApp(posteId, cdpPort);
   try {
     await waitCdp(app);
     const { send, ws } = await connectCdp(cdpPort);
@@ -241,14 +238,14 @@ async function main() {
     if (String(texteDossier).includes("·")) fail("point médian dans le dossier réel");
     ok("dossier réel : chrono vide, sans jeu fictif");
 
-    await cliquer(send, "[data-testid=menu-compte]");
-    await cliquer(send, "[data-testid=menu-compte-galerie]");
-    const debutGalerie = Date.now();
-    while (Date.now() - debutGalerie < 20_000) {
-      const okGalerie = await evaluate(send, `Boolean(document.querySelector("[data-testid=galerie-demo]"))`);
-      if (okGalerie) break;
-      await sleep(200);
-    }
+    ws.close();
+  } finally {
+    await stopApp(app);
+    session.fermer();
+  }
+
+  const { send, fermer } = await ouvrirGalerie();
+  try {
     await attendreChrono(send);
     ok("vue scindée affichée");
 
@@ -320,11 +317,9 @@ async function main() {
     if (etat.pointMedian) fail("point médian « · » détecté dans l’interface");
     ok("pas de point médian");
 
-    ws.close();
     console.log("vue-scindee: OK");
   } finally {
-    await stopApp(app);
-    session.fermer();
+    await fermer();
   }
   session.resetPostes([posteId]);
 }

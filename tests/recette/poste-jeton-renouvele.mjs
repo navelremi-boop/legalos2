@@ -18,7 +18,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { preparerPosteRecette } from "./lib/construire-poste.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { effacerPosteLocal, entreesPresentes } from "./lib/effacer-poste.mjs";
 import { creerPosteEssai } from "./lib/poste-essai.mjs";
@@ -26,7 +25,6 @@ import { creerSession, racineInstance, sqlServeur } from "./lib/poste-session.mj
 import { creerRelais, estEnvoi, estRenouvellement } from "./lib/relais-instance.mjs";
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const modeBuild = process.argv.includes("--build");
 const session = creerSession("poste-jeton");
 const { fail, ok, ouvrirPoste, stopApp, evaluate, apiJson, assurerInstance, fermer, login } = session;
 const marque = String(Date.now()).slice(-6);
@@ -166,7 +164,6 @@ let relais = null;
 
 async function main() {
   controlesSource();
-  preparerPosteRecette({ construire: modeBuild, etiquette: "poste-jeton" });
   await assurerInstance();
   relais = await creerRelais(session.instanceUrl);
 
@@ -195,7 +192,6 @@ async function main() {
       password: demoPassword,
       secret: totpSecretB32,
       nomAppareil,
-      mode: "copie",
       instance: relais.url,
     }));
 

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal } from "./lib/poste-session.mjs";
 
@@ -309,7 +310,6 @@ async function main() {
     password: demoPassword,
     secret: totpSecretB32,
     nomAppareil: `Structures ${marque}`,
-    mode: "dev",
   };
   const { child, page } = await session.ouvrirPoste(posteId, port, creds);
   try {
@@ -346,34 +346,19 @@ async function main() {
     }
     async function ouvrirContact(fragment) {
       await rechercher(fragment);
-      await attendre(
-        `contact ${fragment}`,
-        `([...document.querySelectorAll("[data-testid=contacts-ligne]")].some((el) =>
-          (el.textContent || "").includes(${JSON.stringify(fragment)})))`,
-        90_000,
-      );
-      await evaluate(`(() => {
-        const cible = [...document.querySelectorAll("[data-testid=contacts-ligne]")]
-          .find((el) => (el.textContent || "").includes(${JSON.stringify(fragment)}));
-        cible?.click();
-        return Boolean(cible);
-      })()`);
+      const ligne = "[data-testid=contacts-ligne]";
+      await cliquer(send, ligne, { dans: { selecteur: ligne, texte: fragment }, delaiMs: 90_000 });
     }
     await attendre(
       "menu",
       `Boolean(document.querySelector("[data-testid=menu-compte]"))`,
       60_000,
     );
-    await evaluate(`document.querySelector("[data-testid=nav-contacts]")?.click()`);
+    await cliquer(send, "[data-testid=nav-contacts]");
     await attendre("contacts", `Boolean(document.querySelector("[data-testid=ecran-contacts]"))`);
 
     await ouvrirContact(`Structures Capital Essai ${suffixe}`);
-    await attendre(
-      "onglet Structure",
-      `Boolean(document.querySelector("[data-testid=contacts-onglet-structure]"))`,
-      15_000,
-    );
-    await evaluate(`document.querySelector("[data-testid=contacts-onglet-structure]")?.click()`);
+    await cliquer(send, "[data-testid=contacts-onglet-structure]", { delaiMs: 15_000 });
     await attendre(
       "contenu Structure",
       `Boolean(document.querySelector("[data-testid=fiche-structure]"))`,
@@ -395,7 +380,7 @@ async function main() {
     }
     ok("onglet Structure : répartition synchronisée");
 
-    await evaluate(`document.querySelector("[data-testid=contacts-onglet-liens]")?.click()`);
+    await cliquer(send, "[data-testid=contacts-onglet-liens]");
     await attendre("liens", `Boolean(document.querySelector("[data-testid=contacts-liens]"))`);
     await attendre(
       "lien associé dérivé",
@@ -405,12 +390,7 @@ async function main() {
     ok("lien associé dérivé des participations");
 
     await ouvrirContact(aliceNom);
-    await attendre(
-      "onglet Participations",
-      `Boolean(document.querySelector("[data-testid=contacts-onglet-participations]"))`,
-      15_000,
-    );
-    await evaluate(`document.querySelector("[data-testid=contacts-onglet-participations]")?.click()`);
+    await cliquer(send, "[data-testid=contacts-onglet-participations]", { delaiMs: 15_000 });
     await attendre(
       "fiche Participations",
       `Boolean(document.querySelector("[data-testid=fiche-participations]"))`,
@@ -429,7 +409,7 @@ async function main() {
     await evaluate(`window.__legalosRecette.disconnectSync()`);
     await sleep(500);
     await ouvrirContact(nomHorsLigne);
-    await evaluate(`document.querySelector("[data-testid=contacts-onglet-structure]")?.click()`);
+    await cliquer(send, "[data-testid=contacts-onglet-structure]", { delaiMs: 15_000 });
     await attendre(
       "formulaire premier état",
       `Boolean(document.querySelector("[data-testid=structure-form-etat]"))`,
@@ -459,7 +439,7 @@ async function main() {
       `SELECT COUNT(*) FROM capital_etats WHERE societe_id = '${societeHorsLigneId}'`,
     );
     if (serveurAvant !== "0") fail(`serveur déjà peuplé avant hors ligne : ${serveurAvant}`);
-    await evaluate(`document.querySelector("[data-testid=structure-enregistrer-etat]")?.click()`);
+    await cliquer(send, "[data-testid=structure-enregistrer-etat]");
     const debutLocal = Date.now();
     let local = "";
     let file = "";

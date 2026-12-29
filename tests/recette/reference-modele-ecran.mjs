@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEMO_CABINET_ID } from "../../apps/poste/src/sync/demoCabinet.ts";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
@@ -87,20 +88,10 @@ async function attendre(send, expression, delai, libelle) {
   throw new Error(`délai dépassé : ${libelle}`);
 }
 
-async function ecranDossiers(send) {
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /dossiers/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  await sleep(400);
-  if (!(await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`))) {
-    await evaluate(
-      send,
-      `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-    );
-  }
-  await attendre(send, `Boolean(document.getElementById("dossier-nom"))`, 15_000, "écran Dossiers");
+/** Réglages, rubrique « Références » : les rubriques non ouvertes restent dans la page, masquées. */
+async function ouvrirReglagesReference(send) {
+  await session.ouvrirReglages(send);
+  await cliquer(send, "[data-testid=reglages-section-reference]");
 }
 
 async function capture(send, nom) {
@@ -135,12 +126,12 @@ if (sonde.status === 404) {
 }
 
 session.resetPostes([posteId]);
-const app = session.startApp(posteId, port, "dev");
+const app = session.startApp(posteId, port);
 try {
   await waitCdp(app);
   const { send, ws } = await connectCdp(port);
   await session.login(send, demoEmail, demoPassword, totpSecretB32, "Poste modèle référence");
-  await session.ouvrirReglages(send);
+  await ouvrirReglagesReference(send);
   await attendre(send, `Boolean(document.querySelector("[data-testid=reglages-reference-modele]"))`, 10_000, "champ modèle");
   await attendre(
     send,
@@ -206,18 +197,23 @@ try {
   );
   if (!apercu.includes("/")) fail(`aperçu sans « / » (${apercu})`);
   await capture(send, "1-reglages-modele-slash");
-  await evaluate(send, `document.querySelector("[data-testid=reglages-reference-enregistrer]")?.click()`);
-  await sleep(800);
+  await cliquer(send, "[data-testid=reglages-reference-enregistrer]");
+  await attendre(
+    send,
+    `[...document.querySelectorAll("#reglages-reference [role=status]")].some((e) => e.textContent.includes("Modèle enregistré"))`,
+    15_000,
+    "modèle enregistré",
+  );
   console.log("reference-modele-ecran: OK — Réglages texte et constructeur synchronisés");
 
-  await ecranDossiers(send);
+  await session.ouvrirFormulaire(send);
   const nom = `A modèle écran ${marque}`;
   await setField(send, "dossier-nom", nom);
   await setField(send, "dossier-juridiction", "TJ de Lyon");
   await setField(send, "dossier-rg", `RG${marque}M`);
   await setField(send, "dossier-partie", `Partie ${marque}`);
   await evaluate(send, `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`);
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   await attendre(
     send,
     `/[0-9a-f-]{36}/i.test(document.querySelector("[data-testid=dossier-cree]")?.textContent ?? "")`,
@@ -277,7 +273,7 @@ try {
   }
   console.log("reference-modele-ecran: référence nombre 999999999");
 
-  await session.ouvrirReglages(send);
+  await ouvrirReglagesReference(send);
   await attendre(
     send,
     `String(document.querySelector("[data-testid=reglages-reference-modele]")?.value || "").includes("AAAA")`,
@@ -303,7 +299,7 @@ try {
   );
   await sleep(400);
   if (pose !== "jamais|{N}") fail(`préparation du 409 : ${pose}`);
-  await evaluate(send, `document.querySelector("[data-testid=reglages-reference-enregistrer]")?.click()`);
+  await cliquer(send, "[data-testid=reglages-reference-enregistrer]");
   const debutMinimal = Date.now();
   let minimal = "";
   let message409 = "";

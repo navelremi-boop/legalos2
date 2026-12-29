@@ -6,6 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { cliquer, presser, taperDans } from "./lib/cliquer.mjs";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
@@ -395,7 +396,6 @@ async function main() {
     password: demoPassword,
     secret: totpSecretB32,
     nomAppareil: `Diligences ${marque}`,
-    mode: "dev",
   });
   try {
     async function evaluate(expression) {
@@ -415,7 +415,7 @@ async function main() {
       fail(`tauri ${nom}`);
     }
     await attendre("menu", `Boolean(document.querySelector("[data-testid=menu-compte]"))`);
-    await evaluate(`document.querySelector("[data-testid=nav-dossiers]")?.click()`);
+    await cliquer(page.send, "[data-testid=nav-dossiers]");
     await attendre("dossiers", `Boolean(document.querySelector("[data-testid=ecran-dossiers]"))`);
     const nomDossier = `Diligences A ${suffixe}`;
     await attendre(
@@ -423,19 +423,9 @@ async function main() {
       `[...document.querySelectorAll("[data-testid=liste-dossier]")].some((el) => (el.textContent || "").includes(${JSON.stringify(nomDossier)}))`,
       120_000,
     );
-    await evaluate(`(() => {
-      const ligne = [...document.querySelectorAll("[data-testid=liste-dossier]")]
-        .find((el) => (el.textContent || "").includes(${JSON.stringify(nomDossier)}));
-      ligne?.click();
-      return Boolean(ligne);
-    })()`);
+    await cliquer(page.send, "[data-testid=liste-dossier]", { dans: { selecteur: "[data-testid=liste-dossier]", texte: nomDossier } });
     await attendre("dossier ouvert", `Boolean(document.querySelector("[data-testid=ecran-dossier]"))`, 60_000);
-    await attendre(
-      "onglet diligences",
-      `Boolean(document.querySelector("button[data-testid=intercalaire-diligences]"))`,
-      60_000,
-    );
-    await evaluate(`document.querySelector("button[data-testid=intercalaire-diligences]")?.click()`);
+    await cliquer(page.send, "button[data-testid=intercalaire-diligences]");
     await attendre(
       "panneau diligences",
       `Boolean(document.querySelector("div[data-testid=intercalaire-diligences]"))`,
@@ -455,7 +445,6 @@ async function main() {
     ok("intercalaire Diligences (dock, récap, filtre, saisie)");
 
     // Une diligence modifiée à l'écran part à l'instance : elle n'y est ni refusée ni perdue.
-    const { cliquer, presser, taperDans } = await import("./lib/cliquer.mjs");
     const ligneLibre = "[data-testid=diligences-ligne][data-etat=libre]";
     await attendre("diligence libre affichée", `Boolean(document.querySelector("${ligneLibre}"))`, 60_000);
     const idLibre = await evaluate(`document.querySelector("${ligneLibre}").getAttribute("data-diligence-id")`);
@@ -492,8 +481,8 @@ async function main() {
     }
     ok("« Non facturable » puis « Rendre facturable » à la souris : enregistrés à l'instance");
 
-    await evaluate(`document.querySelector("[data-testid=menu-compte]")?.click()`);
-    await evaluate(`document.querySelector("[data-testid=menu-compte-temps]")?.click()`);
+    await cliquer(page.send, "[data-testid=menu-compte]");
+    await cliquer(page.send, "[data-testid=menu-compte-temps]");
     await attendre("écran Temps", `Boolean(document.querySelector("[data-testid=ecran-temps]"))`, 60_000);
     ok("écran Temps ouvert");
   } finally {

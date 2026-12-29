@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
 
@@ -186,6 +187,7 @@ async function main() {
     await ui.waitCdp(app);
     const cdp = await ui.connectCdp(app.port);
     await ui.login(cdp.send, demoEmail, demoPassword, totpSecretB32, `Envoi ${marque}`);
+    await cliquer(cdp.send, "[data-testid=nav-mails]");
     const debut = Date.now();
     let manquants = pares.map((p) => p.etat);
     while (Date.now() - debut < 30_000) {
@@ -206,7 +208,6 @@ async function main() {
         `Boolean(document.querySelector("[data-etat=echec] [data-testid=file-envoi-reessayer]"))`,
       );
       if (manquants.length === 0 && annuler && reessayer) break;
-      await ui.evaluate(cdp.send, `document.querySelector("[data-testid=nav-mails]")?.click()`);
       await sleep(400);
     }
     if (manquants.length > 0) fail(`cycle absent de l'app : ${manquants.join(", ")}`);

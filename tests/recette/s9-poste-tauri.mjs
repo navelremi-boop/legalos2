@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { attendrePage, cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { lieuxPoste } from "./lib/effacer-poste.mjs";
 import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
@@ -23,15 +24,8 @@ const posteId = "s9";
 
 async function ouvrirTemps(send) {
   if (await evaluate(send, `Boolean(document.getElementById("temps-minutes"))`)) return;
-  await evaluate(send, `document.querySelector("[data-testid=chrono-barre]")?.click()`);
-  await sleep(400);
-  if (!(await evaluate(send, `Boolean(document.getElementById("temps-minutes"))`))) {
-    await evaluate(
-      send,
-      `[...document.querySelectorAll("button")].find((b) => /Saisir du temps/i.test(b.textContent || ""))?.click()`,
-    );
-    await sleep(400);
-  }
+  await cliquer(send, "[data-testid=chrono-barre]");
+  await attendrePage(send, "formulaire de temps absent", `Boolean(document.getElementById("temps-minutes"))`);
 }
 
 function sqliteLocal(sql) {
@@ -159,16 +153,8 @@ async function renseignerIdentiteDansReglages(send) {
   } catch (error) {
     fail(`reset identité : ${error instanceof Error ? error.message : String(error)}`);
   }
-  await evaluate(send, `document.querySelector("[data-testid=menu-compte]")?.click()`);
-  await attendreDom(send, `Boolean(document.querySelector("[data-testid=menu-reglages]"))`, 10_000, "entrée Réglages du menu");
-  await evaluate(send, `document.querySelector("[data-testid=menu-reglages]")?.click()`);
-  await attendreDom(
-    send,
-    `Boolean(document.querySelector("[data-testid=reglages-section-identite-cabinet]"))`,
-    30_000,
-    "section Identité du cabinet",
-  );
-  await evaluate(send, `document.querySelector("[data-testid=reglages-section-identite-cabinet]")?.click()`);
+  await session.ouvrirReglages(send);
+  await cliquer(send, "[data-testid=reglages-section-identite-cabinet]", { delaiMs: 30_000 });
   await attendreDom(
     send,
     `Boolean(document.querySelector("[data-testid=identite-cabinet-manquants]"))`,
@@ -183,7 +169,7 @@ async function renseignerIdentiteDansReglages(send) {
   for (const [champ, valeur] of Object.entries(identiteSaisie)) {
     await setField(send, `identite-cabinet-${champ}`, valeur);
   }
-  await evaluate(send, `document.querySelector("[data-testid=identite-cabinet-formulaire]")?.requestSubmit()`);
+  await cliquer(send, "[data-testid=identite-cabinet-enregistrer]", { delaiMs: 15_000 });
   try {
     await attendreDom(
       send,
@@ -292,7 +278,7 @@ await fetch(`${api}/taux-horaires`, {
 });
 
 session.resetPostes([posteId]);
-const app = session.startApp(posteId, "9222", "dev");
+const app = session.startApp(posteId, "9222");
 try {
   await waitCdp(app);
   const { send, ws } = await connectCdp(app.port);
@@ -319,9 +305,6 @@ try {
     fail("identité saisie dans Réglages absente ou incomplète côté serveur");
   }
 
-  // Remonter le panneau pour forcer le rechargement de FormulaireTemps.
-  await evaluate(send, `document.querySelector(".panneau-modal")?.click()`);
-  await sleep(300);
   let optionOk = false;
   const formDebut = Date.now();
   while (Date.now() - formDebut < 60_000) {
@@ -356,7 +339,7 @@ try {
   await setField(send, "temps-minutes", "60");
   await setField(send, "temps-taux", "60");
   await setField(send, "temps-libelle", "Honoraires fictifs");
-  await evaluate(send, `document.getElementById("temps-minutes")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form:has(#temps-minutes) button[type=submit]");
   const debut = Date.now();
   let texte = "";
   while (Date.now() - debut < 20_000) {
@@ -381,7 +364,7 @@ try {
     fail(`brouillon avait déjà un numéro (${brouillonAvant})`);
   }
   if (!brouillonAvant.includes("6000")) fail(`ht brouillon (${brouillonAvant})`);
-  await evaluate(send, `document.getElementById("valider-facture")?.click()`);
+  await cliquer(send, "#valider-facture");
   const numeroDebut = Date.now();
   let apres = "";
   while (Date.now() - numeroDebut < 30_000) {

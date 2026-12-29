@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
+import { attendrePage, cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -287,10 +288,26 @@ ok("indexation texte : docx + pdf couche texte ; pdf sans texte vide (pas d'OCR)
 
 // Filtre temporaires : ne pas dupliquer la règle ici (preuve via hook production plus bas).
 
-process.env.CARGO_BUILD_JOBS = process.env.CARGO_BUILD_JOBS ?? "1";
 session.resetPostes(["da", "db"]);
-let posteA = session.startApp("da", "9291", "dev");
+let posteA = session.startApp("da", "9291");
 let posteB = null;
+
+const RACINE = "[data-testid=documents-fil] > button:first-child";
+const ligneDocument = (id) => `[data-testid=document][data-document-id="${id}"]`;
+
+async function ouvrirDocuments(send) {
+  await session.ouvrirDossier(send, dossierId);
+  await cliquer(send, "[data-testid=intercalaire-documents]");
+  await attendrePage(send, "arborescence absente", `Boolean(document.querySelector("[data-testid=arborescence]"))`, 45_000);
+}
+
+/** Ouvre la note, rangée à la racine, avec « Ouvrir avec l'application ». Rend son fichier local. */
+async function ouvrirNote(send) {
+  await cliquer(send, RACINE);
+  await cliquer(send, ligneDocument(noteId), { delaiMs: 20_000 });
+  await cliquer(send, `[data-testid=ouvrir-document][data-document-id="${noteId}"]`);
+  return attendrePage(send, "note absente du cache local", `window.__legalosRecette.cheminCacheDocument(${JSON.stringify(noteId)})`, 45_000);
+}
 
 try {
   await session.waitCdp(posteA);
@@ -326,47 +343,7 @@ try {
   const ftsLibelle = fts ? "présent" : "absent (LIKE ESCAPE)";
   ok(`FTS5 PowerSync : ${ftsLibelle}`);
 
-  // Attacher le dossier via liste : synchro peut ne pas avoir créé via UI.
-  // Ouvrir en injectant la navigation si besoin — on force via SQL + click Pièces après ouverture liste.
-  await session.evaluate(
-    a.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(800);
-  // Si le dossier n'est pas dans la liste UI (créé hors app), on ouvre via hook SQLite + événement custom :
-  // fallback : créer un second dossier via UI puis naviguer en patchant data-dossier-id — trop fragile.
-  // Approche : POST via API déjà fait ; attendre sync référence puis cliquer.
-  const debutListe = Date.now();
-  let ouvert = false;
-  while (Date.now() - debutListe < 60_000) {
-    const click = await session.evaluate(
-      a.send,
-      `(() => {
-        const b = document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)});
-        if (!b) return false;
-        b.click();
-        return true;
-      })()`,
-    );
-    if (click) {
-      await sleep(500);
-      ouvert = await session.evaluate(
-        a.send,
-        `document.querySelector("[data-testid=ecran-dossier]")?.getAttribute("data-dossier-id") === ${JSON.stringify(dossierId)}`,
-      );
-      if (ouvert) break;
-    }
-    await sleep(400);
-  }
-  if (!ouvert) {
-    // Création UI d'un dossier de repli lié n'est pas exigée : forcer ouverture via evaluation du store.
-    fail(`dossier ${dossierId} non listé / non ouvert (sync?)`);
-  }
-
-  await session.evaluate(
-    a.send,
-    `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
-  );
+  await ouvrirDocuments(a.send);
   const debutSyncDocs = Date.now();
   let docsLocaux = 0;
   while (Date.now() - debutSyncDocs < 90_000) {
@@ -387,50 +364,17 @@ try {
   }
   if (docsLocaux < 1) fail("document docx absent du SQLite poste");
 
-  const debutArb = Date.now();
-  let arb = false;
-  let repVisible = false;
-  let docVisible = false;
-  while (Date.now() - debutArb < 45_000) {
-    arb = await session.evaluate(a.send, `Boolean(document.querySelector("[data-testid=arborescence]"))`);
-    repVisible = await session.evaluate(
-      a.send,
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repId}"]`)}))`,
-    );
-    if (arb && repVisible) {
-      await session.evaluate(
-        a.send,
-        `(() => {
-          const noeud = document.querySelector(${JSON.stringify(`[data-testid=repertoire][data-repertoire-id="${repId}"]`)});
-          const bouton = noeud?.querySelector("button.classeur-arbre__nom") || noeud?.querySelector("button");
-          bouton?.click();
-          return Boolean(bouton);
-        })()`,
-      );
-      await sleep(500);
-    }
-    docVisible = await session.evaluate(
-      a.send,
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${docId}"]`)}))`,
-    );
-    if (arb && repVisible && docVisible) break;
-    await sleep(400);
-  }
-  if (!arb) fail("arborescence absente");
-  if (!repVisible) {
-    const sqlRep = await session.evaluate(
-      a.send,
-      `(async () => {
-        const rows = await window.__legalosRecette.lireSqlite(
-          "SELECT id, nom FROM repertoires WHERE dossier_id = ?",
-          [${JSON.stringify(dossierId)}],
-        );
-        return JSON.stringify(rows ?? []);
-      })()`,
-    );
-    fail(`répertoire Pieces absent de l'UI (sqlite=${sqlRep})`);
-  }
-  if (!docVisible) fail("document docx absent du contenu après ouverture de la sous-chemise");
+  await cliquer(
+    a.send,
+    `[data-testid=repertoire][data-repertoire-id="${repId}"] > .classeur-arbre__ligne > [data-testid=documents-nom-sous-chemise]`,
+    { delaiMs: 45_000 },
+  );
+  await attendrePage(
+    a.send,
+    "document docx absent du contenu après ouverture de la sous-chemise",
+    `Boolean(document.querySelector(${JSON.stringify(ligneDocument(docId))}))`,
+    45_000,
+  );
   ok("arborescence par dossier");
 
   await session.setField(a.send, "recherche-documents", "Piece fictive");
@@ -557,7 +501,7 @@ try {
   ok(`renvoi automatique version ${renvoi.numero}`);
 
   // Deux postes : divergence hors ligne
-  posteB = session.startApp("db", "9292", "copie");
+  posteB = session.startApp("db", "9292");
   await session.waitCdp(posteB);
   const b = await session.connectCdp(posteB.port);
   await session.login(b.send, demoEmail, demoPassword, totpSecretB32, `Docs B ${session.marque}`);
@@ -582,43 +526,8 @@ try {
   await session.evaluate(b.send, `window.__legalosRecette.disconnectSync()`);
 
   // Ouvrir sur B pour établir le cache à la version 1 (ou dernière connue)
-  await session.evaluate(
-    b.send,
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(600);
-  await session.evaluate(
-    b.send,
-    `document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)})?.click()`,
-  );
-  await sleep(800);
-  await session.evaluate(
-    b.send,
-    `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
-  );
-  await sleep(800);
-  await session.evaluate(
-    b.send,
-    `document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${noteId}"]`)})?.click()`,
-  );
-  await sleep(500);
-  await session.evaluate(
-    b.send,
-    `document.querySelector(${JSON.stringify(`[data-testid=ouvrir-document][data-document-id="${noteId}"]`)})?.click()`,
-  );
-  const debutCacheB = Date.now();
-  let cheminB = "";
-  while (Date.now() - debutCacheB < 45_000) {
-    cheminB = String(
-      (await session.evaluate(
-        b.send,
-        `window.__legalosRecette.cheminCacheDocument(${JSON.stringify(noteId)})`,
-      )) ?? "",
-    );
-    if (cheminB) break;
-    await sleep(400);
-  }
-  if (!cheminB) fail("cache poste B absent");
+  await ouvrirDocuments(b.send);
+  const cheminB = await ouvrirNote(b.send);
 
   writeFileSync(cheminB, Buffer.from(`modif B ${session.marque}`));
   const rB = await session.evaluate(
@@ -626,28 +535,7 @@ try {
     `window.__legalosRecette.renvoyerVersionDocument(${JSON.stringify(noteId)}, 1)`,
   );
   // Parallèle A sur la même base : revenir à la racine, sélectionner la note, ouvrir.
-  await session.evaluate(
-    a.send,
-    `document.querySelector("[data-testid=documents-fil] button")?.click() || document.querySelector("[data-drop-repertoire=''] button.classeur-arbre__nom")?.click()`,
-  );
-  await sleep(500);
-  await session.evaluate(
-    a.send,
-    `document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${noteId}"]`)})?.click()`,
-  );
-  await sleep(400);
-  await session.evaluate(
-    a.send,
-    `document.querySelector(${JSON.stringify(`[data-testid=ouvrir-document][data-document-id="${noteId}"]`)})?.click()`,
-  );
-  await sleep(1_500);
-  let cheminA2 = String(
-    (await session.evaluate(
-      a.send,
-      `window.__legalosRecette.cheminCacheDocument(${JSON.stringify(noteId)})`,
-    )) ?? "",
-  );
-  if (!cheminA2) fail("cache A note absent");
+  const cheminA2 = await ouvrirNote(a.send);
   writeFileSync(cheminA2, Buffer.from(`modif A ${session.marque}`));
   const rA = await session.evaluate(
     a.send,
@@ -672,52 +560,23 @@ try {
   );
   if (Number(memeParent) < 2) fail(`parent_numero partagé absent (${memeParent})`);
 
-  // Recharger UI A pour signal divergence
-  await session.evaluate(
+  // Le poste A reçoit les deux branches : la liste le signale (cahier, « jamais d'écrasement silencieux »).
+  await session.seReconnecter(a.send);
+  await ouvrirDocuments(a.send);
+  await cliquer(a.send, RACINE);
+  await attendrePage(a.send, "versions divergentes non signalées", `document.querySelector(${JSON.stringify(`${ligneDocument(noteId)} [data-testid=document-divergence]`)}) !== null`, 60_000);
+  const temoin = await session.evaluate(
     a.send,
-    `document.querySelector("[data-testid=intercalaire-documents]")?.click() || [...document.querySelectorAll("button")].find((b) => /^(Documents|Pi[eè]ces)$/u.test((b.textContent || "").trim()))?.click()`,
+    `(() => { const l = document.querySelector(${JSON.stringify(ligneDocument(pdfSansId))}); return l === null ? "absent" : l.querySelector("[data-testid=document-divergence]") === null; })()`,
   );
-  const debutDiv = Date.now();
-  let div = false;
-  while (Date.now() - debutDiv < 30_000) {
-    // Resync partielle : injecter via lireSqlite n'affiche pas ; forcer poll en cliquant ailleurs
-    div = await session.evaluate(
-      a.send,
-      `(async () => {
-        const rows = await window.__legalosRecette.lireSqlite(
-          \`SELECT parent_numero, COUNT(*) AS n FROM document_versions
-           WHERE document_id = ? AND parent_numero IS NOT NULL
-           GROUP BY parent_numero HAVING COUNT(*) > 1\`,
-          [${JSON.stringify(noteId)}],
-        );
-        return Array.isArray(rows) && rows.length > 0;
-      })()`,
-    );
-    if (div) break;
-    await sleep(500);
-  }
-  // PowerSync déconnecté : reconnecter n'est pas exposé. Preuve SQL serveur des deux
-  // branches + signal API. Le badge UI exige les deux versions en local : on échoue
-  // s'il est absent alors que SQLite local voit déjà la divergence.
-  const badge = await session.evaluate(
-    a.send,
-    `Boolean(document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${noteId}"] [data-testid=document-divergence]`)}))`,
-  );
-  if (div && !badge) {
-    await sleep(2_500);
-    const badge2 = await session.evaluate(
-      a.send,
-      `Boolean(document.querySelector(${JSON.stringify(`[data-testid=document][data-document-id="${noteId}"] [data-testid=document-divergence]`)}))`,
-    );
-    if (!badge2) fail("divergence en SQLite local mais badge document-divergence absent (non signalée)");
-  }
+  if (temoin !== true) fail(`divergence signalée sur un document qui n'en a pas, ou témoin absent (${String(temoin)})`);
   const divServeur = await sqlServeur(
     `SELECT COUNT(*)::text FROM document_versions a
      JOIN document_versions b ON a.document_id = b.document_id AND a.parent_numero = b.parent_numero AND a.numero < b.numero
      WHERE a.document_id = '${noteId}' AND a.parent_numero = 1`,
   );
   if (Number(divServeur) < 1) fail("divergence non signalée côté serveur");
-  ok("modification concurrente : deux versions conservées et signalées (SQL), aucun écrasement");
+  ok("modification concurrente : deux versions conservées et signalées à l'écran, aucun écrasement");
 
   console.log("documents-suite: OK");
 } finally {

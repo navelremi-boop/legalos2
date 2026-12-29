@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cliquer } from "./lib/cliquer.mjs";
+import { attendrePage, cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 import { retirerBoitesSansEchec } from "./lib/retirer-boites.mjs";
@@ -210,15 +210,8 @@ async function main() {
     }
     if (!chrono.includes("Objet restreint")) fail("mail classé absent du chrono du dossier");
     if (chrono.includes("Communication de pièces adverses")) fail("jeu fictif dans le chrono réel");
-    const debutNav = Date.now();
-    while (Date.now() - debutNav < 15_000) {
-      const present = Boolean(
-        await evaluate(cdpA.send, `Boolean(document.getElementById("recherche-mails"))`),
-      );
-      if (present) break;
-      await evaluate(cdpA.send, `document.querySelector("[data-testid=nav-mails]")?.click()`);
-      await sleep(300);
-    }
+    await cliquer(cdpA.send, "[data-testid=nav-mails]");
+    await attendrePage(cdpA.send, "recherche des mails absente", `Boolean(document.getElementById("recherche-mails"))`);
     await setField(cdpA.send, "recherche-mails", motRecherche);
     const debutRecherche = Date.now();
     let trouve = false;

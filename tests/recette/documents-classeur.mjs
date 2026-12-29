@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { attendrePage, cliquer, presser, taperDans } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -21,25 +22,16 @@ process.env.LEGALOS_INSTANCE_URL = instance;
 const api = `${instance}/api`;
 
 function fail(message) {
+  // Lève sans arrêter Node : l'application lancée est toujours arrêtée.
   console.error(`documents-classeur: FAIL — ${message}`);
-  process.exit(1);
+  throw new Error(message);
 }
 
 function ok(message) {
   console.log(`documents-classeur: ${message}`);
 }
 
-async function attendreOuverturePerf(evaluate, sleepFn, msMax) {
-  const debut = Date.now();
-  while (Date.now() - debut < msMax) {
-    const pret = await evaluate(
-      `([...document.querySelectorAll("[data-testid=repertoire]")].filter((el) => (el.textContent || "").includes("Perf-")).length >= 200)`,
-    );
-    if (pret) return true;
-    await sleepFn(16);
-  }
-  return false;
-}
+const PERF_AFFICHEE = `[...document.querySelectorAll("[data-testid=repertoire]")].filter((el) => (el.textContent || "").includes("Perf-")).length >= 200`;
 
 async function json(chemin, jeton, methode, corps) {
   const reponse = await fetch(`${api}${chemin}`, {
@@ -236,7 +228,6 @@ if (process.env.LEGALOS_SKIP_TAURI === "1") {
   process.exit(0);
 }
 
-process.env.CARGO_BUILD_JOBS = process.env.CARGO_BUILD_JOBS ?? "1";
 const session = creerSession("documents-classeur");
 session.resetPostes(["dc"]);
 const { child, page } = await session.ouvrirPoste("dc", "9372", {
@@ -244,11 +235,18 @@ const { child, page } = await session.ouvrirPoste("dc", "9372", {
   password: demoPassword,
   secret: totpSecretB32,
   nomAppareil: `Classeur ${session.marque}`,
-  mode: "dev",
 });
 
 async function evaluate(expression) {
   return session.evaluate(page.send, expression);
+}
+
+const clic = (selecteur, options) => cliquer(page.send, selecteur, options);
+
+async function ouvrirDocuments(id) {
+  await session.ouvrirDossier(page.send, id);
+  await clic("[data-testid=intercalaire-documents]");
+  await attendrePage(page.send, "intercalaire Documents : arbre absent", `Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
 }
 
 try {
@@ -272,51 +270,7 @@ try {
   }
   if (!syncOk) fail("dossier absents du SQLite poste");
 
-  await evaluate(
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(600);
-
-  const debutListe = Date.now();
-  let ouvert = false;
-  while (Date.now() - debutListe < 60_000) {
-    const click = await evaluate(
-      `(() => {
-        const b = document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)});
-        if (!b) return false;
-        b.click();
-        return true;
-      })()`,
-    );
-    if (click) {
-      ouvert = true;
-      break;
-    }
-    await sleep(400);
-  }
-  if (!ouvert) fail("impossible d'ouvrir le dossier dans la liste");
-
-  const debutDocs = Date.now();
-  let docsTab = false;
-  while (Date.now() - debutDocs < 60_000) {
-    docsTab = Boolean(
-      await evaluate(
-        `(() => {
-          const b = document.querySelector("[data-testid=intercalaire-documents]");
-          if (!b) return false;
-          b.click();
-          return true;
-        })()`,
-      ),
-    );
-    if (docsTab) break;
-    await sleep(400);
-  }
-  if (!docsTab) fail("onglet intercalaire Documents introuvable");
-  await sleep(1_200);
-
-  const arbre = await evaluate(`Boolean(document.querySelector("[data-testid=documents-arbre]"))`);
-  if (!arbre) fail("intercalaire Documents : arbre absent");
+  await ouvrirDocuments(dossierId);
 
   const dock = await evaluate(
     `({
@@ -331,24 +285,14 @@ try {
   }
   ok("intercalaire Documents (arbre + dock)");
 
-  await evaluate(`document.querySelector("[data-testid=documents-nouvelle-sous-chemise]")?.click()`);
-  await sleep(500);
-  const saisieOk = await evaluate(
-    `(() => {
-      const input = document.querySelector("[data-testid=documents-creation] input");
-      if (!input) return false;
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, "Sous-chemise recette UI");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      return true;
-    })()`,
-  );
-  if (!saisieOk) fail("saisie nouvelle sous-chemise absente");
-  await sleep(2_000);
-  const creee = await evaluate(
-    `([...document.querySelectorAll("[data-testid=repertoire]")].some((el) => (el.textContent || "").includes("Sous-chemise recette UI")))`,
-  );
+  await clic("[data-testid=documents-nouvelle-sous-chemise]");
+  await taperDans(page.send, "[data-testid=documents-creation] input", "Sous-chemise recette UI");
+  await presser(page.send, "Enter", 13, "\r");
+  const creee = await attendrePage(
+    page.send,
+    "sous-chemise absente de l'arbre",
+    `[...document.querySelectorAll("[data-testid=repertoire]")].some((el) => (el.textContent || "").includes("Sous-chemise recette UI"))`,
+  ).catch(() => false);
   if (!creee) {
     const avis = await evaluate(
       `document.querySelector("[data-testid=documents-avis]")?.textContent
@@ -369,24 +313,13 @@ try {
   ok("création sous-chemise depuis le dock");
 
   // Réglages avant les puces hors ligne (disconnectSync peut laisser la coque sans barre).
-  await evaluate(`document.querySelector("[data-testid=menu-compte]")?.click()`);
-  await sleep(400);
-  const menuReglages = await evaluate(
-    `Boolean(document.querySelector("[data-testid=menu-reglages]"))`,
+  await session.ouvrirReglages(page.send);
+  await clic("[data-testid=reglages-section-modeles-arborescence]");
+  await attendrePage(
+    page.send,
+    "Réglages modèles d'arborescence absents",
+    `(document.querySelector("[data-testid=reglages-modeles-arborescence]")?.offsetHeight ?? 0) > 0`,
   );
-  if (!menuReglages) fail("entrée Réglages du menu compte absente");
-  await evaluate(`document.querySelector("[data-testid=menu-reglages]")?.click()`);
-  await sleep(800);
-  const section = await evaluate(
-    `Boolean(document.querySelector("[data-testid=reglages-section-modeles-arborescence]"))`,
-  );
-  if (!section) fail("section Modèles d'arborescence absente (droits admin ?)");
-  await evaluate(`document.querySelector("[data-testid=reglages-section-modeles-arborescence]")?.click()`);
-  await sleep(1_200);
-  const panneau = await evaluate(
-    `Boolean(document.querySelector("[data-testid=reglages-modeles-arborescence]"))`,
-  );
-  if (!panneau) fail("Réglages modèles d'arborescence absents");
   ok("Réglages modèles d'arborescence");
 
   // Performance avant les puces hors ligne (coque encore saine).
@@ -429,10 +362,6 @@ try {
   );
   ok("jeu perf 200×10 documents injecté");
 
-  await evaluate(
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(800);
   const debutPerfSync = Date.now();
   let perfSync = false;
   while (Date.now() - debutPerfSync < 180_000) {
@@ -457,51 +386,35 @@ try {
   }
   if (!perfSync) fail("sync perf : moins de 2000 documents / 200 sous-chemises locaux");
 
-  let dossierPerfOk = false;
-  for (let i = 0; i < 60; i++) {
-    await evaluate(
-      `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-    );
-    await sleep(300);
-    dossierPerfOk = Boolean(
-      await evaluate(
-        `(() => {
-          const b = document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${perfDossier}"]`)});
-          b?.click();
-          return Boolean(b);
-        })()`,
-      ),
-    );
-    if (dossierPerfOk) break;
-    await sleep(400);
-  }
-  if (!dossierPerfOk) fail("dossier perf absent de la liste");
-  await sleep(1_000);
-  await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
-  if (!(await attendreOuverturePerf(evaluate, sleep, 90_000))) {
-    fail("préchauffage perf : 200 sous-chemises Perf-* absentes");
-  }
-  await evaluate(`document.querySelector("[data-testid=intercalaire-parties]")?.click()`);
-  await sleep(400);
-  const debutOuverture = Date.now();
-  await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
-  const ouvertPerf = await attendreOuverturePerf(evaluate, sleep, 30_000);
-  const msOuverture = Date.now() - debutOuverture;
-  if (!ouvertPerf) fail("intercalaire perf : 200 sous-chemises Perf-* absentes de l'arbre");
-  if (msOuverture >= 500) fail(`ouverture intercalaire perf ${msOuverture} ms (≥ 500)`);
-  ok(`ouverture intercalaire 2000 docs en ${msOuverture} ms`);
+  await ouvrirDocuments(perfDossier);
+  await attendrePage(page.send, "préchauffage perf : 200 sous-chemises Perf-* absentes", PERF_AFFICHEE, 90_000);
+  // Un autre intercalaire, pour que l'ouverture mesurée en soit une.
+  await clic("[data-testid=intercalaire-chrono]");
+  await attendrePage(page.send, "classeur encore affiché", `document.querySelector("[data-testid=documents-arbre]") === null`);
+  // Du clic reçu par l'intercalaire à l'affichage : la visée de la souris ne compte pas.
+  await evaluate(`(() => {
+    window.__ouverturePerf = new Promise((resolve) => {
+      document.querySelector("[data-testid=intercalaire-documents]").addEventListener("click", () => {
+        const debut = performance.now();
+        const lire = () => {
+          const duree = performance.now() - debut;
+          if (${PERF_AFFICHEE}) resolve(duree);
+          else if (duree > 20_000) resolve(null);
+          else setTimeout(lire, 16);
+        };
+        lire();
+      }, { once: true, capture: true });
+    });
+    return true;
+  })()`);
+  await clic("[data-testid=intercalaire-documents]");
+  const msOuverture = await evaluate("window.__ouverturePerf");
+  if (msOuverture === null) fail("intercalaire perf : 200 sous-chemises Perf-* absentes de l'arbre");
+  if (msOuverture >= 500) fail(`ouverture intercalaire perf ${msOuverture.toFixed(0)} ms (≥ 500)`);
+  ok(`ouverture intercalaire 2000 docs en ${msOuverture.toFixed(0)} ms`);
 
   // Retour au dossier de recette pour les puces Tauri.
-  await evaluate(
-    `([...document.querySelectorAll("button")].find((b) => /^Dossiers$/u.test((b.textContent || "").trim())) || null)?.click()`,
-  );
-  await sleep(600);
-  await evaluate(
-    `document.querySelector(${JSON.stringify(`[data-testid=liste-dossier][data-dossier-id="${dossierId}"]`)})?.click()`,
-  );
-  await sleep(800);
-  await evaluate(`document.querySelector("[data-testid=intercalaire-documents]")?.click()`);
-  await sleep(1_000);
+  await ouvrirDocuments(dossierId);
 
   const { prouverPucesTauriClasseur } = await import("./documents-classeur-tauri.mjs");
   await prouverPucesTauriClasseur({

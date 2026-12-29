@@ -5,6 +5,7 @@
  * Usage : node tests/recette/tenue-visuelle.mjs
  */
 import { randomUUID } from "node:crypto";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -75,7 +76,6 @@ const creds = {
   password: demoPassword,
   secret: totpSecretB32,
   nomAppareil: `Tenue ${session.marque}`,
-  mode: "dev",
 };
 const { child, page } = await session.ouvrirPoste("tvi", "9296", creds);
 const send = page.send;
@@ -90,7 +90,7 @@ async function attendre(nom, expression, delaiMs = 20_000) {
 }
 
 try {
-  await evaluate(send, `document.querySelector("[data-testid=nav-dossiers]")?.click()`);
+  await cliquer(send, "[data-testid=nav-dossiers]");
   await attendre("liste", `Boolean(document.querySelector("[data-testid=liste-dossier]"))`, 40_000);
   const feuille = await evaluate(
     send,
@@ -129,7 +129,7 @@ try {
   if (proche !== null && proche > 80) fail(`nom et échéance éloignés de ${proche} px`);
   ok(proche === null ? "pas d'échéance sur la première ligne" : `nom et échéance à ${proche} px`);
 
-  await evaluate(send, `document.querySelector("[data-testid=liste-dossier]")?.click()`);
+  await cliquer(send, "[data-testid=dossiers-liste] section:first-of-type li:first-child [data-testid=liste-dossier]");
   await attendre("dossier", `Boolean(document.querySelector("[data-testid=panneau-parties]"))`);
   const panneau = await evaluate(
     send,
@@ -148,7 +148,7 @@ try {
   }
   ok("panneau des parties : champs étiquetés, recherche, pas d'identifiant");
 
-  await evaluate(send, `document.querySelector("[data-testid=nav-agenda]")?.click()`);
+  await cliquer(send, "[data-testid=nav-agenda]");
   await attendre("agenda", `Boolean(document.querySelector("[data-testid=agenda-grille]"))`);
   const agenda = await evaluate(
     send,
@@ -189,6 +189,28 @@ try {
   if (zero.reference && !zero.reference.includes("slashed-zero")) fail(`référence sans zéro barré (${zero.reference})`);
   if (zero.compteur.includes("slashed-zero")) fail("un compteur a le zéro barré");
   ok("zéro barré réservé aux références");
+
+  // Les listes défilent dans leur volet : la page ne dépasse pas la fenêtre, la barre d'actions reste sous la main.
+  for (const [ecran, ligne] of [
+    ["dossiers", "liste-dossier"],
+    ["contacts", "contacts-ligne"],
+    ["mails", "mails-comptes"],
+    ["agenda", "agenda-grille"],
+  ]) {
+    await cliquer(send, `[data-testid=nav-${ecran}]`);
+    await attendre(ecran, `document.querySelector("[data-testid=ecran-${ecran}] [data-testid=${ligne}]") !== null`, 40_000);
+    // Les longues listes se complètent par lots après le premier affichage.
+    await sleep(2_000);
+    const hauteurs = await evaluate(
+      send,
+      `(() => {
+        const barre = document.querySelector("[data-testid=barre-actions]").getBoundingClientRect();
+        return { fenetre: innerHeight, page: document.documentElement.scrollHeight, barre: Math.round(barre.bottom) };
+      })()`,
+    );
+    if (hauteurs.page > hauteurs.fenetre || hauteurs.barre > hauteurs.fenetre) fail(`${ecran} : plus haut que la fenêtre (${JSON.stringify(hauteurs)})`);
+  }
+  ok("Dossiers, Contacts, Mails et Agenda tiennent dans la fenêtre, barre d'actions comprise");
   console.log("tenue-visuelle: OK");
 } finally {
   try {

@@ -7,6 +7,7 @@
  * Usage : node tests/recette/annuaire-droits-poste.mjs
  */
 import { randomUUID } from "node:crypto";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 
@@ -40,10 +41,6 @@ async function attendre(send, selecteur) {
     await sleep(250);
   }
   fail(`absent : ${selecteur}`);
-}
-
-function cliquer(send, selecteur) {
-  return evaluate(send, `document.querySelector(${JSON.stringify(selecteur)})?.click()`);
 }
 
 async function texte(send, selecteur) {
@@ -205,7 +202,7 @@ try {
 
     await ouvrirFiche(send);
     await cliquer(send, "[data-testid=contacts-onglet-dossiers]");
-    await sleep(800);
+    await attendre(send, "[data-testid=contacts-dossiers]");
     let onglet = await texte(send, "[data-testid=contacts-onglet-dossiers]");
     for (let i = 0; i < 20 && !/\d/.test(onglet); i += 1) {
       await sleep(500);
@@ -216,7 +213,7 @@ try {
     if (dossiers.includes(`DossierSecret${marque}`)) fail("B : le dossier restreint apparaît dans l'onglet Dossiers");
     if (!/1/.test(onglet) || /2/.test(onglet)) fail(`B : compteur de l'onglet Dossiers « ${onglet} » (attendu 1)`);
     await cliquer(send, "[data-testid=contacts-onglet-factures]");
-    await sleep(800);
+    await attendre(send, "[data-testid=contacts-factures]");
     const factures = await texte(send, "[data-testid=contacts-factures]");
     if (/77/.test(factures) || /DossierSecret/.test(factures)) fail(`B : la facture du dossier restreint apparaît : ${factures.slice(0, 300)}`);
     if (!/50/.test(factures)) fail(`B : la facture publique est absente : ${factures.slice(0, 300)}`);
@@ -234,7 +231,7 @@ try {
     await attendreSqlite(id, `SELECT COUNT(*) FROM dossiers WHERE id = '${restreintId}'`, (v) => v === "1");
     await ouvrirFiche(send);
     await cliquer(send, "[data-testid=contacts-onglet-dossiers]");
-    await sleep(800);
+    await attendre(send, "[data-testid=contacts-dossiers]");
     const dossiers = await texte(send, "[data-testid=contacts-dossiers]");
     if (!dossiers.includes(`DossierSecret${marque}`) || !dossiers.includes(`DossierPublic${marque}`)) {
       fail(`A : témoin, les deux dossiers devraient apparaître : ${dossiers.slice(0, 200)}`);

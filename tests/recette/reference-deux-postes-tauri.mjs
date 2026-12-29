@@ -7,6 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { DEMO_CABINET_ID } from "../../apps/poste/src/sync/demoCabinet.ts";
+import { cliquer } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { lieuxPoste } from "./lib/effacer-poste.mjs";
 import { creerSession, racineInstance, sleep } from "./lib/poste-session.mjs";
@@ -17,27 +18,7 @@ const marque = String(Date.now()).slice(-6);
 
 async function login(send, nomAppareil) {
   await session.login(send, demoEmail, demoPassword, totpSecretB32, nomAppareil);
-  await ouvrirFormulaireDossier(send);
-}
-
-async function ouvrirFormulaireDossier(send) {
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /dossiers/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  await sleep(400);
-  if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-  await evaluate(
-    send,
-    `([...document.querySelectorAll("button")].find((b) => /nouveau dossier/i.test(b.textContent || "")) || null)?.click()`,
-  );
-  const debut = Date.now();
-  while (Date.now() - debut < 15_000) {
-    if (await evaluate(send, `Boolean(document.getElementById("dossier-nom"))`)) return;
-    await sleep(200);
-  }
-  throw new Error("formulaire dossier absent");
+  await session.ouvrirFormulaire(send);
 }
 
 function compose(args) {
@@ -71,13 +52,13 @@ function sqliteLocal(id, requete) {
 }
 
 async function creerDossier(send, { nom, rg, precedent = "" }) {
-  await ouvrirFormulaireDossier(send);
+  await session.ouvrirFormulaire(send);
   await setField(send, "dossier-nom", nom);
   await setField(send, "dossier-juridiction", "TJ de Lyon");
   await setField(send, "dossier-rg", rg);
   await setField(send, "dossier-partie", `Partie ${rg}`);
   await evaluate(send, `(() => { const n = document.querySelector("[data-testid=dossier-cree]"); if (n) n.textContent = ""; })()`);
-  await evaluate(send, `document.getElementById("dossier-nom")?.closest("form")?.requestSubmit()`);
+  await cliquer(send, "form button[type=submit]", { texte: "Créer le dossier" });
   const debut = Date.now();
   while (Date.now() - debut < 20_000) {
     const cree = await evaluate(send, `document.querySelector("[data-testid=dossier-cree]")?.textContent ?? ""`);
@@ -130,13 +111,12 @@ if (sonde.status === 404) {
 }
 
 session.resetPostes(["p", "q"]);
-/** P via tauri dev ; Q = copie du binaire (un seul cargo, pas de conflit d'exe Windows). */
-const posteP = session.startApp("p", "9272", "dev");
+const posteP = session.startApp("p", "9272");
 let posteQ;
 let enPause = false;
 try {
   await waitCdp(posteP);
-  posteQ = session.startApp("q", "9273", "copie");
+  posteQ = session.startApp("q", "9273");
   await waitCdp(posteQ);
   const a = await connectCdp(posteP.port);
   const b = await connectCdp(posteQ.port);

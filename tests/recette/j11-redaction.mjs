@@ -32,6 +32,7 @@ import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { cliquer as cliquerDans } from "./lib/cliquer.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { conteneur } from "./lib/moteur-mail.mjs";
 import { retirerBoitesSansEchec } from "./lib/retirer-boites.mjs";
@@ -40,7 +41,7 @@ import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-ses
 const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const dossierCaptures = join(racine, "design", "captures", "j11-mails");
 const session = creerSession("j11-redaction");
-const { api, fail, ok, resetPostes, stopApp, ouvrirPoste, evaluate, fermer } = session;
+const { api, fail, ok, resetPostes, stopApp, ouvrirPoste, fermer } = session;
 
 const marque = String(Date.now()).slice(-6);
 const MO = 1024 * 1024;
@@ -176,8 +177,12 @@ const js = async (expr) => {
   if (err) throw new Error(String(err.exception?.description ?? err.text ?? "évaluation").slice(0, 400));
   return msg.result?.result?.value;
 };
-const cliquer = (sel) =>
-  js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true; })()`);
+const cliquer = (sel, options) => cliquerDans(send, sel, options);
+/** Bouton de mise en forme : l'éditeur reprend le curseur un instant après le clic. */
+const outil = async (sel) => {
+  await cliquer(sel);
+  await attendre("curseur rendu au texte", () => js(`document.activeElement?.isContentEditable === true`), Boolean, 5_000);
+};
 const texteDe = async (sel) => String((await js(`document.querySelector(${JSON.stringify(sel)})?.innerText ?? null`)) ?? "");
 const present = (sel) => js(`Boolean(document.querySelector(${JSON.stringify(sel)}))`);
 const compter = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
@@ -454,9 +459,9 @@ async function main() {
       await js(`document.querySelector(${JSON.stringify(`${blocSig(compteId)} [data-testid=reglages-signature-corps]`)}).focus()`);
       await js(`document.execCommand("selectAll")`);
       await touche("Backspace", "Backspace", 8);
-      if (avecGras) await cliquer(`${blocSig(compteId)} [data-testid=outil-gras]`);
+      if (avecGras) await outil(`${blocSig(compteId)} [data-testid=outil-gras]`);
       await taper(lignes[0]);
-      if (avecGras) await cliquer(`${blocSig(compteId)} [data-testid=outil-gras]`);
+      if (avecGras) await outil(`${blocSig(compteId)} [data-testid=outil-gras]`);
       for (const ligneSignature of lignes.slice(1)) {
         await entree();
         await taper(ligneSignature);
@@ -520,7 +525,7 @@ async function main() {
     await attendre("second modèle affiché", () => present(ligneModele(nomRetire)), Boolean, 20_000);
     await cliquer(`${ligneModele(nomRetire)} [data-testid=modele-supprimer]`);
     await attendre("confirmation de suppression", () => present(`${ligneModele(nomRetire)} [data-testid=modele-supprimer-confirmer]`), Boolean, 5_000);
-    await js(`[...document.querySelectorAll(${JSON.stringify(`${ligneModele(nomRetire)} button`)})].find((b) => b.innerText.includes("Garder")).click()`);
+    await cliquer(`${ligneModele(nomRetire)} button`, { texte: "Garder" });
     await sleep(800);
     verifier("« Garder » : le modèle reste", (await compteModeles(nomRetire)) === "1" && (await present(ligneModele(nomRetire))));
     await cliquer(`${ligneModele(nomRetire)} [data-testid=modele-supprimer]`);
@@ -600,15 +605,15 @@ async function main() {
     // ===== 2 et 3. Écriture, mise en forme, enregistrement automatique =====
     await focusCorps();
     await taper(`Bien reçu ${marque}, merci. `);
-    await cliquer("[data-testid=outil-gras]");
+    await outil("[data-testid=outil-gras]");
     await taper("important");
-    await cliquer("[data-testid=outil-gras]");
+    await outil("[data-testid=outil-gras]");
     await taper(" et ");
-    await cliquer("[data-testid=outil-italique]");
+    await outil("[data-testid=outil-italique]");
     await taper("nuance");
-    await cliquer("[data-testid=outil-italique]");
+    await outil("[data-testid=outil-italique]");
     await entree();
-    await cliquer("[data-testid=outil-puces]");
+    await outil("[data-testid=outil-puces]");
     await taper("premier point");
     await entree();
     await taper("second point");
@@ -762,7 +767,7 @@ async function main() {
     verifier("le serveur garde deux pièces", (await piecesServeur()) === "2");
     await cliquer("[data-testid=redac-piece][data-etat=refusee] [data-testid=redac-piece-retirer]");
     // Retrait d'une pièce.
-    await js(`[...document.querySelectorAll("[data-testid=redac-piece]")].find((p) => p.getAttribute("data-nom") === "vingt-${marque}.bin").querySelector("[data-testid=redac-piece-retirer]").click()`);
+    await cliquer(`[data-testid=redac-piece][data-nom="vingt-${marque}.bin"] [data-testid=redac-piece-retirer]`);
     await attendre("pièce retirée du serveur", () => piecesServeur(), (n) => n === "1", 30_000);
     verifier("le résumé des pièces suit sur le poste", Boolean(await attendre("résumé local des pièces", () => sqliteLocal(`SELECT pieces_texte FROM brouillons_message WHERE id = '${id}'`), (r) => String(r?.[0]?.pieces_texte).includes(`note-${marque}.txt`) && !String(r?.[0]?.pieces_texte).includes("vingt-"), 20_000)));
     ok("pièces : glisser-déposer, 25 Mio annoncés, refus unitaire et cumulé avant envoi, retrait");
@@ -823,7 +828,7 @@ async function main() {
 
     // Envoi sans destinataire : refusé, rien ne part.
     const fileAvant = await sqlServeur(`SELECT COUNT(*) FROM file_envoi WHERE cabinet_id = '${cabinet}'`);
-    await evaluate(send, `[...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => b.innerText.includes("Nouveau mail"))?.click()`);
+    await session.cliquerAction(send, "Nouveau mail");
     await attendre("nouveau mail", () => present(FORM), Boolean, 15_000);
     verifier("titre « Nouveau mail »", (await texteDe("[data-testid=redac-titre]")) === "Nouveau mail");
     verifier("aucun historique pour un message neuf", (await present("[data-testid=redac-histo]")) === false);
@@ -908,7 +913,7 @@ async function main() {
     ok("transfert : historique cité avec en-tête, pièce d'origine conservée et reçue, aucun fil");
 
     // ===== 10. Reprise, second poste, suppression =====
-    await evaluate(send, `[...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => b.innerText.includes("Nouveau mail"))?.click()`);
+    await session.cliquerAction(send, "Nouveau mail");
     await attendre("nouveau mail (reprise)", () => present(FORM), Boolean, 15_000);
     const idR = await idBrouillon();
     // Le départ par défaut est une boîte nominative quelconque (les recettes en laissent beaucoup) : ce scénario part de la
@@ -948,7 +953,7 @@ async function main() {
     essaiNegatif("un brouillon repris reçoit une seconde signature", occurrences(corpsRepris, sigCabinet) > 1);
     // Second poste : le brouillon y est, et s'y reprend.
     resetPostes(["j11rb"]);
-    posteB = await ouvrirPoste("j11rb", 9352, { email: demoEmail, password: demoPassword, secret: totpSecretB32, nomAppareil: `J11 redaction B ${marque}`, mode: "copie" });
+    posteB = await ouvrirPoste("j11rb", 9352, { email: demoEmail, password: demoPassword, secret: totpSecretB32, nomAppareil: `J11 redaction B ${marque}` });
     const sendA = send;
     send = posteB.page.send;
     const ligneB = await attendre("brouillon synchronisé sur le second poste", () => sqliteLocal(`SELECT objet, corps_html FROM brouillons_message WHERE id = '${idR}'`), (r) => Array.isArray(r) && r.length === 1, 120_000);
@@ -992,7 +997,7 @@ async function main() {
 
     // ===== 11. Modèle de message dans la rédaction : créé dans Réglages, proposé tout de suite, sans recompiler =====
     await ouvrirMails();
-    await evaluate(send, `[...document.querySelectorAll("[data-testid=barre-actions] button")].find((b) => b.innerText.includes("Nouveau mail"))?.click()`);
+    await session.cliquerAction(send, "Nouveau mail");
     await attendre("nouveau mail (modèle)", () => present(FORM), Boolean, 15_000);
     await choisirDe("");
     await attendre("signature du message (modèle)", () => htmlCorps(), (h) => h.includes(sigCabinet), 15_000);
@@ -1080,8 +1085,8 @@ async function main() {
       await sleep(150);
       verifier(`minutes « ${invalide} » : bouton inactif`, (await desactive("[data-testid=proposition-temps-saisir]")) === true);
     }
-    await cliquer("[data-testid=proposition-temps-saisir]");
-    await sleep(800);
+    const refusInactif = await cliquer("[data-testid=proposition-temps-saisir]", { delaiMs: 500 }).then(() => "", (err) => err.message);
+    verifier("la souris ne peut rien saisir avec des minutes invalides", refusInactif.endsWith("inactif"), refusInactif);
     essaiNegatif("un clic sur un bouton inactif a saisi du temps", (await tempsServeur(dossierA)) !== "0" || (await tempsLocal(dossierA)).length !== 0);
     // Minutes corrigées puis validées.
     await saisir("[data-testid=proposition-temps-minutes]", "7");
@@ -1123,7 +1128,10 @@ async function main() {
     await attendre("proposition écartée", () => present("[data-testid=proposition-temps]"), (v) => v === false, 10_000);
     await sleep(1500);
     verifier("« Pas maintenant » n'enregistre rien", (await tempsServeur(dossierA)) === "1" && (await tempsLocal(dossierA)).length === 1);
+    // Classés, les deux mails ont quitté « À classer ».
+    await cliquer("[data-testid=dossier-imap][data-boite=partagee][data-dossier=reception]");
     await cliquer(ligneDeux);
+    await attendre("lecture du second mail (retour)", () => texteDe("[data-testid=lecture-objet]"), (t) => t.includes(objetLecture), 10_000);
     await cliquer(`[data-testid=mail-ligne][data-id="${idMessage}"]`);
     await attendre("retour sur le mail écarté", () => texteDe("[data-testid=lecture-objet]"), (t) => t.includes(objetRecu), 10_000);
     await sleep(800);
