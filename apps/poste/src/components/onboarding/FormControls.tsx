@@ -29,27 +29,21 @@ export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={`${fieldClass} ${props.className ?? ""}`} />;
 }
 
-type PrimaryButtonProps = {
-  children: ReactNode;
-  disabled?: boolean;
-  type?: "button" | "submit";
-  onClick?: () => void;
-};
+const boutonPrincipal =
+  "inline-flex h-[30px] w-full items-center justify-center rounded-[var(--radius-control)] border border-transparent bg-chemise-teinte px-3 text-[length:var(--font-size-dense)] font-bold text-chemise-texte hover:outline hover:outline-1 hover:outline-chemise-bande disabled:cursor-not-allowed disabled:opacity-50";
 
-export function PrimaryButton({
-  children,
-  disabled = false,
-  type = "button",
-  onClick,
-}: PrimaryButtonProps) {
+/** Envoie le formulaire qui l'entoure. */
+export function SubmitButton({ children, disabled = false }: { children: ReactNode; disabled?: boolean }) {
   return (
-    <button
-      type={type}
-      disabled={disabled}
-      className="inline-flex h-[30px] w-full items-center justify-center rounded-[var(--radius-control)] border border-transparent bg-chemise-teinte px-3 text-[length:var(--font-size-dense)] font-bold text-chemise-texte hover:outline hover:outline-1 hover:outline-chemise-bande disabled:cursor-not-allowed disabled:opacity-50"
-      data-chemise="bleu-classeur"
-      onClick={onClick}
-    >
+    <button type="submit" disabled={disabled} className={boutonPrincipal} data-chemise="bleu-classeur">
+      {children}
+    </button>
+  );
+}
+
+export function PrimaryButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" className={boutonPrincipal} data-chemise="bleu-classeur" onClick={onClick}>
       {children}
     </button>
   );
@@ -58,7 +52,7 @@ export function PrimaryButton({
 type SecondaryButtonProps = {
   children: ReactNode;
   disabled?: boolean;
-  onClick?: () => void;
+  onClick: () => void;
 };
 
 export function SecondaryButton({ children, disabled = false, onClick }: SecondaryButtonProps) {

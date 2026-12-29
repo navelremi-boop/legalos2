@@ -1,5 +1,3 @@
-import type { LigneBrouillon } from "@/messagerie/etatRedaction";
-
 /** Formes des données de l'écran Mails : lignes de la base locale (PowerSync) et file d'envoi (API). */
 
 export type CompteLocal = {
@@ -73,16 +71,14 @@ export type DemonstrationMails = {
   comptes: CompteLocal[];
   mails: MailLocal[];
   dossiers: DossierLocal[];
-  invitations?: InvitationLocale[];
-  file?: LigneEnvoi[];
+  invitations: InvitationLocale[];
+  file: LigneEnvoi[];
   /** Corps des messages, par id. */
-  corps?: Record<string, string>;
-  /** Heure de la dernière relève des boîtes (ISO) : sans elle, aucun témoin n'est affiché. */
-  derniereReleve?: string;
-  /** Instant de référence pour « aujourd'hui », « hier » (ISO). Par défaut l'horloge réelle. */
-  maintenant?: string;
+  corps: Record<string, string>;
+  /** Heure de la dernière relève des boîtes (ISO). */
+  derniereReleve: string;
+  /** Instant de référence pour « aujourd'hui », « hier » (ISO). */
+  maintenant: string;
   /** Message sélectionné au départ. */
-  selectionInitiale?: string;
-  /** Brouillons de la base locale (rédaction reprise, galerie seulement). */
-  brouillons?: LigneBrouillon[];
+  selectionInitiale: string;
 };

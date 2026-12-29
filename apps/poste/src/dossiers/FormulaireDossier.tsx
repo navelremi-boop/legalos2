@@ -36,13 +36,9 @@ function etapeSaisie(
 export function FormulaireDossier({
   onCree,
 }: {
-  onCree?: (dossier: {
-    id: string;
-    nom: string;
-    chemise: string;
-    reference: string | null;
-  }) => void;
-} = {}) {
+  /** Le dossier créé n'a pas encore de référence : le serveur l'attribue. */
+  onCree: (dossier: { id: string; nom: string; chemise: string }) => void;
+}) {
   const [message, setMessage] = useState("");
   const [utilisateurs, setUtilisateurs] = useState<LigneUtilisateur[]>([]);
   const [responsableId, setResponsableId] = useState("");
@@ -103,7 +99,7 @@ export function FormulaireDossier({
         etape: etapeSaisie(champ(form, "etape")),
       });
       setMessage(id);
-      onCree?.({ id, nom, chemise, reference: null });
+      onCree({ id, nom, chemise });
       formulaire.reset();
       setResponsableId(responsable);
     } catch (err) {

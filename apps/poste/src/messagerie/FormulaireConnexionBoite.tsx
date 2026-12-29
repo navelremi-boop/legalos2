@@ -38,7 +38,7 @@ export function FormulaireConnexionBoite({
     setChamps((actuel) => ({ ...actuel, ...changement }));
     setProblemeLocal(null);
   };
-  const champ = (id: keyof ChampsConnexion, etiquette: string, options: { type?: string; sansAuto?: boolean } = {}) => (
+  const champ = (id: keyof ChampsConnexion, etiquette: string, options: { type?: string } = {}) => (
     <div className="rg-mess__champ">
       <label htmlFor={`connexion-${id}`}>{fr(etiquette)}</label>
       <input

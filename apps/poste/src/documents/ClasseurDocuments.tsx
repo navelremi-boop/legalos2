@@ -104,7 +104,7 @@ function fusionnerAttente(jeu: JeuClasseur, dossierId: string, attentes: DepotEn
       taille: null,
       modifie_le: null,
       auteur_id: null,
-      versions_count: 0,
+      divergent: false,
     });
   }
   if (extras.length === 0) return jeu;
@@ -996,9 +996,9 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                 {fr("Documents")}
               </button>
               <IconChevronRight size={12} stroke={1.7} aria-hidden />
-              <button type="button" aria-current="location">
+              <span className="classeur-fil__ici" aria-current="location">
                 {fr("Corbeille")}
-              </button>
+              </span>
             </>
           ) : (
             <>
@@ -1434,6 +1434,11 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
                                 {fr("En attente d'envoi")}
                               </span>
                             ) : null}
+                            {doc.divergent ? (
+                              <span className="classeur-etat-env" data-testid="document-divergence">
+                                {fr("Versions divergentes")}
+                              </span>
+                            ) : null}
                             {ligne.chemin !== undefined && ligne.chemin !== "" ? (
                               <small className="classeur-nomc__chemin">{fr(ligne.chemin)}</small>
                             ) : null}
@@ -1497,7 +1502,7 @@ export function ClasseurDocuments({ dossierId }: ClasseurDocumentsProps) {
           <div className="classeur-apercu__scene">
             <div className="classeur-apercu__vide">
               <b>{fr("Aucun document choisi")}</b>
-              {fr("Cliquez un document pour afficher ses informations ici. L'aperçu complet arrive au prochain jalon.")}
+              {fr("Cliquez un document pour afficher ses informations ici.")}
             </div>
           </div>
         ) : (
@@ -1632,11 +1637,7 @@ function ApercuMeta(props: {
         <div className="classeur-apercu__vide">
           <span className={`classeur-grosfmt classeur-fmt--${cat}`}>{fr(ext || "—")}</span>
           <b>{fr(doc.nom)}</b>
-          <p>
-            {fr(
-              "Aperçu complet au prochain jalon. En attendant : nom, format, taille, auteur et versions.",
-            )}
-          </p>
+          <p>{fr("Pas d'aperçu pour ce fichier. Ouvrez-le avec l'application de votre ordinateur.")}</p>
         </div>
       </div>
       <div className="classeur-apercu__info">

@@ -1,183 +1,46 @@
-import type { ApercuChrono, ChronoItem, ChronoPeriode } from "@/coque/chrono/types";
-import { decalerJour } from "@/agenda/navigationAgenda";
-import { aujourdhuiParis, heureMinuteParis, jourParis } from "@/lib/jourParis";
+import {
+  assemblerChrono,
+  DEBUT_MAIL,
+  type LigneBrouillon,
+  type LigneFacture,
+  type LigneMail,
+  type LignePiece,
+} from "@/coque/chrono/assemblerChrono";
+import type { ChronoItem } from "@/coque/chrono/types";
 import { getPowerSyncDatabase } from "@/sync/database";
 
-type LigneMail = {
-  id: string;
-  objet: string | null;
-  expediteur: string | null;
-  cree_le: string | null;
-};
-
-type LignePiece = {
-  id: string;
-  nom: string | null;
-  cree_le: string | null;
-};
-
-type LigneFacture = {
-  id: string;
-  libelle: string | null;
-  ht_centimes: number | null;
-  cree_le: string | null;
-};
-
-function dateDe(valeur: string | null): Date | null {
-  if (valeur === null || valeur === "") return null;
-  const normalise = valeur.includes("T") ? valeur : valeur.replace(" ", "T");
-  const date = new Date(normalise);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function periodeDe(valeur: string | null): ChronoPeriode {
-  const date = dateDe(valeur);
-  if (date === null) return "plus-tot";
-  const jour = jourParis(date);
-  const aujourdhui = aujourdhuiParis();
-  if (jour >= aujourdhui) return "aujourdhui";
-  if (jour >= decalerJour(aujourdhui, -6)) return "cette-semaine";
-  return "plus-tot";
-}
-
-function heureDe(valeur: string | null): string | undefined {
-  const date = dateDe(valeur);
-  if (date === null) return undefined;
-  const { heure, minute } = heureMinuteParis(date);
-  return `${heure} h ${minute}`;
-}
-
-function instantDe(valeur: string | null): number {
-  return dateDe(valeur)?.getTime() ?? 0;
-}
-
-function monoDe(texte: string): string {
-  const base = texte.split("@")[0] ?? texte;
-  const lettres = base.replace(/[^A-Za-zÀ-ÿ]/g, "");
-  return (lettres.slice(0, 2) || "M").toUpperCase();
-}
-
-function euros(centimes: number): string {
-  const abs = Math.abs(centimes);
-  const entier = Math.trunc(abs / 100);
-  const cts = String(abs % 100).padStart(2, "0");
-  const groupes = String(entier).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  const signe = centimes < 0 ? "-" : "";
-  return `${signe}${groupes},${cts} €`;
-}
-
-function apercuMail(ligne: LigneMail, titre: string): ApercuChrono {
-  const qui = ligne.expediteur?.trim() || "Expéditeur inconnu";
-  return {
-    mono: monoDe(qui),
-    qui,
-    sousTitre: qui,
-    quand: heureDe(ligne.cree_le) ?? "",
-    titre,
-    encart: {
-      variante: "classement",
-      titre: "Classé dans ce dossier",
-      detail: "Le mail synchronisé est rattaché à ce dossier.",
-    },
-  };
-}
-
-/**
- * Chrono d'un dossier réel : mails classés, pièces et brouillons de facture
- * présents dans le SQLite synchronisé. Aucun jeu de démonstration.
- */
+/** Chrono d'un dossier : mails classés, pièces, brouillons de facture et factures validées de la base locale. */
 export async function chargerChrono(dossierId: string): Promise<ChronoItem[]> {
   const database = await getPowerSyncDatabase();
-  const mails = await database.getAll<LigneMail>(
-    `SELECT id, objet, expediteur, cree_le
-     FROM messages
-     WHERE dossier_id = ? AND etat_classement = 'classe'`,
-    [dossierId],
-  );
-  const pieces = await database.getAll<LignePiece>(
-    `SELECT id, nom, cree_le FROM documents
-     WHERE dossier_id = ? AND (supprime_le IS NULL OR supprime_le = '')`,
-    [dossierId],
-  );
-  const factures = await database.getAll<LigneFacture>(
-    `SELECT id, libelle, ht_centimes, cree_le FROM brouillons_facture WHERE dossier_id = ?`,
-    [dossierId],
-  );
-
-  const items: Array<ChronoItem & { instant: number }> = [
-    ...mails.map((ligne) => {
-      const titre = ligne.objet?.trim() || "(sans objet)";
-      return {
-        id: `mail-${ligne.id}`,
-        type: "mail" as const,
-        periode: periodeDe(ligne.cree_le),
-        titre,
-        metadonnees: ligne.expediteur?.trim() || "Expéditeur inconnu",
-        heure: heureDe(ligne.cree_le),
-        apercu: apercuMail(ligne, titre),
-        instant: instantDe(ligne.cree_le),
-      };
-    }),
-    ...pieces.map((ligne) => {
-      const titre = ligne.nom?.trim() || "(pièce sans nom)";
-      return {
-        id: `piece-${ligne.id}`,
-        type: "piece" as const,
-        periode: periodeDe(ligne.cree_le),
-        titre,
-        metadonnees: "Pièce du dossier",
-        heure: heureDe(ligne.cree_le),
-        apercu: {
-          mono: "P",
-          qui: "Pièce",
-          sousTitre: titre,
-          quand: heureDe(ligne.cree_le) ?? "",
-          titre,
-          encart: {
-            variante: "note" as const,
-            titre: "Pièce synchronisée",
-            detail: "Rangée dans ce dossier.",
-          },
-        },
-        instant: instantDe(ligne.cree_le),
-      };
-    }),
-    ...factures.map((ligne) => {
-      const titre = ligne.libelle?.trim() || "Brouillon de facture";
-      const montant = euros(ligne.ht_centimes ?? 0);
-      return {
-        id: `facture-${ligne.id}`,
-        type: "facture" as const,
-        periode: periodeDe(ligne.cree_le),
-        titre,
-        metadonnees: `${montant} HT`,
-        heure: heureDe(ligne.cree_le),
-        apercu: {
-          mono: "F",
-          qui: "Brouillon de facture",
-          sousTitre: montant,
-          quand: heureDe(ligne.cree_le) ?? "",
-          titre,
-          chiffres: [{ libelle: "Montant HT", valeur: montant }],
-          encart: {
-            variante: "note" as const,
-            titre: "Brouillon",
-            detail: "Facture non encore validée.",
-          },
-        },
-        instant: instantDe(ligne.cree_le),
-      };
-    }),
-  ];
-
-  items.sort((a, b) => b.instant - a.instant);
-  return items.map((item) => ({
-    id: item.id,
-    type: item.type,
-    periode: item.periode,
-    titre: item.titre,
-    metadonnees: item.metadonnees,
-    heure: item.heure,
-    apercu: item.apercu,
-  }));
+  const [mails, comptes, pieces, brouillons, factures] = await Promise.all([
+    database.getAll<LigneMail>(
+      `SELECT id, objet, expediteur, destinataires_texte, pieces_texte, dossier_imap, cree_le,
+              substr(COALESCE(NULLIF(texte_brut, ''), extrait_texte), 1, ${String(DEBUT_MAIL)}) AS debut_texte
+       FROM messages
+       WHERE dossier_id = ? AND etat_classement = 'classe'`,
+      [dossierId],
+    ),
+    database.getAll<{ adresse: string }>("SELECT adresse FROM comptes_mail WHERE adresse IS NOT NULL"),
+    database.getAll<LignePiece>(
+      `SELECT id, nom, cree_le FROM documents
+       WHERE dossier_id = ? AND (supprime_le IS NULL OR supprime_le = '')`,
+      [dossierId],
+    ),
+    database.getAll<LigneBrouillon>(
+      `SELECT id, libelle, ht_centimes, cree_le FROM brouillons_facture
+       WHERE dossier_id = ? AND id NOT IN (SELECT id FROM factures WHERE statut = 'validee')`,
+      [dossierId],
+    ),
+    database.getAll<LigneFacture>(
+      `SELECT f.id AS id, f.numero AS numero, f.type AS type, f.statut AS statut, f.objet AS objet,
+              f.montant_ttc_centimes AS montant_ttc_centimes, f.irrecouvrable AS irrecouvrable,
+              f.date_emission AS date_emission, f.date_echeance AS date_echeance,
+              (SELECT COALESCE(SUM(e.montant_centimes), 0) FROM facture_encaissements e
+               WHERE e.facture_id = f.id) AS encaisse_centimes
+       FROM factures f
+       WHERE f.dossier_id = ? AND f.statut = 'validee' AND f.numero IS NOT NULL`,
+      [dossierId],
+    ),
+  ]);
+  return assemblerChrono({ mails, adresses: comptes.map(({ adresse }) => adresse), pieces, brouillons, factures }, new Date());
 }

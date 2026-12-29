@@ -1,7 +1,21 @@
+import type { SanteCompte } from "@/messagerie/formesSanteMessagerie";
+
 /**
  * Témoin « Boîtes relevées il y a … » de l'en-tête de l'écran. La date de dernière relève est une donnée du
- * serveur (tableau de santé, étape 3 du jalon) : sans elle, le témoin n'est pas affiché, rien n'est inventé.
+ * serveur (tableau de santé) : sans elle, le témoin n'est pas affiché, rien n'est inventé.
  */
+
+/**
+ * Relève la plus ancienne des boîtes relevées en continu : ce que dit le témoin vaut pour toutes. `null` si l'une ne l'a
+ * jamais été. La boîte de classement, relevée à la demande, ne compte pas.
+ */
+export function releveDesBoites(comptes: readonly SanteCompte[]): string | null {
+  const releves = comptes.filter((compte) => compte.typeCompte !== "classement").map((compte) => compte.derniereReleveLe);
+  return releves.reduce((ancienne, releve) => {
+    if (ancienne === null || releve === null) return null;
+    return Date.parse(releve) < Date.parse(ancienne) ? releve : ancienne;
+  }, releves[0] ?? null);
+}
 
 /** « il y a 1 min », « il y a 2 h », « il y a 3 jours » ; « à l'instant » sous une minute. `null` si la date est illisible. */
 export function libelleReleve(derniereReleve: string | null | undefined, maintenant: Date): string | null {

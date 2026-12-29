@@ -1,4 +1,6 @@
 import { IconLock } from "@tabler/icons-react";
+import type { AncienNom } from "@/contacts/lireAnnuaire";
+import { formatDateActe } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import {
   estOrganisme,
@@ -16,11 +18,11 @@ type Props = {
   contact: ContactListe;
   /** Nom de la cour d'appel de ressort, si déduction univoque. */
   courAppelNom?: string | null;
-  anciensNoms?: { ancienNom: string; jusquAu: string }[];
+  anciensNoms: readonly AncienNom[];
 };
 
 /** Bloc Général d'une juridiction ou d'une administration (données publiques en lecture seule). */
-export function FicheOrganismeGenerale({ contact, courAppelNom, anciensNoms = [] }: Props) {
+export function FicheOrganismeGenerale({ contact, courAppelNom, anciensNoms }: Props) {
   if (!estOrganisme(contact)) return null;
   const ressort = libelleRessort(contact.codesInseeRessort);
   const designation =
@@ -48,7 +50,7 @@ export function FicheOrganismeGenerale({ contact, courAppelNom, anciensNoms = []
         <ul className="mb-3 text-sm text-encre-muette" data-testid="fiche-anciens-noms">
           {anciensNoms.map((ligne) => (
             <li key={`${ligne.ancienNom}-${ligne.jusquAu}`}>
-              {fr(`Ancien nom : ${ligne.ancienNom}, jusqu'au ${ligne.jusquAu}`)}
+              {fr(`Ancien nom : ${ligne.ancienNom}, jusqu'au ${formatDateActe(ligne.jusquAu)}`)}
             </li>
           ))}
         </ul>

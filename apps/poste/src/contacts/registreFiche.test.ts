@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  dateImmatriculation,
   jourCivilParis,
   libelleGreffe,
   libelleSourceImport,
@@ -34,21 +33,15 @@ describe("registreFiche", () => {
   });
 
   it("n'affiche que ce qui existe dans la ligne de source", () => {
-    assert.equal(ligneSourceFiche({}), null);
+    assert.equal(ligneSourceFiche({ sourceCapital: null }), null);
     assert.equal(
-      ligneSourceFiche({ sourceImport: "recherche-entreprises", importeLe: null }),
+      ligneSourceFiche({ sourceImport: "recherche-entreprises", importeLe: null, sourceCapital: null }),
       "Registre national des entreprises.",
     );
     assert.equal(
       ligneSourceFiche({ sourceCapital: "le procès-verbal du 12 mars 2025" }),
       "Capital saisi d'après le procès-verbal du 12 mars 2025.",
     );
-  });
-
-  it("écrit la date d'immatriculation en toutes lettres", () => {
-    assert.equal((dateImmatriculation("2019-04-04") ?? "").replace(/ /g, " "), "4 avril 2019");
-    assert.equal(dateImmatriculation(null), null);
-    assert.equal(dateImmatriculation(""), null);
   });
 
   it("retire « RCS de » devant le greffe en lecture", () => {

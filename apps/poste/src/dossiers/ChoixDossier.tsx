@@ -14,8 +14,6 @@ type ChoixDossierProps = {
   required?: boolean;
   /** « liste » : la valeur vit dans un select ; « champ » : dans un champ texte. */
   support?: "liste" | "champ";
-  placeholder?: string;
-  libelle?: string;
 };
 
 /**
@@ -31,8 +29,6 @@ export function ChoixDossier({
   onChange,
   required = false,
   support = "liste",
-  placeholder = "Rechercher un dossier par nom ou référence",
-  libelle = "Dossier",
 }: ChoixDossierProps) {
   const liste = useId();
   const [saisie, setSaisie] = useState<string | null>(null);
@@ -55,12 +51,12 @@ export function ChoixDossier({
         id={`${id}-recherche`}
         className="champ"
         role="combobox"
-        aria-label={fr(libelle)}
+        aria-label={fr("Dossier")}
         aria-expanded={ouvert}
         aria-controls={liste}
         aria-autocomplete="list"
         autoComplete="off"
-        placeholder={fr(placeholder)}
+        placeholder={fr("Rechercher un dossier par nom ou référence")}
         value={affiche}
         onFocus={() => {
           setActif(optionALOuverture(valeur));

@@ -17,9 +17,10 @@ import {
   etapesProcedure,
   nomsParties,
   nonLusParDossier,
-  resumeFacturation,
-  texteEncaisses,
+  encaisseParDossier,
+  texteFacturation,
   type ElementRecent,
+  type ResumeFacturation,
 } from "@/dossiers/apercuDossier";
 import { lireFacturesCabinet } from "@/facturation/lireFacturesCabinet";
 import { lireRegistre } from "@/facturation/lireRegistre";
@@ -39,7 +40,6 @@ import {
 } from "@/dossiers/listeDossiers";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
-import { formatDuree, formatMontant } from "@/lib/format";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { getPowerSyncDatabase } from "@/sync/database";
 
@@ -54,9 +54,10 @@ type LigneDossier = {
   numero_rg?: string | null;
   restreint?: number | null;
   cree_le?: string | null;
-  non_lus?: number;
-  parties?: { role: string; nom: string }[];
 };
+
+/** Dossier de la galerie : ce que l'application lit dans d'autres tables. */
+type LigneFixe = LigneDossier & { nonLusFixes?: number; partiesFixes?: { role: string; nom: string }[] };
 
 type PartieLocale = {
   dossier_id: string;
@@ -72,7 +73,7 @@ type DossiersProps = {
   instanceUrl?: string;
   horsLigne?: boolean;
   /** Galerie : liste fixe, sans PowerSync. */
-  lignesFixes?: LigneDossier[];
+  lignesFixes?: LigneFixe[];
   agendaFixe?: LigneAgenda[];
 };
 
@@ -158,9 +159,7 @@ export function Dossiers({
     () => new Map(),
   );
   const [recents, setRecents] = useState<Map<string, ElementRecent[]>>(() => new Map());
-  const [facturation, setFacturation] = useState<
-    Map<string, { nonFactureMinutes: number; factureCentimes: number; encaiseCentimes: number | null }>
-  >(() => new Map());
+  const [facturation, setFacturation] = useState<Map<string, ResumeFacturation>>(() => new Map());
   const [nonLus, setNonLus] = useState<Map<string, number>>(() => new Map());
   const [filtre, setFiltre] = useState<FiltreDossier>("actifs");
   const [tri, setTri] = useState<TriDossier>("echeance");
@@ -272,12 +271,14 @@ export function Dossiers({
           }
           const nonFacture = calculerNonFacture(registre).parDossier;
           const facture = factureHtParDossier(factures);
-          const resumes = new Map<
-            string,
-            { nonFactureMinutes: number; factureCentimes: number; encaiseCentimes: number | null }
-          >();
+          const encaisse = encaisseParDossier(factures);
+          const resumes = new Map<string, ResumeFacturation>();
           for (const id of new Set([...nonFacture.keys(), ...facture.keys()])) {
-            resumes.set(id, resumeFacturation(nonFacture.get(id), facture.get(id) ?? 0));
+            resumes.set(id, {
+              nonFactureMinutes: nonFacture.get(id)?.minutes ?? 0,
+              factureCentimes: facture.get(id) ?? 0,
+              encaisseCentimes: encaisse.get(id) ?? 0,
+            });
           }
           const recentsTries = new Map<string, ElementRecent[]>();
           for (const [id, liste] of parDossier) recentsTries.set(id, derniersElements(liste));
@@ -367,7 +368,7 @@ export function Dossiers({
     if (!lignesFixes) return rolesParties;
     const cartes = new Map(rolesParties);
     for (const ligne of lignesFixes) {
-      if (ligne.parties) cartes.set(ligne.id, nomsParties(ligne.parties));
+      if (ligne.partiesFixes) cartes.set(ligne.id, nomsParties(ligne.partiesFixes));
     }
     return cartes;
   }, [lignesFixes, rolesParties]);
@@ -375,7 +376,7 @@ export function Dossiers({
     if (!lignesFixes) return nonLus;
     const comptes = new Map(nonLus);
     for (const ligne of lignesFixes) {
-      if (ligne.non_lus !== undefined) comptes.set(ligne.id, ligne.non_lus);
+      if (ligne.nonLusFixes !== undefined) comptes.set(ligne.id, ligne.nonLusFixes);
     }
     return comptes;
   }, [lignesFixes, nonLus]);
@@ -387,7 +388,7 @@ export function Dossiers({
 
   return (
     <div
-      className="fond-neutre relative flex h-full min-h-0 flex-col ecran"
+      className="fond-neutre relative flex h-full min-h-0 flex-col ecran ecran--borne"
       data-testid="ecran-dossiers"
       data-fond="neutre"
     >
@@ -675,9 +676,7 @@ export function Dossiers({
               </ul>
               <h3 className="feuille-sous-titre mb-2">{fr("Temps et facturation")}</h3>
               <p className="mb-5 text-[length:var(--font-size-dense)]" data-testid="dossier-temps">
-                {fr(
-                  `${formatDuree((facturation.get(choisi.id)?.nonFactureMinutes ?? 0) * 60)} non facturées, ${formatMontant(facturation.get(choisi.id)?.factureCentimes ?? 0)} facturés, ${texteEncaisses(facturation.get(choisi.id)?.encaiseCentimes)}`,
-                )}
+                {fr(texteFacturation(facturation.get(choisi.id)))}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button

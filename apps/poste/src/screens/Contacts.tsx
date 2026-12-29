@@ -40,7 +40,7 @@ import {
   type OngletFicheContact,
 } from "@/contacts/listeContacts";
 import { empreinte } from "@/contacts/empreinte";
-import { lireAnnuaireLocal } from "@/contacts/lireAnnuaire";
+import { lireAnnuaireLocal, type AncienNom } from "@/contacts/lireAnnuaire";
 import { FicheOrganismeGenerale } from "@/contacts/FicheOrganismeGenerale";
 import {
   FicheChambresServices,
@@ -51,9 +51,7 @@ import { FicheParticipations, FicheStructure } from "@/contacts/FicheStructure";
 import { lireCapitalLocal, type CapitalLocal } from "@/contacts/lireCapital";
 import {
   liensAssociesDerives,
-  type EtatCapital,
-  type GroupeParticipation,
-  type Participation,
+  sourceDuCapital,
 } from "@/contacts/capital";
 import { aujourdhuiParis } from "@/lib/jourParis";
 import { designationActe, accordDe } from "@/contacts/designation";
@@ -139,7 +137,7 @@ import type { PropositionSiren } from "@/contacts/propositionSiren";
 import { Feuille } from "@/coque/Feuille";
 import { PanneauLateral } from "@/coque/PanneauLateral";
 import { libelleCoordonnee } from "@/contacts/libelleCoordonnee";
-import { dateImmatriculation, libelleGreffe, ligneSourceFiche } from "@/contacts/registreFiche";
+import { libelleGreffe, ligneSourceFiche } from "@/contacts/registreFiche";
 import { fr } from "@/lib/fr";
 import { adressesDuContact } from "@/messagerie/correspondants";
 import { redactionVierge, type DemandeRedaction } from "@/messagerie/redactionDemandee";
@@ -164,6 +162,8 @@ type ContactsProps = {
     mails: readonly MailFiche[];
     notes: readonly NoteFiche[];
   }[];
+  /** Capital figé de la galerie. Sans cela, il est lu dans la base locale. */
+  capitalFixe?: CapitalLocal;
   /** Doublons figés de la galerie, par fiche. Sans cela, l'instance les détecte à l'ouverture de la fiche. */
   doublonsFixes?: Readonly<Record<string, readonly DoublonDetecte[]>>;
   /** Coordonnées figées de la galerie. Sans cela, elles sont lues dans la base locale. */
@@ -173,7 +173,7 @@ type ContactsProps = {
   /** Année en cours figée pour la galerie (dates des mails) ; sinon l'horloge. */
   anneeCouranteFixe?: number;
   /** Fiche ouverte au premier affichage (galerie) ; sinon la première de la liste. */
-  selectionInitiale?: string;
+  selectionFixe?: string;
   onNouveauMail: () => void;
   onEcrire: (redaction: DemandeRedaction) => void;
 };
@@ -185,11 +185,12 @@ export function Contacts({
   instanceUrl,
   propositionFixe = null,
   historiquesFixes,
+  capitalFixe,
   doublonsFixes,
   coordonneesFixes,
   comptesDossiersFixes,
   anneeCouranteFixe,
-  selectionInitiale,
+  selectionFixe,
   onNouveauMail,
   onEcrire,
 }: ContactsProps) {
@@ -197,14 +198,13 @@ export function Contacts({
   const [coordsSync, setCoordsSync] = useState<CoordonneeLue[]>(() => [...(coordonneesFixes ?? [])]);
   const [liensSync, setLiensSync] = useState<LienAffiche[]>([]);
   const [chambresSync, setChambresSync] = useState<ChambreServiceLue[]>([]);
-  const [capitalSync, setCapitalSync] = useState<CapitalLocal>({
-    etats: [] as EtatCapital[],
-    groupes: [] as GroupeParticipation[],
-    participations: [] as Participation[],
-  });
+  const [capitalSync, setCapitalSync] = useState<CapitalLocal>(
+    () => capitalFixe ?? { etats: [], groupes: [], participations: [] },
+  );
+  const [anciensNomsSync, setAnciensNomsSync] = useState<AncienNom[]>([]);
   const [filtre, setFiltre] = useState<FiltreContacts>("tous");
   const [recherche, setRecherche] = useState("");
-  const [selection, setSelection] = useState<string | null>(selectionInitiale ?? null);
+  const [selection, setSelection] = useState<string | null>(selectionFixe ?? null);
   const [ongletChoisi, setOnglet] = useState<OngletFicheContact>("general");
   const [creation, setCreation] = useState<{ nature: NatureCreation; focusSiren: boolean } | null>(null);
   const [creees, setCreees] = useState<ContactListe[]>([]);
@@ -267,6 +267,7 @@ export function Contacts({
           setLiensSync(annuaire.liens);
           setLignesSync(annuaire.contacts);
           setChambresSync(annuaire.chambresServices);
+          setAnciensNomsSync(annuaire.anciensNoms);
           setCapitalSync(capital);
           setDossiersParContactSync(comptesDossiers);
         } catch {
@@ -564,7 +565,7 @@ export function Contacts({
   };
 
   return (
-    <div className="fond-neutre relative flex h-full min-h-0 flex-col ecran ecran--large" data-testid="ecran-contacts" data-fond="neutre">
+    <div className="fond-neutre relative flex h-full min-h-0 flex-col ecran ecran--large ecran--borne" data-testid="ecran-contacts" data-fond="neutre">
       <header className="ecran-tete">
         <div>
           <h1 className="ecran-tete__titre">{fr("Contacts")}</h1>
@@ -827,6 +828,7 @@ export function Contacts({
                     {estOrganisme(choisiVu ?? choisi) ? (
                       <FicheOrganismeGenerale
                         contact={choisiVu ?? choisi}
+                        anciensNoms={anciensNomsSync.filter((ligne) => ligne.contactId === choisi.id)}
                         courAppelNom={
                           (choisiVu ?? choisi).courAppelRessortId
                             ? (lignes ?? sources).find(
@@ -838,6 +840,12 @@ export function Contacts({
                     ) : (
                     <FicheGenerale
                       contact={choisiVu ?? choisi}
+                      sourceCapital={sourceDuCapital(
+                        capitalSync.etats,
+                        choisi.id,
+                        (choisiVu ?? choisi).capitalCentimes,
+                        aujourdhuiParis(),
+                      )}
                       coordonnees={coordsSync.filter((ligne) => ligne.contactId === choisi.id)}
                       liens={liens}
                       contacts={lignes ?? []}
@@ -1000,7 +1008,7 @@ export function Contacts({
                       factures={historique.factures}
                       mails={historique.mails}
                       notes={historique.notes}
-                      anneeCourante={anneeCouranteFixe}
+                      anneeCouranteFixe={anneeCouranteFixe}
                     />
                   ) : null}
                 </div>
@@ -1744,6 +1752,7 @@ function FaitLecture({
 
 function FicheGenerale({
   contact,
+  sourceCapital,
   coordonnees,
   liens,
   contacts,
@@ -1768,6 +1777,7 @@ function FicheGenerale({
   onSiren,
 }: {
   contact: ContactListe;
+  sourceCapital: string | null;
   coordonnees: readonly CoordonneeLue[];
   liens: readonly LienAffiche[];
   contacts: readonly ContactListe[];
@@ -1816,6 +1826,7 @@ function FicheGenerale({
     ancre?.scrollIntoView({ block: "nearest" });
   }, [panneauOuvert, section]);
 
+  const ligneSource = ligneSourceFiche({ ...contact, sourceCapital });
   const capitalLecture = afficherCapitalLecture(
     contact.capitalCentimes,
     contact.monnaie,
@@ -1933,12 +1944,6 @@ function FicheGenerale({
               onOuvrir={() => { ouvrir("tva"); }}
             />
             <FaitLecture libelle="Activité" valeur={contact.activite} onOuvrir={() => { ouvrir("activite"); }} />
-            {dateImmatriculation(contact.immatriculeLe) !== null ? (
-              <div>
-                <dt>{fr("Immatriculée le")}</dt>
-                <dd>{dateImmatriculation(contact.immatriculeLe)}</dd>
-              </div>
-            ) : null}
             {contact.professionCode !== null ? (
               <FaitLecture
                 libelle="Profession réglementée"
@@ -1947,9 +1952,9 @@ function FicheGenerale({
               />
             ) : null}
           </dl>
-          {ligneSourceFiche(contact) !== null ? (
+          {ligneSource !== null ? (
             <p className="contacts-source" data-testid="contacts-source-import">
-              {fr(ligneSourceFiche(contact) ?? "")}
+              {fr(ligneSource)}
             </p>
           ) : null}
         </>

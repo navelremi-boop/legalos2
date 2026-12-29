@@ -43,13 +43,14 @@ export type DemonstrationMessagerie = {
   signatures: Record<string, string>;
   modeles: ModeleMessage[];
   /** État de connexion des boîtes (section « Comptes »). */
-  sante?: SanteMessagerie;
+  sante: SanteMessagerie;
 };
 
 type ReglagesMessagerieProps = {
   instanceUrl: string;
   horsLigne: boolean;
-  demonstration?: DemonstrationMessagerie;
+  /** Galerie seulement : aucun appel à l'API. */
+  jeuFixe?: DemonstrationMessagerie;
 };
 
 const MESSAGE_EN_LIGNE = "Modification possible en ligne seulement.";
@@ -602,12 +603,12 @@ function IdentifiantsApplicationOAuth({
   );
 }
 
-export function ReglagesMessagerie({ instanceUrl, horsLigne, demonstration }: ReglagesMessagerieProps) {
-  const [comptes, setComptes] = useState<CompteMessagerie[] | null>(demonstration?.comptes ?? null);
+export function ReglagesMessagerie({ instanceUrl, horsLigne, jeuFixe }: ReglagesMessagerieProps) {
+  const [comptes, setComptes] = useState<CompteMessagerie[] | null>(jeuFixe?.comptes ?? null);
   const [erreurComptes, setErreurComptes] = useState<string | null>(null);
 
   useEffect(() => {
-    if (demonstration !== undefined || horsLigne) return;
+    if (jeuFixe !== undefined || horsLigne) return;
     let annule = false;
     void listerComptes(instanceUrl).then((resultat) => {
       if (annule) return;
@@ -617,9 +618,9 @@ export function ReglagesMessagerie({ instanceUrl, horsLigne, demonstration }: Re
     return () => {
       annule = true;
     };
-  }, [demonstration, horsLigne, instanceUrl]);
+  }, [jeuFixe, horsLigne, instanceUrl]);
 
-  const enLigne = demonstration !== undefined || !horsLigne;
+  const enLigne = jeuFixe !== undefined || !horsLigne;
 
   return (
     <section className="rg-mess" data-testid="reglages-messagerie" aria-labelledby="reglages-messagerie-titre">
@@ -630,9 +631,9 @@ export function ReglagesMessagerie({ instanceUrl, horsLigne, demonstration }: Re
         </p>
       )}
 
-      <ComptesMessagerie instanceUrl={instanceUrl} enLigne={enLigne} demonstration={demonstration?.sante} />
+      <ComptesMessagerie instanceUrl={instanceUrl} enLigne={enLigne} santeFixe={jeuFixe?.sante} />
 
-      <IdentifiantsApplicationOAuth instanceUrl={instanceUrl} enLigne={enLigne} demonstration={demonstration !== undefined} />
+      <IdentifiantsApplicationOAuth instanceUrl={instanceUrl} enLigne={enLigne} demonstration={jeuFixe !== undefined} />
 
       <h3>{fr("Signature")}</h3>
       <p className="rg-mess__desc">
@@ -653,8 +654,8 @@ export function ReglagesMessagerie({ instanceUrl, horsLigne, demonstration }: Re
             compte={compte}
             instanceUrl={instanceUrl}
             enLigne={enLigne}
-            demonstration={demonstration !== undefined}
-            htmlDemonstration={demonstration?.signatures[compte.id] ?? ""}
+            demonstration={jeuFixe !== undefined}
+            htmlDemonstration={jeuFixe?.signatures[compte.id] ?? ""}
           />
         ))
       )}
@@ -663,7 +664,7 @@ export function ReglagesMessagerie({ instanceUrl, horsLigne, demonstration }: Re
       <p className="rg-mess__desc">
         {fr("Les modèles sont ceux du cabinet. Un modèle enregistré est proposé tout de suite dans la rédaction, bouton « Modèle ».")}
       </p>
-      <ModelesDuCabinet instanceUrl={instanceUrl} enLigne={enLigne} demonstration={demonstration?.modeles ?? null} />
+      <ModelesDuCabinet instanceUrl={instanceUrl} enLigne={enLigne} demonstration={jeuFixe?.modeles ?? null} />
     </section>
   );
 }

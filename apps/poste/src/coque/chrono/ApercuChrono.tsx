@@ -1,7 +1,11 @@
 import { fr } from "@/lib/fr";
 import { TexteReferences } from "@/coque/TexteReferences";
+import { extensionPiece } from "@/messagerie/listeMails";
 import type { ChronoItem } from "./types";
 import { IconeEncart } from "./icones";
+
+/** Pièces jointes nommées ; les autres se comptent. */
+const PIECES_NOMMEES = 3;
 
 type ApercuChronoProps = {
   item: ChronoItem;
@@ -9,6 +13,8 @@ type ApercuChronoProps = {
 
 export function ApercuChrono({ item }: ApercuChronoProps) {
   const { apercu, type } = item;
+  const pieces = apercu.piecesJointes ?? [];
+  const autresPieces = pieces.length - PIECES_NOMMEES;
   const pourcent =
     apercu.progres !== undefined ? Math.round(apercu.progres * 100) : undefined;
 
@@ -35,8 +41,8 @@ export function ApercuChrono({ item }: ApercuChronoProps) {
 
       {apercu.corps !== undefined && apercu.corps.length > 0 ? (
         <div className="chrono-apercu__corps" data-testid="chrono-apercu-corps">
-          {apercu.corps.map((paragraphe) => (
-            <p key={paragraphe}>{fr(paragraphe)}</p>
+          {apercu.corps.map((paragraphe, index) => (
+            <p key={index}>{fr(paragraphe)}</p>
           ))}
         </div>
       ) : null}
@@ -71,17 +77,20 @@ export function ApercuChrono({ item }: ApercuChronoProps) {
         </>
       ) : null}
 
-      {apercu.piecesJointes !== undefined || apercu.piecesJointesPlus !== undefined ? (
+      {pieces.length > 0 ? (
         <div className="chrono-pj" data-testid="chrono-apercu-pj">
-          {apercu.piecesJointes?.map((pj) => (
-            <span key={pj.nom} className="chrono-fichier">
-              <i>{pj.extension}</i>
-              {fr(pj.nom)}
-            </span>
-          ))}
-          {apercu.piecesJointesPlus !== undefined ? (
+          {pieces.slice(0, PIECES_NOMMEES).map((nom, index) => {
+            const extension = extensionPiece(nom);
+            return (
+              <span key={index} className="chrono-fichier">
+                {extension === "" ? null : <i>{extension}</i>}
+                <span>{fr(extension === "" ? nom : nom.slice(0, -extension.length - 1))}</span>
+              </span>
+            );
+          })}
+          {autresPieces > 0 ? (
             <span className="chrono-fichier chrono-fichier--plus">
-              {fr(apercu.piecesJointesPlus)}
+              {fr(`+ ${String(autresPieces)} ${autresPieces > 1 ? "autres" : "autre"}`)}
             </span>
           ) : null}
         </div>
@@ -97,9 +106,6 @@ export function ApercuChrono({ item }: ApercuChronoProps) {
           <b>{fr(apercu.encart.titre)}</b>
           <TexteReferences texte={apercu.encart.detail} />
         </div>
-        {apercu.encart.actionChanger === true ? (
-          <button type="button">{fr("Changer")}</button>
-        ) : null}
       </div>
     </div>
   );

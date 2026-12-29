@@ -114,7 +114,7 @@ export function documentAVenir(
     taille,
     modifie_le: null,
     auteur_id: null,
-    versions_count: 0,
+    divergent: false,
   };
 }
 

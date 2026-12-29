@@ -40,11 +40,11 @@ type ComptesMessagerieProps = {
   instanceUrl: string;
   enLigne: boolean;
   /** Galerie : données de démonstration, aucun appel. */
-  demonstration?: SanteMessagerie;
+  santeFixe?: SanteMessagerie;
 };
 
-export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: ComptesMessagerieProps) {
-  const [sante, setSante] = useState<SanteMessagerie | null>(demonstration ?? null);
+export function ComptesMessagerie({ instanceUrl, enLigne, santeFixe }: ComptesMessagerieProps) {
+  const [sante, setSante] = useState<SanteMessagerie | null>(santeFixe ?? null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [formulaire, setFormulaire] = useState<FormulaireOuvert | null>(null);
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
@@ -73,7 +73,7 @@ export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: Compt
         });
 
   useEffect(() => {
-    if (demonstration !== undefined || !enLigne) return;
+    if (santeFixe !== undefined || !enLigne) return;
     let annule = false;
     const charger = () => {
       void lireSanteMessagerie(instanceUrl).then((resultat) => {
@@ -92,11 +92,11 @@ export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: Compt
       annule = true;
       window.clearInterval(minuterie);
     };
-  }, [demonstration, enLigne, instanceUrl, aSurveiller, rechargement]);
+  }, [santeFixe, enLigne, instanceUrl, aSurveiller, rechargement]);
 
   const envoyer = useCallback(
     (champs: ChampsConnexion) => {
-      if (formulaire === null || demonstration !== undefined) return;
+      if (formulaire === null || santeFixe !== undefined) return;
       setEnvoiEnCours(true);
       setErreurFormulaire(null);
       const appel =
@@ -114,7 +114,7 @@ export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: Compt
         }
       });
     },
-    [demonstration, formulaire, instanceUrl],
+    [santeFixe, formulaire, instanceUrl],
   );
 
   const ouvrir = (mode: ModeConnexion, compteId: string, adresse: string) => {
@@ -136,7 +136,7 @@ export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: Compt
   };
 
   const connecterParFournisseur = (compteId: string, adresse: string, fournisseur: string) => {
-    if (demonstration !== undefined || (oauth !== null && oauth.erreur === null)) return;
+    if (santeFixe !== undefined || (oauth !== null && oauth.erreur === null)) return;
     setOauth({ compteId, adresse, fournisseur, etape: "ouverture", erreur: null });
     const parcours = lancerConnexionOAuth(instanceUrl, { compteId, adresse, fournisseur }, (etape) => {
       setOauth((actuel) => (actuel !== null && actuel.compteId === compteId ? { ...actuel, etape } : actuel));
@@ -179,7 +179,7 @@ export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: Compt
           {sante.comptes.map((compte) => {
             const presentation = presenterSante(compte);
             const indexation = presenterIndexation(compte);
-            const nominatif = compte.typeCompte === "nominatif" && enLigne && demonstration === undefined;
+            const nominatif = compte.typeCompte === "nominatif" && enLigne && santeFixe === undefined;
             // Une boîte OAuth n'a rien à modifier : seule sa reconnexion existe, quand le fournisseur a refusé le jeton.
             const modifiable = nominatif && (!compte.oauth || presentation.reconnecter);
             return (
@@ -313,7 +313,7 @@ export function ComptesMessagerie({ instanceUrl, enLigne, demonstration }: Compt
             </>
           )}
         </div>
-      ) : enLigne && demonstration === undefined ? (
+      ) : enLigne && santeFixe === undefined ? (
         <div className="rg-mess__actions">
           <button type="button" className="rg-mess__bouton" data-testid="compte-ajouter" onClick={ouvrirChoix}>
             {fr("Ajouter une boîte")}

@@ -24,16 +24,17 @@ export const CHRONO_DEMO: ChronoItem[] = [
         "Bien confraternellement.",
       ],
       piecesJointes: [
-        { extension: "PDF", nom: "Bordereau n° 4" },
-        { extension: "PDF", nom: "Pièce 14, contrat de prêt" },
-        { extension: "PDF", nom: "Pièce 15, avenant" },
+        "Bordereau n° 4.pdf",
+        "Pièce 14, contrat de prêt.pdf",
+        "Pièce 15, avenant.pdf",
+        "Pièce 16, tableau d'amortissement.pdf",
+        "Pièce 17, mise en demeure.pdf",
+        "Pièces 18 et 19, relevés.pdf",
       ],
-      piecesJointesPlus: "+ 4 autres",
       encart: {
         variante: "classement",
         titre: "Classé automatiquement dans ce dossier",
         detail: "La référence 2026-042 figure dans l’objet du mail.",
-        actionChanger: true,
       },
     },
   },
@@ -53,10 +54,7 @@ export const CHRONO_DEMO: ChronoItem[] = [
       corps: [
         "Deux pièces communiquées par mail avec leur bordereau. Une pièce communiquée ne peut plus être modifiée ni renumérotée.",
       ],
-      piecesJointes: [
-        { extension: "PDF", nom: "Pièce 12, mise en demeure" },
-        { extension: "PDF", nom: "Pièce 13, relevé de compte" },
-      ],
+      piecesJointes: ["Pièce 12, mise en demeure.pdf", "Pièce 13, relevé de compte.pdf"],
       encart: {
         variante: "definitif",
         titre: "Définitif",

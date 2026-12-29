@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarreHaut } from "@/coque/BarreHaut";
 import { MenuCompte } from "@/coque/MenuCompte";
-import { PanneauLateral } from "@/coque/PanneauLateral";
+import { HotePanneaux, PanneauLateral } from "@/coque/PanneauLateral";
 import { MonProfil } from "@/identite/MonProfil";
 import { CHRONO_DEMO } from "@/coque/chrono/donneesDemo";
 import { DossierOuvert, DOSSIERS_DEMO } from "@/screens/DossierOuvert";
@@ -21,6 +21,7 @@ import { Dossiers } from "@/screens/Dossiers";
 import type { IntervenantAffiche } from "@/contacts/intervenants";
 import { Contacts } from "@/screens/Contacts";
 import {
+  CAPITAL_GALERIE,
   COMPTES_DOSSIERS_GALERIE,
   CONTACTS_DEMO,
   HISTORIQUES_GALERIE,
@@ -30,10 +31,14 @@ import type { CoordonneeLue } from "@/contacts/listeContacts";
 import { Journee } from "@/screens/Journee";
 import { EcranConnexion } from "@/onboarding/EcranConnexion";
 import {
+  contenuConnexion,
   ETATS_CONNEXION,
   LIBELLES_ETAT_CONNEXION,
+  LIGNES_PREPARATION,
+  progressionPreparation,
   type EtatConnexion,
 } from "@/onboarding/etatsConnexion";
+import { SaisieCode } from "@/onboarding/SaisieCode";
 import { QUALITES_LIVREES } from "@/contacts/intervenants";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { Reglages } from "@/screens/Reglages";
@@ -269,6 +274,80 @@ const messagerieDemo: DemonstrationMessagerie = {
     { id: "demo-modele-3", nom: "Relance de provision", objet: "Provision sur honoraires", corpsHtml: "<p>Bonjour,</p>" },
   ],
 };
+
+function Champ({
+  id,
+  label,
+  type = "text",
+}: {
+  id: string;
+  label: string;
+  type?: string;
+}) {
+  return (
+    <label className="etiquette-champ mt-4" htmlFor={id}>
+      {fr(label)}
+      <input id={id} type={type} readOnly defaultValue="" className="champ mt-1" />
+    </label>
+  );
+}
+
+/** Champs des onze états de connexion, sans effet : la galerie ne connecte rien. */
+function SaisieConnexion({ etat }: { etat: EtatConnexion }) {
+  const parts = etat === "sync" ? progressionPreparation("apercu") : [];
+  return (
+    <>
+      {etat === "adresse" || etat === "chiffrement" ? (
+        <>
+          <Champ id="connexion-adresse" label="Adresse du serveur" />
+          <ul className="verifications mt-5" data-testid="connexion-verifications">
+            <li data-etat={etat === "chiffrement" ? "attention" : "ok"}>
+              <span>{fr("Chiffrement du disque")}</span>
+              <span className="sr-only">{" — "}</span>
+              <b>{fr(etat === "chiffrement" ? "Non détecté" : "Détecté")}</b>
+            </li>
+            <li data-etat="ok">
+              <span>{fr("Coffre des identifiants")}</span>
+              <span className="sr-only">{" — "}</span>
+              <b>{fr("Accessible")}</b>
+            </li>
+          </ul>
+        </>
+      ) : null}
+      {etat === "connexion" || etat === "mdp" ? (
+        <>
+          <Champ id="connexion-email" label="Adresse e-mail" />
+          <Champ id="connexion-mot-de-passe" label="Mot de passe" type="password" />
+        </>
+      ) : null}
+      {etat === "otp" || etat === "otpe" ? (
+        <div className="mt-4">
+          <SaisieCode valeur={etat === "otpe" ? "000000" : ""} onChange={() => undefined} />
+          {contenuConnexion(etat).lienSecours ? (
+            <p className="mt-3">
+              <button type="button" className="lien-action" data-testid="connexion-secours">
+                {fr("Utiliser un code de secours")}
+              </button>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {etat === "verrou" ? (
+        <Champ id="connexion-deverrouiller" label="Mot de passe" type="password" />
+      ) : null}
+      {etat === "sync" ? (
+        <ul className="progression mt-5" data-testid="connexion-progression">
+          {LIGNES_PREPARATION.map((nom, index) => (
+            <li key={nom}>
+              <span>{fr(nom)}</span> <span className="montant">{fr(`${String(parts[index] ?? 0)} %`)}</span>
+              <i aria-hidden style={{ width: `${String(parts[index] ?? 0)}%` }} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
 
 /**
  * Galerie de démonstration — réservée au développement (`import.meta.env.DEV`).
@@ -543,8 +622,8 @@ export function GalerieDemo() {
         reference: "2026-042",
         type_dossier: "contentieux",
         etape: "instruction",
-        non_lus: 2,
-        parties: [
+        nonLusFixes: 2,
+        partiesFixes: [
           { role: "client", nom: "SAS Ferrand Métal" },
           { role: "adversaire", nom: "SARL Dupuis Outillage" },
         ],
@@ -556,8 +635,8 @@ export function GalerieDemo() {
         reference: "2026-031",
         type_dossier: "contentieux",
         etape: "plaidoirie",
-        non_lus: 1,
-        parties: [
+        nonLusFixes: 1,
+        partiesFixes: [
           { role: "client", nom: "M. Paul Martin" },
           { role: "adversaire", nom: "SA Assurances Loire" },
         ],
@@ -569,7 +648,7 @@ export function GalerieDemo() {
         reference: "2026-057",
         type_dossier: "conseil",
         etape: "instruction",
-        parties: [{ role: "client", nom: "Mme Claire Moreau" }],
+        partiesFixes: [{ role: "client", nom: "Mme Claire Moreau" }],
       },
       {
         id: "lilas",
@@ -713,7 +792,10 @@ export function GalerieDemo() {
     [],
   );
 
+  const [hotePanneaux, setHotePanneaux] = useState<HTMLDivElement | null>(null);
+
   return (
+    <HotePanneaux value={hotePanneaux}>
     <div className={plein ? "flex flex-col bg-page" : "min-h-screen bg-page p-6"} data-testid="galerie-demo">
       <header
         className={plein ? "order-2 flex flex-wrap items-center gap-3 p-4" : "mb-4 flex flex-wrap items-center gap-3"}
@@ -902,15 +984,14 @@ export function GalerieDemo() {
               onFacturer={() => undefined}
               onBrouillonCree={() => undefined}
               onCalculerDelai={() => undefined}
-              elementsChrono={CHRONO_DEMO}
-              intercalairesSync={false}
+              chronoFixe={CHRONO_DEMO}
               intervenantsFixes={INTERVENANTS_DEMO}
               agendaFixe={agendaDossiersDemo.get(dossier.id) ?? []}
             />
           ) : null}
           {vue === "journee" ? (
             <Journee
-              donnees={JOURNEE_DEMO}
+              donneesFixes={JOURNEE_DEMO}
               onNouveauDossier={() => undefined}
               onNouveauMail={() => undefined}
               onOuvrirMails={() => undefined}
@@ -936,7 +1017,8 @@ export function GalerieDemo() {
               lignesFixes={CONTACTS_DEMO}
               liensFixes={LIENS_CONTACTS_DEMO}
               coordonneesFixes={COORDONNEES_CONTACTS_DEMO}
-              selectionInitiale="ferrand"
+              selectionFixe="ferrand"
+              capitalFixe={CAPITAL_GALERIE}
               comptesDossiersFixes={COMPTES_DOSSIERS_GALERIE}
               anneeCouranteFixe={2026}
               doublonsFixes={{ ferrand: [{ id: "ferrand-doublon", nom: "Ferrand Metal SAS", motif: "siren" }] }}
@@ -957,8 +1039,7 @@ export function GalerieDemo() {
           {vue === "mails" ? (
             <EcranMails
               instanceUrl="http://127.0.0.1:8088"
-              demonstration={mailsDemo}
-              onComposer={() => undefined}
+              jeuFixe={mailsDemo}
               onSaisirTemps={() => undefined}
               onOuvrirDossier={() => undefined}
             />
@@ -991,8 +1072,8 @@ export function GalerieDemo() {
           ) : null}
           {vue === "facturation" ? (
             <EcranFacturation
-              lignes={facturesDemo}
-              aFacturerDemo={[
+              lignesFixes={facturesDemo}
+              aFacturerFixes={[
                 {
                   dossierId: "demo-042",
                   nom: "SCI Les Tilleuls c/ Banque Rhodanienne",
@@ -1027,8 +1108,8 @@ export function GalerieDemo() {
               }}
               instanceUrl="http://127.0.0.1:8088"
               horsLigne
-              cabinetIdDemo={DEMO_CABINET_ID}
-              qualitesDemo={QUALITES_LIVREES.map((qualite) => ({
+              cabinetIdFixe={DEMO_CABINET_ID}
+              qualitesFixes={QUALITES_LIVREES.map((qualite) => ({
                 id: qualite.code,
                 code: qualite.code,
                 libelle: qualite.libelle,
@@ -1036,14 +1117,20 @@ export function GalerieDemo() {
                 archivee: false,
                 utilisee: qualite.code === "avocat",
               }))}
-              messagerieDemo={messagerieDemo}
-              utilisateursDemo={UTILISATEURS_DEMO}
+              messagerieFixe={messagerieDemo}
+              utilisateursFixes={UTILISATEURS_DEMO}
               onNouveauDossier={() => undefined}
               onNouveauMail={() => undefined}
               onSaisirTemps={() => undefined}
             />
           ) : null}
-          {vue === "connexion" ? <EcranConnexion etat={etatConnexion} /> : null}
+          {vue === "connexion" ? (
+            <EcranConnexion
+              etat={etatConnexion}
+              onContinuer={() => undefined}
+              saisieFixe={<SaisieConnexion etat={etatConnexion} />}
+            />
+          ) : null}
           {profilGalerie && vue === "reglages" && profilVideDemo !== undefined ? (
             <PanneauLateral
               ouvert
@@ -1058,8 +1145,10 @@ export function GalerieDemo() {
               <MonProfil instanceUrl="" horsLigne={false} profilFixe={profilVideDemo} />
             </PanneauLateral>
           ) : null}
+          <div className="contents" ref={setHotePanneaux} />
         </div>
       </div>
     </div>
+    </HotePanneaux>
   );
 }

@@ -1,4 +1,4 @@
-import type { ContactListe } from "@/contacts/listeContacts";
+import { contactsProposables, type ContactListe } from "@/contacts/listeContacts";
 import { controlerLien, saisieLienVide, type LienNormalise, type SaisieLien } from "@/contacts/controleLien";
 import type { FicheDirigeant } from "@/contacts/ecrireLien";
 import type { LienAffiche } from "@/contacts/liensContacts";
@@ -32,16 +32,17 @@ export function fichesDuDirigeant(
   dirigeant: DirigeantRegistre,
   contacts: readonly ContactListe[],
 ): ContactListe[] {
+  const proposables = contactsProposables(contacts);
   if (dirigeant.nature === "morale") {
     const siren = sirenChiffres(dirigeant.siren);
     if (siren.length !== 9) return [];
-    return contacts.filter((contact) => sirenChiffres(contact.siren) === siren);
+    return proposables.filter((contact) => sirenChiffres(contact.siren) === siren);
   }
   const nom = normaliser(dirigeant.nom ?? "");
   const prenoms = normaliser(dirigeant.prenoms ?? "");
   const naissance = dirigeant.naissance ?? "";
   if (nom === "" || prenoms === "" || !/^\d{4}-\d{2}$/.test(naissance)) return [];
-  return contacts.filter((contact) => {
+  return proposables.filter((contact) => {
     if (contact.nature !== "physique") return false;
     if (normaliser(contact.nom) !== nom) return false;
     if (normaliser(contact.prenoms ?? "") !== prenoms) return false;

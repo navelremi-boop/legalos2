@@ -78,7 +78,6 @@ export type ContactListe = {
   greffe: string | null;
   adresseSiege: string | null;
   activite: string | null;
-  representant: RepresentantFiche | null;
   professionCode: ProfessionReglementee | null;
   barreau: string | null;
   toque: string | null;
@@ -90,10 +89,6 @@ export type ContactListe = {
   sourceImport?: string | null;
   /** Instant de l'import (colonne `importe_le`). */
   importeLe?: string | null;
-  /** Date d'immatriculation, en date civile. Pas encore dans le schéma : null hors galerie. */
-  immatriculeLe?: string | null;
-  /** Pièce d'après laquelle le capital a été saisi, ex. « le procès-verbal du 12 mars 2025 ». Pas encore dans le schéma : null hors galerie. */
-  sourceCapital?: string | null;
 };
 
 export function champsFicheVides(): Omit<
@@ -132,7 +127,6 @@ export function champsFicheVides(): Omit<
     greffe: null,
     adresseSiege: null,
     activite: null,
-    representant: null,
     professionCode: null,
     barreau: null,
     toque: null,

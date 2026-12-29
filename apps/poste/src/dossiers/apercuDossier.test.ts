@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   derniersElements,
+  encaisseParDossier,
   etapesProcedure,
   nomsParties,
   nonLusParDossier,
-  resumeFacturation,
-  texteEncaisses,
+  texteFacturation,
 } from "./apercuDossier.ts";
 
 describe("aperçu d'un dossier", () => {
@@ -60,13 +60,23 @@ describe("aperçu d'un dossier", () => {
     );
   });
 
-  it("sépare le temps non facturé du montant déjà facturé", () => {
-    assert.deepEqual(
-      resumeFacturation({ minutes: 45 }, 22_000),
-      { nonFactureMinutes: 45, factureCentimes: 22_000, encaiseCentimes: null },
+  it("additionne les encaissements des factures validées de chaque dossier", () => {
+    const totaux = encaisseParDossier([
+      { dossierId: "a", statut: "validee", encaisseCentimes: 5_000 },
+      { dossierId: "a", statut: "validee", encaisseCentimes: 2_500 },
+      { dossierId: "a", statut: "brouillon", encaisseCentimes: 9_900 },
+      { dossierId: "b", statut: "validee", encaisseCentimes: 0 },
+      { dossierId: null, statut: "validee", encaisseCentimes: 100 },
+    ]);
+    assert.deepEqual([...totaux], [["a", 7_500], ["b", 0]]);
+  });
+
+  it("dit le temps non facturé, le facturé et l'encaissé", () => {
+    const simple = (texte: string) => texte.replace(/[\u00a0\u202f]/gu, " ");
+    assert.equal(
+      simple(texteFacturation({ nonFactureMinutes: 45, factureCentimes: 22_000, encaisseCentimes: 7_500 })),
+      "0 h 45 non facturées, 220,00 € facturés HT, 75,00 € encaissés TTC",
     );
-    assert.equal(texteEncaisses(null), "encaissés non disponibles");
-    assert.equal(texteEncaisses(undefined).includes("0,00"), false);
-    assert.match(texteEncaisses(0), /0,00/);
+    assert.equal(simple(texteFacturation(undefined)), "0 h non facturées, 0,00 € facturés HT, 0,00 € encaissés TTC");
   });
 });

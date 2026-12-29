@@ -59,7 +59,7 @@ type LectureMailProps = {
   erreurInvitation: string | null;
   reponseEnCours: boolean;
   onRepondreInvitation: (invitationId: string, reponse: ReponseInvitation) => void;
-  onComposer?: (demande: DemandeComposition) => void;
+  onComposer: (demande: DemandeComposition) => void;
   /** Temps proposé pour ce mail classé (lu, répondu, transféré) ; absent : rien à proposer. */
   temps?: SuggestionTempsMail;
   /** Traitement du message (lu, archiver, supprimer, déplacer) ; absent pour un brouillon et en démonstration. */
@@ -123,7 +123,7 @@ export function LectureMail({
   const chemiseInvitation = encart.genre === "classe" ? encart.dossier?.chemise : undefined;
 
   const composer = (genre: GenreComposition) => {
-    onComposer?.({ genre, messageId: mail.id });
+    onComposer({ genre, messageId: mail.id });
   };
 
   return (

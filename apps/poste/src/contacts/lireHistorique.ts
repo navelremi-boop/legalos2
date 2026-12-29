@@ -52,31 +52,30 @@ type FactureLue = {
   numero: number | string | null;
   montant_ttc_centimes: number | null;
   statut: string | null;
+  objet: string | null;
+  date_emission: string | null;
   irrecouvrable: number | null;
   encaisse_centimes: number | null;
 };
 
-/**
- * Factures du client et somme des encaissements déjà synchronisés. La base locale n'a ni date ni objet de
- * facture : ces deux champs restent nuls et l'écran n'affiche alors pas ces colonnes.
- */
+/** Factures du client et somme des encaissements déjà synchronisés. */
 export async function lireFacturesContact(contactId: string): Promise<FactureFiche[]> {
   const database = await getPowerSyncDatabase();
   const lignes = await database.getAll<FactureLue>(
     `SELECT f.id AS id, f.numero AS numero, f.montant_ttc_centimes AS montant_ttc_centimes, f.statut AS statut,
-            f.irrecouvrable AS irrecouvrable,
+            f.irrecouvrable AS irrecouvrable, f.objet AS objet, f.date_emission AS date_emission,
             COALESCE(SUM(e.montant_centimes), 0) AS encaisse_centimes
      FROM factures f
      LEFT JOIN facture_encaissements e ON e.facture_id = f.id
      WHERE f.contact_id = ?
-     GROUP BY f.id, f.numero, f.montant_ttc_centimes, f.statut, f.irrecouvrable`,
+     GROUP BY f.id, f.numero, f.montant_ttc_centimes, f.statut, f.irrecouvrable, f.objet, f.date_emission`,
     [contactId],
   );
   return lignes.map((ligne) => ({
     id: ligne.id,
     reference: ligne.numero === null || ligne.numero === "" ? null : String(ligne.numero),
-    dateIso: null,
-    objet: null,
+    dateIso: ligne.date_emission,
+    objet: ligne.objet?.trim() || null,
     ttcCentimes: ligne.montant_ttc_centimes ?? 0,
     encaisseCentimes: ligne.encaisse_centimes ?? 0,
     brouillon: ligne.statut !== "validee",

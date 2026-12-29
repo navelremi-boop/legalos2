@@ -62,9 +62,9 @@ type EcranFacturationProps = {
     reference?: string | null,
   ) => void;
   /** Galerie : jeu de démonstration Factures, pas d'appel API. */
-  lignes?: LigneFactureDemo[];
+  lignesFixes?: LigneFactureDemo[];
   /** Galerie : lignes « À facturer » figées. */
-  aFacturerDemo?: readonly LigneAFacturer[];
+  aFacturerFixes?: readonly LigneAFacturer[];
   /** Onglet montré à l'ouverture ; sans lui, le tableau de bord. */
   ongletInitial?: OngletFacturation;
 };
@@ -82,8 +82,8 @@ export function EcranFacturation({
   onSaisirTemps,
   instanceUrl,
   onOuvrirDossierDiligences,
-  lignes,
-  aFacturerDemo,
+  lignesFixes,
+  aFacturerFixes,
   ongletInitial = "tableau",
 }: EcranFacturationProps) {
   const [onglet, setOnglet] = useState<OngletFacturation>(ongletInitial);
@@ -102,7 +102,7 @@ export function EcranFacturation({
   const [periodeCle, setPeriodeCle] = useState<"courant" | "precedent">("courant");
   const [rentabiliteVue, setRentabiliteVue] = useState<"dos" | "cli">("dos");
   const [tableau, setTableau] = useState<LectureTableauDeBord | null>(null);
-  const demo = lignes !== undefined;
+  const demo = lignesFixes !== undefined;
 
   const jour = aujourdhuiParis();
   const periode = useMemo(
@@ -144,7 +144,7 @@ export function EcranFacturation({
     };
   }, [demo, recharger]);
 
-  const lignesAFacturer = aFacturerDemo ?? aFacturer;
+  const lignesAFacturer = aFacturerFixes ?? aFacturer;
   const factureChoisie = useMemo(
     () => factures.find((f) => f.id === factureId) ?? null,
     [factures, factureId],
@@ -161,14 +161,14 @@ export function EcranFacturation({
 
   const sousTitre = useMemo(() => {
     if (demo) {
-      return lignes.length === 0
+      return lignesFixes.length === 0
         ? "Aucune facture pour l'instant"
-        : `${String(lignes.length)} pièces de facturation`;
+        : `${String(lignesFixes.length)} pièces de facturation`;
     }
     const aEncaisser = factures.filter((f) => resteDuCentimes(f) > 0).length;
     const brouillons = factures.filter((f) => libelleStatutFacture(f) === "Brouillon").length;
     return `${String(aEncaisser)} factures à encaisser, ${String(brouillons)} brouillons, ${String(lignesAFacturer.length)} dossiers à facturer`;
-  }, [demo, lignes, factures, lignesAFacturer.length]);
+  }, [demo, lignesFixes, factures, lignesAFacturer.length]);
 
   const encours = useMemo(
     () =>
@@ -307,7 +307,7 @@ export function EcranFacturation({
               const compteur =
                 entree.id === "factures"
                   ? demo
-                    ? lignes.length
+                    ? lignesFixes.length
                     : factures.length
                   : entree.id === "a-facturer"
                     ? lignesAFacturer.length
@@ -509,7 +509,7 @@ export function EcranFacturation({
               data-testid="facturation-panel-factures"
             >
               {demo ? (
-                <ListeFacturesDemo lignes={lignes} />
+                <ListeFacturesDemo lignes={lignesFixes} />
               ) : (
                 <>
                   <div className="facturation-liste-col">

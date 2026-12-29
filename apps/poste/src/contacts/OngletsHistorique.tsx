@@ -26,8 +26,8 @@ type HistoriqueFicheProps = {
   factures: readonly FactureFiche[];
   mails: readonly MailFiche[];
   notes: readonly NoteFiche[];
-  /** Année en cours, injectable pour la date des mails. */
-  anneeCourante?: number;
+  /** Année en cours figée pour la galerie (dates des mails) ; sinon l'horloge. */
+  anneeCouranteFixe?: number;
 };
 
 const VIDE_FACTURES = "Aucune facture.";
@@ -48,7 +48,7 @@ export function HistoriqueFiche({
   factures,
   mails,
   notes,
-  anneeCourante = anneeCouranteParis(),
+  anneeCouranteFixe,
 }: HistoriqueFicheProps) {
   if (onglet === "dossiers") {
     const lignes = lignesDossiers(dossiers);
@@ -123,7 +123,7 @@ export function HistoriqueFiche({
     return (
       <div data-testid="contacts-mails">
         <ul className="contacts-mails">
-          {lignesMails(mails, anneeCourante).map((mail) => (
+          {lignesMails(mails, anneeCouranteFixe ?? anneeCouranteParis()).map((mail) => (
             <li key={mail.id} className="contacts-mail" data-testid="contacts-mail">
               <span>
                 <b>{fr(mail.objet)}</b>

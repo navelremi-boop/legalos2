@@ -23,7 +23,8 @@ export function jourCivilParis(instant: string | null | undefined): string | nul
 export type RegistreFiche = {
   sourceImport?: string | null;
   importeLe?: string | null;
-  sourceCapital?: string | null;
+  /** Pièce d'après laquelle le capital a été saisi (`sourceDuCapital`). */
+  sourceCapital: string | null;
 };
 
 /**
@@ -42,14 +43,6 @@ export function ligneSourceFiche(fiche: RegistreFiche): string | null {
   const capital = fiche.sourceCapital?.trim() ?? "";
   if (capital !== "") phrases.push(`Capital saisi d'après ${capital}.`);
   return phrases.length === 0 ? null : phrases.join(" ");
-}
-
-/** Valeur de « Immatriculée le » : « 4 avril 2019 », ou null quand la date n'est pas connue. */
-export function dateImmatriculation(iso: string | null | undefined): string | null {
-  const jour = jourCivilParis(iso);
-  if (jour === null) return null;
-  const date = formatDateActe(jour);
-  return date === "" ? null : date;
 }
 
 /** Greffe en lecture : « Lyon » pour « RCS de Lyon » ; la saisie reste intacte dans le champ d'édition. */

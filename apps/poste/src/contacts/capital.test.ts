@@ -9,6 +9,7 @@ import {
   mouvementsCapital,
   participationEnVigueur,
   repartir,
+  sourceDuCapital,
   valeurNominaleCentimes,
   votePourParticipation,
   type EtatCapital,
@@ -72,6 +73,18 @@ describe("capital — valeur nominale et dates", () => {
     assert.equal(etatADate(etats, "2024-06-01")?.id, "actuel");
     assert.equal(etatADate(etats, "2026-12-03")?.id, "actuel");
     assert.equal(etatADate(etats, "2019-01-01"), null);
+  });
+
+  it("source du capital affiché : l'état en vigueur de la société, au même montant", () => {
+    const etats = [
+      etat({ id: "ancien", dateEffet: "2020-01-01", source: "les statuts" }),
+      etat({ id: "actuel", dateEffet: "2024-06-01", montantCentimes: 200_000_00, source: "le procès-verbal du 1er juin 2024" }),
+      etat({ id: "autre", societeId: "autre", dateEffet: "2025-01-01", source: "autre société" }),
+    ];
+    assert.equal(sourceDuCapital(etats, "soc", 200_000_00, "2026-12-29"), "le procès-verbal du 1er juin 2024");
+    assert.equal(sourceDuCapital(etats, "soc", 100_000_00, "2023-01-01"), "les statuts");
+    assert.equal(sourceDuCapital(etats, "soc", 250_000_00, "2026-12-29"), null, "capital modifié depuis sur la fiche");
+    assert.equal(sourceDuCapital([], "soc", null, "2026-12-29"), null);
   });
 
   it("participation en vigueur", () => {

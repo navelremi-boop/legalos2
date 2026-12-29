@@ -24,7 +24,8 @@ export type DocumentClasseur = {
   taille: number | null;
   modifie_le: string | null;
   auteur_id: string | null;
-  versions_count: number;
+  /** Deux versions issues de la même : modifications concurrentes, toutes deux conservées. */
+  divergent: boolean;
 };
 
 export type VersionDocumentClasseur = {

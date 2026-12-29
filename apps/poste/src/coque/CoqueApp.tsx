@@ -125,6 +125,7 @@ export function CoqueApp({
   const [navigateurHorsLigne, setNavigateurHorsLigne] = useState(!navigator.onLine);
   const [instanceHorsLigne, setInstanceHorsLigne] = useState(false);
   const [initiales] = useState<string | null>(initialesDuCompte);
+  const [dossierChrono, setDossierChrono] = useState<{ id: string; chemise: string } | null>(null);
 
   /** Seul changement d'écran de la coque. */
   const aller = useCallback((destination: NavId, demande: Partial<Demandes> = {}) => {
@@ -393,6 +394,23 @@ export function CoqueApp({
     };
   }, []);
 
+  const dossierChronoId = chrono.dossierId;
+  useEffect(() => {
+    let stop = false;
+    void getPowerSyncDatabase()
+      .then((database) =>
+        database.getAll<{ id: string; chemise: string }>("SELECT id, chemise FROM dossiers WHERE id = ?", [dossierChronoId]),
+      )
+      .then(([lu]) => {
+        if (!stop) setDossierChrono(lu ?? null);
+      })
+      // Sans la chemise, la pastille garde sa couleur neutre.
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, [dossierChronoId]);
+
   const interruption = chrono.interruptions[0];
   const horsLigne = navigateurHorsLigne || instanceHorsLigne;
 
@@ -636,6 +654,9 @@ export function CoqueApp({
               ? fr("Aucun chronomètre en cours")
               : fr(libellePhaseChrono(chrono.phase))
           }
+          chronoChemise={
+            chrono.phase !== "arrete" && dossierChrono?.id === dossierChronoId ? dossierChrono.chemise : undefined
+          }
           onChrono={saisirTemps}
           onPalette={() => {
             setPanneau("palette");
@@ -695,8 +716,8 @@ export function CoqueApp({
               </button>
               {panneau === "dossier-form" ? (
                 <FormulaireDossier
-                  onCree={({ id, nom, chemise, reference }) => {
-                    ouvrirDossier(id, nom, chemise, reference);
+                  onCree={({ id, nom, chemise }) => {
+                    ouvrirDossier(id, nom, chemise);
                   }}
                 />
               ) : null}

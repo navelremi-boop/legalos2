@@ -9,11 +9,6 @@ export type BadgeDefinitifLibelle = "Communiquées" | "Validée" | "Encaissée" 
 
 export type ChronoFiltre = "tout" | "mails" | "pieces" | "factures";
 
-export type PieceJointeApercu = {
-  extension: string;
-  nom: string;
-};
-
 export type ChiffreFacture = {
   libelle: string;
   valeur: string;
@@ -23,8 +18,6 @@ export type EncartApercu = {
   variante: "classement" | "definitif" | "agenda" | "note";
   titre: string;
   detail: string;
-  /** Bouton « Changer » (classement mail). */
-  actionChanger?: boolean;
 };
 
 export type ApercuChrono = {
@@ -34,8 +27,8 @@ export type ApercuChrono = {
   quand: string;
   titre: string;
   corps?: string[];
-  piecesJointes?: PieceJointeApercu[];
-  piecesJointesPlus?: string;
+  /** Noms de fichier. */
+  piecesJointes?: string[];
   chiffres?: ChiffreFacture[];
   /** Part encaissée 0–1 (facture). */
   progres?: number;
@@ -48,7 +41,7 @@ export type ChronoItem = {
   periode: ChronoPeriode;
   titre: string;
   metadonnees: string;
-  /** Heure affichée à droite, absente si un badge définitif est présent. */
+  /** Heure ou date affichée à droite, absente si un badge définitif est présent. */
   heure?: string;
   badge?: BadgeDefinitifLibelle;
   apercu: ApercuChrono;

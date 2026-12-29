@@ -10,7 +10,7 @@
     "tauri": "node tauri-cli.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "lint:ci": "eslint . --max-warnings 0",
+    "lint:ci": "eslint . --max-warnings 0 && node ../../tests/recette/champs-galerie.mjs && node ../../tests/recette/commandes-mortes.mjs && node ../../tests/recette/sans-clic-simule.mjs",
     "gen:api": "openapi-typescript ../../crates/api/openapi.json -o src/api/schema.d.ts",
     "gen:api:verifier": "node ../../tests/recette/types-api-a-jour.mjs"
   },

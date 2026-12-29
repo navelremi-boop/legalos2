@@ -188,6 +188,9 @@ export type ChambreServiceSql = {
   revision: number | null;
 };
 
+/** Nom public d'un organisme avant son renommage par le référentiel. */
+export type AncienNom = { contactId: string; ancienNom: string; jusquAu: string };
+
 export type AnnuaireLocal = {
   contacts: ContactListe[];
   coordonnees: CoordonneeLue[];
@@ -202,9 +205,10 @@ export type AnnuaireLocal = {
     note: string | null;
     revision: number;
   }[];
+  anciensNoms: AncienNom[];
 };
 
-/** Annuaire lu dans la base locale : fiches, coordonnées et liens. */
+/** Annuaire lu dans la base locale : fiches, coordonnées, liens, chambres, services et anciens noms. */
 export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
   const database = await getPowerSyncDatabase();
   const rows = await database.getAll<LigneSql>(
@@ -228,12 +232,16 @@ export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
      JOIN contacts s ON s.id = l.contact_source_id
      JOIN contacts c ON c.id = l.contact_cible_id`,
   );
-  const [chambres, services] = await Promise.all([
+  const [chambres, services, anciensNoms] = await Promise.all([
     database.getAll<ChambreServiceSql>(
       "SELECT id, contact_id, nom, email, telephone, note, revision FROM contact_chambres",
     ),
     database.getAll<ChambreServiceSql>(
       "SELECT id, contact_id, nom, email, telephone, note, revision FROM contact_services",
+    ),
+    database.getAll<AncienNom>(
+      `SELECT contact_id AS contactId, ancien_nom AS ancienNom, jusqu_au AS jusquAu
+       FROM contact_noms_historiques ORDER BY jusqu_au DESC, ancien_nom`,
     ),
   ]);
   const contacts: ContactListe[] = [];
@@ -286,5 +294,6 @@ export async function lireAnnuaireLocal(): Promise<AnnuaireLocal> {
       ...chambres.map((l) => versChambre(l, "chambre")),
       ...services.map((l) => versChambre(l, "service")),
     ],
+    anciensNoms,
   };
 }

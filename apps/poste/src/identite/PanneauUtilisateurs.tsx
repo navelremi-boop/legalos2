@@ -9,7 +9,7 @@ type PanneauUtilisateursProps = {
   instanceUrl: string;
   horsLigne: boolean;
   /** Galerie : membres figés, aucune lecture ni écriture. */
-  demo?: readonly ProfilMembre[];
+  membresFixes?: readonly ProfilMembre[];
 };
 
 /**
@@ -17,14 +17,14 @@ type PanneauUtilisateursProps = {
  * ligne (`GET /utilisateurs`, `PATCH /utilisateurs/{id}/profil`) ; hors ligne, message et saisie désactivée.
  * La mise en page suit la liste « Collaborateurs et droits » de prototype-reglages.html.
  */
-export function PanneauUtilisateurs({ instanceUrl, horsLigne, demo }: PanneauUtilisateursProps) {
-  const [membres, setMembres] = useState<ProfilMembre[]>(demo === undefined ? [] : [...demo]);
-  const [chargement, setChargement] = useState(demo === undefined);
+export function PanneauUtilisateurs({ instanceUrl, horsLigne, membresFixes }: PanneauUtilisateursProps) {
+  const [membres, setMembres] = useState<ProfilMembre[]>(membresFixes === undefined ? [] : [...membresFixes]);
+  const [chargement, setChargement] = useState(membresFixes === undefined);
   const [erreur, setErreur] = useState("");
   const [enEdition, setEnEdition] = useState<string | null>(null);
 
   useEffect(() => {
-    if (demo !== undefined || horsLigne) return;
+    if (membresFixes !== undefined || horsLigne) return;
     let stop = false;
     void listerUtilisateurs(instanceUrl).then((resultat) => {
       if (stop) return;
@@ -39,9 +39,9 @@ export function PanneauUtilisateurs({ instanceUrl, horsLigne, demo }: PanneauUti
     return () => {
       stop = true;
     };
-  }, [instanceUrl, horsLigne, demo]);
+  }, [instanceUrl, horsLigne, membresFixes]);
 
-  const hors = horsLigne && demo === undefined;
+  const hors = horsLigne && membresFixes === undefined;
   return (
     <div data-testid="reglages-utilisateurs">
       <h2 className="feuille-titre mb-1">{fr("Utilisateurs")}</h2>
@@ -105,7 +105,7 @@ export function PanneauUtilisateurs({ instanceUrl, horsLigne, demo }: PanneauUti
                     horsLigne={hors}
                     prefixe="utilisateur"
                     onEnregistrer={(saisie) =>
-                      demo === undefined
+                      membresFixes === undefined
                         ? enregistrerProfil(instanceUrl, membre, saisie, false)
                         : Promise.resolve({ ok: true as const, profil: membre })
                     }

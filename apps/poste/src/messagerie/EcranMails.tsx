@@ -64,7 +64,7 @@ import { PanneauListe, type EtatRechercheServeur } from "@/messagerie/PanneauLis
 import { dateDuMail, filtrerMails, groupesParJour, listePieces, trierParDate, type FiltreListe } from "@/messagerie/listeMails";
 import { RailMails, type VueMails } from "@/messagerie/RailMails";
 import { analyserCorrespondant } from "@/messagerie/expediteurs";
-import { libelleReleve } from "@/messagerie/releve";
+import { libelleReleve, releveDesBoites } from "@/messagerie/releve";
 import { rechercherMailsHorsLigne, type ResultatRechercheMail } from "@/messagerie/rechercheMails";
 import {
   ErreurReponseInvitation,
@@ -85,15 +85,13 @@ export type OuvertureMails = { genre: "mail"; messageId: string } | { genre: "re
 
 type EcranMailsProps = {
   instanceUrl: string;
-  /** Prévenu quand une rédaction s'ouvre (nouveau mail, réponse, réponse à tous, transfert) ; l'écran ouvre la rédaction lui-même. */
-  onComposer?: (demande: DemandeComposition) => void;
   onSaisirTemps: () => void;
   /** Ouvre le dossier où le mail est classé. */
   onOuvrirDossier: (id: string, nom: string, chemise: string, reference?: string | null) => void;
   /** Ce qu'un autre écran demande de montrer ; `null` : la boîte. Traité une fois par demande. */
   ouverture?: OuvertureMails | null;
   /** Galerie seulement : pas d'appel PowerSync. */
-  demonstration?: DemonstrationMails;
+  jeuFixe?: DemonstrationMails;
 };
 
 const DONNEES_VIDES: DonneesMails = { comptes: [], mails: [], dossiers: [], invitations: [], brouillons: [] };
@@ -144,17 +142,17 @@ function titreDeLaVue(vue: VueMails, rail: readonly BoiteRail[]): string {
  */
 export function EcranMails({
   instanceUrl,
-  onComposer,
   onSaisirTemps,
   onOuvrirDossier,
   ouverture = null,
-  demonstration,
+  jeuFixe,
 }: EcranMailsProps) {
   const [donneesSync, setDonneesSync] = useState<DonneesMails>(DONNEES_VIDES);
   /** Base locale lue une première fois : une rédaction demandée peut s'ouvrir, avec la référence de son dossier. */
   const [baseLue, setBaseLue] = useState(false);
   /** Identifiants refusés, lus sur `GET /messagerie/sante` : ça ne descend pas par la synchronisation. */
   const [comptesRefuses, setComptesRefuses] = useState<ReadonlySet<string>>(() => new Set());
+  const [derniereReleve, setDerniereReleve] = useState<string | null>(null);
   const [fileSync, setFileSync] = useState<LigneEnvoi[]>([]);
   const [maintenantSync, setMaintenantSync] = useState(() => new Date());
   const [vueChoisie, setVueChoisie] = useState<VueMails | null>(null);
@@ -167,7 +165,7 @@ export function EcranMails({
   /** Dossiers IMAP lus sur le serveur, par compte : la liste de « Déplacer ». Absent : les dossiers connus du poste. */
   const [dossiersImapServeur, setDossiersImapServeur] = useState<Record<string, DossierImap[]>>({});
   const dossiersImapDemandes = useRef<Set<string>>(new Set());
-  const [selection, setSelection] = useState<string | null>(demonstration?.selectionInitiale ?? null);
+  const [selection, setSelection] = useState<string | null>(jeuFixe?.selectionInitiale ?? null);
   const [corpsLus, setCorpsLus] = useState<Record<string, string>>({});
   const [classesLocal, setClassesLocal] = useState<Record<string, string>>({});
   const [erreurClassement, setErreurClassement] = useState<{ id: string; message: string } | null>(null);
@@ -182,18 +180,18 @@ export function EcranMails({
   const [tempsEnCours, setTempsEnCours] = useState(false);
   const [erreurTemps, setErreurTemps] = useState<{ id: string; message: string } | null>(null);
 
-  const enDemo = demonstration !== undefined;
-  const donnees: DonneesMails = demonstration
+  const enDemo = jeuFixe !== undefined;
+  const donnees: DonneesMails = jeuFixe
     ? {
-        comptes: demonstration.comptes,
-        mails: demonstration.mails,
-        dossiers: demonstration.dossiers,
-        invitations: demonstration.invitations ?? [],
-        brouillons: demonstration.brouillons ?? [],
+        comptes: jeuFixe.comptes,
+        mails: jeuFixe.mails,
+        dossiers: jeuFixe.dossiers,
+        invitations: jeuFixe.invitations,
+        brouillons: [],
       }
     : donneesSync;
-  const file = demonstration ? (demonstration.file ?? []) : fileSync;
-  const maintenantDemo = demonstration?.maintenant;
+  const file = jeuFixe?.file ?? fileSync;
+  const maintenantDemo = jeuFixe?.maintenant;
   const maintenant = useMemo(
     () => (maintenantDemo === undefined ? maintenantSync : new Date(maintenantDemo)),
     [maintenantDemo, maintenantSync],
@@ -234,6 +232,7 @@ export function EcranMails({
     const charger = () => {
       void lireSanteMessagerie(instanceUrl).then((resultat) => {
         if (annule || !resultat.ok) return;
+        setDerniereReleve(releveDesBoites(resultat.valeur.comptes));
         setComptesRefuses(
           new Set(
             resultat.valeur.comptes
@@ -410,7 +409,7 @@ export function EcranMails({
       });
   }, [choisiId, choisiEstBrouillon, enDemo, instanceUrl]);
 
-  const corps = choisi === null ? undefined : enDemo ? (demonstration.corps?.[choisi.id] ?? "") : corpsLus[choisi.id];
+  const corps = choisi === null ? undefined : enDemo ? (jeuFixe.corps[choisi.id] ?? "") : corpsLus[choisi.id];
 
   const adressesPropres = useMemo(
     () => donnees.comptes.filter((compte) => compte.type_compte === "nominatif").map((compte) => compte.adresse),
@@ -494,7 +493,7 @@ export function EcranMails({
   /** Texte d'un message pour la citation : celui déjà lu, sinon la base locale, sinon le serveur. */
   const texteDuMessage = useCallback(
     async (mail: MailLocal): Promise<string> => {
-      if (enDemo) return demonstration.corps?.[mail.id] ?? mail.debut_texte ?? "";
+      if (enDemo) return jeuFixe.corps[mail.id] ?? mail.debut_texte ?? "";
       const dejaLu = corpsLus[mail.id];
       if (dejaLu !== undefined && dejaLu.trim() !== "") return dejaLu;
       try {
@@ -507,7 +506,7 @@ export function EcranMails({
       const distant = await lireCorpsMessage(instanceUrl, mail.id);
       return distant.trim() !== "" ? distant : (mail.debut_texte ?? "");
     },
-    [corpsLus, demonstration, enDemo, instanceUrl],
+    [corpsLus, jeuFixe, enDemo, instanceUrl],
   );
 
   const demarrerComposition = useCallback(
@@ -609,9 +608,8 @@ export function EcranMails({
   const composer = useCallback(
     (demande: DemandeComposition) => {
       void demarrerComposition(demande);
-      onComposer?.(demande);
     },
-    [demarrerComposition, onComposer],
+    [demarrerComposition],
   );
 
   const choisirMail = useCallback(
@@ -711,11 +709,11 @@ export function EcranMails({
     });
   }
 
-  const releve = libelleReleve(demonstration?.derniereReleve, maintenant);
+  const releve = libelleReleve(jeuFixe?.derniereReleve ?? derniereReleve, maintenant);
 
   return (
     <div
-      className="fond-neutre relative flex h-full max-h-[calc(100vh-58px)] min-h-0 flex-col overflow-hidden ecran ecran--large"
+      className="fond-neutre relative flex h-full min-h-0 flex-col overflow-hidden ecran ecran--large ecran--borne"
       data-testid="ecran-mails"
       data-fond="neutre"
     >

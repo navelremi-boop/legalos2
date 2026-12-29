@@ -9,7 +9,8 @@ import {
   separerDestinataires,
 } from "./expediteurs.ts";
 import { presenterEnvoi } from "./fileEnvoi.ts";
-import { libelleReleve } from "./releve.ts";
+import { lireSante } from "./formesSanteMessagerie.ts";
+import { libelleReleve, releveDesBoites } from "./releve.ts";
 
 describe("réponse à une invitation : message d'erreur en français", () => {
   it("route absente (404, 405, 501 sans message) : message dédié, en français", () => {
@@ -103,6 +104,22 @@ describe("file d'envoi : présentation des états", () => {
 });
 
 describe("témoin de relève", () => {
+  const boites = (...lignes: [type: string, releve: string | null][]) =>
+    lireSante({
+      comptes: lignes.map(([type, releve], i) => ({ compte_id: String(i), type_compte: type, derniere_releve_le: releve })),
+    }).comptes;
+  it("retient la relève la plus ancienne, sans la boîte relevée à la demande", () => {
+    assert.equal(
+      releveDesBoites(
+        boites(["nominatif", "2026-10-09T09:59:00Z"], ["partage", "2026-10-09T09:30:00Z"], ["classement", "2026-10-01T09:00:00Z"]),
+      ),
+      "2026-10-09T09:30:00Z",
+    );
+  });
+  it("ne dit rien si une boîte n'a jamais été relevée, ou s'il n'y en a pas", () => {
+    assert.equal(releveDesBoites(boites(["nominatif", "2026-10-09T09:59:00Z"], ["partage", null])), null);
+    assert.equal(releveDesBoites(boites(["classement", "2026-10-01T09:00:00Z"])), null);
+  });
   const maintenant = new Date("2026-10-09T10:00:00Z");
   it("n'affiche rien sans date de relève", () => {
     assert.equal(libelleReleve(null, maintenant), null);

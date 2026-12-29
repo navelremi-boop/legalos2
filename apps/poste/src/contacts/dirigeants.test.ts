@@ -39,6 +39,11 @@ describe("dirigeants du registre", () => {
     assert.equal(sansMois.length, 0);
   });
 
+  it("ne propose pas une fiche archivée ou absorbée par une fusion", () => {
+    const trouves = fichesDuDirigeant(CAMILLE, [personne({}), personne({ id: "absorbee", archivee: true })]);
+    assert.deepEqual(trouves.map((fiche) => fiche.id), ["anne"]);
+  });
+
   it("rapproche une personne morale par le SIREN", () => {
     const holding = personne({
       id: "holding",

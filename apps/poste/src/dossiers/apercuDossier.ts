@@ -1,5 +1,5 @@
 import { estLu } from "@/messagerie/classement";
-import { formatMontant } from "@/lib/format";
+import { formatDuree, formatMontant } from "@/lib/format";
 
 export type EtatEtape = "fait" | "cours" | "futur";
 
@@ -49,18 +49,25 @@ export function derniersElements(
   return [...elements].sort((a, b) => b.quand.localeCompare(a.quand) || a.id.localeCompare(b.id)).slice(0, limite);
 }
 
-export function resumeFacturation(
-  nonFacture: { minutes: number } | undefined,
-  factureCentimes: number,
-): { nonFactureMinutes: number; factureCentimes: number; encaiseCentimes: number | null } {
-  // Aucun règlement n'est synchronisé sur le poste : un montant inconnu n'est pas un zéro.
-  return { nonFactureMinutes: nonFacture?.minutes ?? 0, factureCentimes, encaiseCentimes: null };
+/** Facturation d'un dossier : temps non facturé, facturé HT (avoirs déduits) et encaissé TTC des factures validées. */
+export type ResumeFacturation = { nonFactureMinutes: number; factureCentimes: number; encaisseCentimes: number };
+
+/** Encaissements des factures validées, par dossier. */
+export function encaisseParDossier(
+  factures: readonly { dossierId: string | null; statut: string; encaisseCentimes: number }[],
+): Map<string, number> {
+  const totaux = new Map<string, number>();
+  for (const { dossierId, statut, encaisseCentimes } of factures) {
+    if (!dossierId || statut !== "validee") continue;
+    totaux.set(dossierId, (totaux.get(dossierId) ?? 0) + encaisseCentimes);
+  }
+  return totaux;
 }
 
-/** Un montant inconnu ne s'affiche jamais comme zéro. */
-export function texteEncaisses(centimes: number | null | undefined): string {
-  if (centimes === null || centimes === undefined) return "encaissés non disponibles";
-  return `${formatMontant(centimes)} encaissés`;
+/** `undefined` : le dossier n'a ni temps ni facture. */
+export function texteFacturation(resume: ResumeFacturation | undefined): string {
+  const { nonFactureMinutes = 0, factureCentimes = 0, encaisseCentimes = 0 } = resume ?? {};
+  return `${formatDuree(nonFactureMinutes * 60)} non facturées, ${formatMontant(factureCentimes)} facturés HT, ${formatMontant(encaisseCentimes)} encaissés TTC`;
 }
 
 /** Client et adversaire, mêmes rôles que la fiche du dossier ouvert. */

@@ -45,7 +45,7 @@ function doc(
     taille: 100,
     modifie_le: "2026-01-02T00:00:00Z",
     auteur_id: null,
-    versions_count: 1,
+    divergent: false,
     ...partial,
   };
 }

@@ -1,3 +1,4 @@
+import type { CapitalLocal } from "@/contacts/lireCapital";
 import { champsFicheVides, libelleCapital, libelleListeContact, type ContactListe } from "@/contacts/listeContacts";
 import type { LienAffiche } from "@/contacts/liensContacts";
 import type { DossierFiche, FactureFiche, MailFiche, NoteFiche } from "@/contacts/historiqueFiche";
@@ -59,6 +60,27 @@ function societeDemo(fiche: FichePersonneDemo & { capitalEuros: number | null })
   };
 }
 
+/** État du capital de Ferrand Métal : la fiche en cite la source. */
+export const CAPITAL_GALERIE: CapitalLocal = {
+  etats: [
+    {
+      id: "capital-ferrand",
+      societeId: "ferrand",
+      dateEffet: "2025-03-12",
+      montantCentimes: 5_000_000,
+      monnaie: "EUR",
+      capitalVariable: false,
+      natureTitres: "actions",
+      regimeVote: "legal",
+      regimeVoteTexte: null,
+      source: "le procès-verbal du 12 mars 2025",
+      categories: [{ id: "Actions ordinaires", libelle: "Actions ordinaires", nombreTitres: 5_000, voixParTitre: 1 }],
+    },
+  ],
+  groupes: [],
+  participations: [],
+};
+
 /** Jeu fictif de la maquette `prototype-contacts.html` (famille Ferrand et dossier 2026-031). */
 export const CONTACTS_DEMO: ContactListe[] = [
   societeDemo({
@@ -71,10 +93,8 @@ export const CONTACTS_DEMO: ContactListe[] = [
     greffe: "RCS de Lyon",
     activite: "Métallurgie, fabrication de structures métalliques",
     adresseSiege: "14 rue de la Forge, 69007 Lyon",
-    immatriculeLe: "2019-04-04",
     sourceImport: "recherche-entreprises",
     importeLe: "2026-10-02T09:00:00Z",
-    sourceCapital: "le procès-verbal du 12 mars 2025",
   }),
   societeDemo({
     id: "ferrand-doublon",
@@ -126,7 +146,6 @@ export const CONTACTS_DEMO: ContactListe[] = [
     greffe: "RCS de Lyon",
     activite: "Activités des sociétés holding",
     adresseSiege: "8 chemin des Vignes, 69290 Craponne",
-    immatriculeLe: "2025-01-18",
     sourceImport: "recherche-entreprises",
     importeLe: "2026-10-02T09:00:00Z",
   }),
@@ -140,7 +159,6 @@ export const CONTACTS_DEMO: ContactListe[] = [
     greffe: "RCS de Lyon",
     activite: "Transports routiers de fret",
     adresseSiege: "5 avenue de l'Industrie, 69800 Saint-Priest",
-    immatriculeLe: "2021-09-02",
     sourceImport: "recherche-entreprises",
     importeLe: "2026-10-02T09:00:00Z",
   }),

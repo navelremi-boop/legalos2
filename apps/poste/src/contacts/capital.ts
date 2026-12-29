@@ -97,6 +97,20 @@ export function etatADate(etats: readonly EtatCapital[], aDate: string): EtatCap
   return candidats[0] ?? null;
 }
 
+/**
+ * Pièce d'après laquelle le capital affiché a été saisi : celle de l'état en vigueur, s'il porte ce montant. Un capital
+ * modifié depuis sur la fiche n'a plus de source connue.
+ */
+export function sourceDuCapital(
+  etats: readonly EtatCapital[],
+  societeId: string,
+  montantCentimes: number | null,
+  aDate: string,
+): string | null {
+  const etat = etatADate(etats.filter((e) => e.societeId === societeId), aDate);
+  return etat?.montantCentimes === montantCentimes ? (etat.source ?? null) : null;
+}
+
 export function totalTitresCategories(categories: readonly CategorieTitres[]): number {
   return categories.reduce((s, c) => s + c.nombreTitres, 0);
 }

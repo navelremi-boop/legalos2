@@ -39,7 +39,7 @@ type JourneeProps = {
   /** `null` : aujourd'hui ; sinon la fiche d'un élément, ou la liste des échéances. */
   onOuvrirAgenda: (ouverture: OuvertureAgenda | null) => void;
   /** Jeu figé (galerie, tests). Sans cela, les quatre sections viennent de la base locale. */
-  donnees?: DonneesJournee;
+  donneesFixes?: DonneesJournee;
   instanceUrl?: string;
 };
 
@@ -76,61 +76,45 @@ function Section({
   lignes,
   vide,
   lien,
-  onLien,
-  onClasser,
-  onSaisir,
-  dossiersChoix,
-  choixOuvert,
-  onAutre,
-  onAnnulerChoix,
-  onBasculerTache,
+  taches,
+  actions,
   onOuvrirElement,
   annonce,
   echec,
-  autres = 0,
-  onAutres,
+  autres,
 }: {
   id: string;
   titre: string;
   lignes: LigneJournee[];
   vide: string;
-  lien?: string;
-  onLien?: () => void;
-  onClasser?: (messageId: string, dossierId: string) => void;
-  onSaisir?: () => void;
-  dossiersChoix?: readonly { id: string; nom: string }[];
-  choixOuvert?: string | null;
-  onAutre?: (id: string) => void;
-  onAnnulerChoix?: () => void;
-  onBasculerTache?: (id: string, faite: boolean) => void;
+  lien: { texte: string; onOuvrir: () => void };
+  /** Tâches à cocher, sous les autres lignes. */
+  taches?: { lignes: LigneJournee[]; onBasculer: (id: string, faite: boolean) => void };
+  /** Boutons au bout d'une ligne. */
+  actions?: (ligne: LigneJournee) => ReactNode;
   onOuvrirElement?: (id: string, jour: string) => void;
   annonce?: ReactNode;
   /** La lecture a échoué : dit à la place de « rien ». */
   echec?: { texte: string; onReessayer: () => void };
   /** Lignes qui ne sont pas affichées. */
-  autres?: number;
-  onAutres?: () => void;
+  autres?: { nombre: number; onOuvrir: () => void };
 }) {
-  const evenements = lignes.filter((ligne) => !ligne.tache);
-  const taches = lignes.filter((ligne) => ligne.tache);
   return (
     <section data-testid={`section-${id}`}>
       <h2 className="journee-section__titre">
         <span>{fr(titre)}</span>
-        {lien !== undefined ? (
-          <button type="button" className="lien-action ml-auto" onClick={onLien}>
-            {fr(lien)}
-          </button>
-        ) : null}
+        <button type="button" className="lien-action ml-auto" onClick={lien.onOuvrir}>
+          {fr(lien.texte)}
+        </button>
       </h2>
       {annonce}
       {echec ? (
         <LectureEnEchec texte={echec.texte} onReessayer={echec.onReessayer} />
-      ) : lignes.length === 0 ? (
+      ) : lignes.length === 0 && !taches?.lignes.length ? (
         <p className="etat-vide">{fr(vide)}</p>
       ) : (
         <ul className="flex flex-col gap-1">
-          {evenements.map((ligne) => (
+          {lignes.map((ligne) => (
             <li
               key={ligne.id}
               className={`ligne-journee${ligne.urgent ? " ligne-journee--urgent" : ""}`}
@@ -162,81 +146,18 @@ function Section({
                   </p>
                 ) : null}
               </CorpsLigne>
-              {ligne.classer ? (
-                <button
-                  type="button"
-                  className="bouton bouton--prim bouton--petit"
-                  data-testid="journee-classer"
-                  onClick={() => {
-                    onClasser?.(ligne.classer?.messageId ?? "", ligne.classer?.dossierId ?? "");
-                  }}
-                >
-                  {fr("Classer")}
-                </button>
-              ) : null}
-              {ligne.classer && choixOuvert === ligne.id ? (
-                <form
-                  className="journee-classement"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const choisi = new FormData(event.currentTarget).get("dossier");
-                    if (typeof choisi === "string" && choisi !== "") {
-                      onClasser?.(ligne.classer?.messageId ?? "", choisi);
-                    }
-                    onAnnulerChoix?.();
-                  }}
-                >
-                  <ChoixClassement
-                    ligneId={ligne.id}
-                    initial={ligne.classer.dossierId}
-                    dossiers={dossiersChoix ?? []}
-                  />
-                  <button
-                    type="submit"
-                    className="bouton bouton--petit"
-                  >
-                    {fr("Classer")}
-                  </button>
-                  <button type="button" className="bouton bouton--discret bouton--petit" onClick={onAnnulerChoix}>
-                    {fr("Annuler")}
-                  </button>
-                </form>
-              ) : null}
-              {ligne.classer && choixOuvert !== ligne.id ? (
-                <button
-                  type="button"
-                  className="bouton bouton--petit"
-                  data-testid="journee-autre-dossier"
-                  onClick={() => {
-                    onAutre?.(ligne.id);
-                  }}
-                >
-                  {fr("Autre dossier")}
-                </button>
-              ) : null}
               {ligne.jours !== undefined ? (
                 <span className="shrink-0 whitespace-nowrap text-right font-bold" data-testid="journee-dans">
                   {fr(libelleEcart(ligne.jours))}
                 </span>
               ) : null}
-              {ligne.saisir ? (
-                <button
-                  type="button"
-                  className="bouton bouton--petit"
-                  data-testid="journee-saisir"
-                  onClick={() => {
-                    onSaisir?.();
-                  }}
-                >
-                  {fr(ligne.saisir.minutes > 0 ? `Saisir ${formatDuree(ligne.saisir.minutes * 60)}` : "Saisir")}
-                </button>
-              ) : null}
+              {actions?.(ligne)}
             </li>
           ))}
-          {taches.length > 0 ? (
+          {taches?.lignes.length ? (
             <li className="feuille-sous-titre mt-4 mb-1 list-none">{fr("À faire aujourd'hui")}</li>
           ) : null}
-          {taches.map((ligne) => {
+          {taches?.lignes.map((ligne) => {
             const faite = ligne.faite ?? false;
             return (
               <li key={ligne.id} className="ligne-journee">
@@ -249,7 +170,7 @@ function Section({
                   data-id={ligne.id}
                   className="case-tache"
                   onClick={() => {
-                    onBasculerTache?.(ligne.id, !faite);
+                    taches.onBasculer(ligne.id, !faite);
                   }}
                 >
                   {faite ? <IconCheck size={14} stroke={3} aria-hidden /> : null}
@@ -265,9 +186,9 @@ function Section({
           })}
         </ul>
       )}
-      {autres > 0 ? (
-        <button type="button" className="lien-action mt-1 ml-[10px]" data-testid="journee-autres" onClick={onAutres}>
-          {fr(libelleAutres(autres))}
+      {autres?.nombre ? (
+        <button type="button" className="lien-action mt-1 ml-[10px]" data-testid="journee-autres" onClick={autres.onOuvrir}>
+          {fr(libelleAutres(autres.nombre))}
         </button>
       ) : null}
     </section>
@@ -296,7 +217,7 @@ function CorpsLigne({
   const { id, jour } = ligne;
   if (jour === undefined || onOuvrir === undefined) {
     return (
-      <div className="min-w-0 flex-1">
+      <div className="ligne-journee__corps">
         <div className="truncate font-bold">{fr(ligne.titre)}</div>
         {children}
       </div>
@@ -316,6 +237,65 @@ function CorpsLigne({
       </div>
       {children}
     </button>
+  );
+}
+
+/** Classer un mail dans le dossier suggéré, ou dans un autre. */
+function ActionsClassement({
+  ligneId,
+  messageId,
+  suggestion,
+  dossiers,
+  choixOuvert,
+  onClasser,
+  onAutre,
+  onAnnuler,
+}: {
+  ligneId: string;
+  messageId: string;
+  suggestion: string;
+  dossiers: readonly { id: string; nom: string }[];
+  choixOuvert: boolean;
+  onClasser: (messageId: string, dossierId: string) => void;
+  onAutre: () => void;
+  onAnnuler: () => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="bouton bouton--prim bouton--petit"
+        data-testid="journee-classer"
+        onClick={() => {
+          onClasser(messageId, suggestion);
+        }}
+      >
+        {fr("Classer")}
+      </button>
+      {choixOuvert ? (
+        <form
+          className="journee-classement"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const choisi = new FormData(event.currentTarget).get("dossier");
+            if (typeof choisi === "string" && choisi !== "") onClasser(messageId, choisi);
+            onAnnuler();
+          }}
+        >
+          <ChoixClassement ligneId={ligneId} initial={suggestion} dossiers={dossiers} />
+          <button type="submit" className="bouton bouton--petit">
+            {fr("Classer")}
+          </button>
+          <button type="button" className="bouton bouton--discret bouton--petit" onClick={onAnnuler}>
+            {fr("Annuler")}
+          </button>
+        </form>
+      ) : (
+        <button type="button" className="bouton bouton--petit" data-testid="journee-autre-dossier" onClick={onAutre}>
+          {fr("Autre dossier")}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -427,10 +407,10 @@ export function Journee({
   onSaisirTemps,
   onOuvrirFacturation,
   onOuvrirAgenda,
-  donnees,
+  donneesFixes,
   instanceUrl,
 }: JourneeProps) {
-  const fixe = donnees ?? null;
+  const fixe = donneesFixes ?? null;
   const { lignes: agenda, relire: relireAgenda } = useAgenda({ fixes: fixe ? AGENDA_FIGE : undefined });
   const [reste, setReste] = useState<Reste | null>(null);
   const [tour, setTour] = useState(0);
@@ -484,6 +464,10 @@ export function Journee({
 
   function ouvrirElement(id: string, jour: string | null) {
     onOuvrirAgenda({ id, jour });
+  }
+
+  function ouvrirEcheances() {
+    onOuvrirAgenda("echeances");
   }
 
   useEffect(() => {
@@ -566,13 +550,15 @@ export function Journee({
           <Section
             id="audiences"
             titre="Aujourd'hui"
-            lignes={audiences}
+            lignes={audiences.filter((ligne) => !ligne.tache)}
             vide="Aucune audience ni rendez-vous aujourd'hui."
-            lien="Ouvrir l'agenda"
-            onLien={() => {
-              onOuvrirAgenda(null);
+            lien={{
+              texte: "Ouvrir l'agenda",
+              onOuvrir: () => {
+                onOuvrirAgenda(null);
+              },
             }}
-            onBasculerTache={basculerTache}
+            taches={{ lignes: audiences.filter((ligne) => ligne.tache), onBasculer: basculerTache }}
             onOuvrirElement={ouvrirElement}
             echec={agenda === null ? { texte: "Agenda non lu", onReessayer: relireAgenda } : undefined}
             annonce={<ErreurSection texte={erreurTache} />}
@@ -582,42 +568,51 @@ export function Journee({
             titre="Délais"
             lignes={delais}
             vide="Aucun délai à surveiller pour le moment."
-            lien="Voir tous les délais"
-            onLien={() => {
-              onOuvrirAgenda("echeances");
-            }}
+            lien={{ texte: "Voir tous les délais", onOuvrir: ouvrirEcheances }}
             onOuvrirElement={ouvrirElement}
             echec={agenda === null ? { texte: "Échéances non lues", onReessayer: relireAgenda } : undefined}
-            autres={autresDelais}
-            onAutres={() => {
-              onOuvrirAgenda("echeances");
-            }}
+            autres={{ nombre: autresDelais, onOuvrir: ouvrirEcheances }}
           />
           <Section
             id="mails"
             titre="Mails à classer"
             lignes={mails}
             vide="Aucun mail en attente de classement."
-            lien="Ouvrir les mails"
-            onLien={onOuvrirMails}
-            onClasser={classer}
+            lien={{ texte: "Ouvrir les mails", onOuvrir: onOuvrirMails }}
             annonce={<ErreurSection texte={erreurClassement} />}
             echec={!fige && reste?.mails === null ? { texte: "Mails à classer non lus", onReessayer: relireReste } : undefined}
-            dossiersChoix={dossiersChoix}
-            choixOuvert={choixOuvert}
-            onAutre={setChoixOuvert}
-            onAnnulerChoix={() => {
-              setChoixOuvert(null);
-            }}
+            actions={(ligne) =>
+              ligne.classer ? (
+                <ActionsClassement
+                  ligneId={ligne.id}
+                  messageId={ligne.classer.messageId}
+                  suggestion={ligne.classer.dossierId}
+                  dossiers={dossiersChoix}
+                  choixOuvert={choixOuvert === ligne.id}
+                  onClasser={classer}
+                  onAutre={() => {
+                    setChoixOuvert(ligne.id);
+                  }}
+                  onAnnuler={() => {
+                    setChoixOuvert(null);
+                  }}
+                />
+              ) : null
+            }
           />
           <Section
             id="temps"
             titre="Temps à saisir"
             lignes={temps}
             vide="Aucun temps en attente de saisie."
-            lien="Ouvrir le temps"
-            onLien={onSaisirTemps}
-            onSaisir={onSaisirTemps}
+            lien={{ texte: "Ouvrir le temps", onOuvrir: onSaisirTemps }}
+            actions={(ligne) =>
+              ligne.saisir ? (
+                <button type="button" className="bouton bouton--petit" data-testid="journee-saisir" onClick={onSaisirTemps}>
+                  {fr(ligne.saisir.minutes > 0 ? `Saisir ${formatDuree(ligne.saisir.minutes * 60)}` : "Saisir")}
+                </button>
+              ) : null
+            }
             echec={!fige && reste?.temps === null ? { texte: "Temps à saisir non lu", onReessayer: relireReste } : undefined}
             annonce={
               <p className="mb-2 flex flex-wrap items-baseline gap-3" data-testid="journee-non-facture">

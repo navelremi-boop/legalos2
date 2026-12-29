@@ -19,8 +19,9 @@ export type LigneJournee = {
   jour?: string;
 };
 
+/** Jeu figé de l'écran. */
 export type DonneesJournee = {
-  jourPage?: string;
+  jourPage: string;
   audiences: LigneJournee[];
   delais: LigneJournee[];
   /** Délais à surveiller qui ne sont pas affichés. */

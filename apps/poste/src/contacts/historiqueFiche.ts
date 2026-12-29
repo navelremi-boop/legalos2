@@ -12,8 +12,8 @@ export type DossierFiche = {
 };
 
 /**
- * Facture du contact client. `reference`, `dateIso` et `objet` sont nuls tant que la base locale ne les
- * porte pas : la table `factures` synchronisée n'a ni date, ni objet, et son numéro est un entier sans année.
+ * Facture du contact client. `reference` et `dateIso` (émission) sont nuls sur un brouillon, `objet` quand il n'a pas
+ * été saisi.
  */
 export type FactureFiche = {
   id: string;

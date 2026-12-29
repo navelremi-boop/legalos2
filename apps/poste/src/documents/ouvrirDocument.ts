@@ -95,16 +95,3 @@ export async function ouvrirDocument(documentId: string): Promise<string> {
   await ouvrirAvecLeSysteme(documentId, nom);
   return chemin;
 }
-
-export async function documentADivergence(documentId: string): Promise<boolean> {
-  const database = await getPowerSyncDatabase();
-  const rows = await database.getAll<{ parent_numero: number | null; n: number }>(
-    `SELECT parent_numero, COUNT(*) AS n
-     FROM document_versions
-     WHERE document_id = ? AND parent_numero IS NOT NULL
-     GROUP BY parent_numero
-     HAVING COUNT(*) > 1`,
-    [documentId],
-  );
-  return rows.length > 0;
-}

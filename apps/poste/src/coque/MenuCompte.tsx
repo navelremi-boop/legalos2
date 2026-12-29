@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ariaRaccourci, RACCOURCIS } from "@/coque/raccourcis";
+import { useFermetureMenu } from "@/coque/useFermetureMenu";
 import { IconUser } from "@tabler/icons-react";
 import { createPortal } from "react-dom";
 import { fr } from "@/lib/fr";
@@ -58,30 +59,8 @@ export function MenuCompte({
   useEffect(() => {
     if (!ouvert) return;
     listeRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
-    const surTouche = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        fermer(true);
-      }
-    };
-    const surClicExterieur = (event: MouseEvent) => {
-      const cible = event.target;
-      if (!(cible instanceof Node)) return;
-      if (listeRef.current?.contains(cible) || boutonRef.current?.contains(cible)) return;
-      fermer(false);
-    };
-    const surRedimensionnement = () => {
-      fermer(false);
-    };
-    document.addEventListener("keydown", surTouche, true);
-    document.addEventListener("mousedown", surClicExterieur, true);
-    window.addEventListener("resize", surRedimensionnement);
-    return () => {
-      document.removeEventListener("keydown", surTouche, true);
-      document.removeEventListener("mousedown", surClicExterieur, true);
-      window.removeEventListener("resize", surRedimensionnement);
-    };
-  }, [ouvert, fermer]);
+  }, [ouvert]);
+  useFermetureMenu(ouvert, fermer, boutonRef, listeRef);
 
   const entrees: Entree[] = [
     ...(onProfil !== undefined ? [{ testid: "menu-compte-profil", libelle: "Mon profil", action: onProfil }] : []),

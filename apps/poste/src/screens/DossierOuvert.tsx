@@ -58,6 +58,9 @@ type ConflitLocal = {
   valeur_appliquee: string | null;
 };
 
+/** Intercalaires encore sans vue, jusqu'à leur consigne d'écran. */
+const INTERCALAIRES_VIDES = { procedure: "Procédure", mails: "Mails", factures: "Factures" };
+
 /** Intercalaire demandé par une commande (« Facturer », « À facturer »). Chaque demande est un objet neuf, traité une fois. */
 export type OuvertureDossier = { intercalaire: IntercalaireId; preparerFacture: boolean };
 
@@ -72,13 +75,8 @@ type DossierOuvertProps = {
   onFacturer: () => void;
   onBrouillonCree: () => void;
   onCalculerDelai: () => void;
-  /** Jeu de démonstration : galerie et captures seulement, jamais un dossier réel. */
-  elementsChrono?: ChronoItem[];
-  /**
-   * Charge et écrit les intercalaires personnalisés (SQLite).
-   * Désactivé pour la galerie démo (identifiants hors base).
-   */
-  intercalairesSync?: boolean;
+  /** Chrono figé de la galerie : ses dossiers ne sont pas dans la base locale, rien d'autre n'y est lu ni écrit. */
+  chronoFixe?: ChronoItem[];
   /** Jeu figé de la galerie. Sans cela, les intervenants sont lus dans la base locale. */
   intervenantsFixes?: readonly IntervenantAffiche[];
   /** Agenda figé de la galerie. Sans cela, la jauge lit la base locale. */
@@ -93,8 +91,7 @@ export function DossierOuvert({
   onFacturer,
   onBrouillonCree,
   onCalculerDelai,
-  elementsChrono,
-  intercalairesSync = true,
+  chronoFixe,
   intervenantsFixes,
   agendaFixe,
 }: DossierOuvertProps) {
@@ -134,6 +131,7 @@ export function DossierOuvert({
     if (ouverture !== null) setIntercalaire(ouverture.intercalaire);
   }
 
+  const enBase = chronoFixe === undefined;
   const chronoActif = intercalaire === "chrono";
   const persoActif =
     !estIntercalaireStandard(intercalaire) &&
@@ -144,7 +142,7 @@ export function DossierOuvert({
     "";
 
   useEffect(() => {
-    if (!intercalairesSync) {
+    if (!enBase) {
       return;
     }
     let stop = false;
@@ -231,10 +229,10 @@ export function DossierOuvert({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [dossier.id, intercalaire, intercalairesSync]);
+  }, [dossier.id, intercalaire, enBase]);
 
   useEffect(() => {
-    if (elementsChrono !== undefined) return;
+    if (!enBase) return;
     let stop = false;
     const tick = () => {
       void chargerChrono(dossier.id)
@@ -251,12 +249,12 @@ export function DossierOuvert({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [dossier.id, elementsChrono, tourChrono]);
+  }, [dossier.id, enBase, tourChrono]);
 
-  const chronoItems = elementsChrono ?? chronoSync;
+  const chronoItems = chronoFixe ?? chronoSync;
 
   useEffect(() => {
-    if (!intercalairesSync) return;
+    if (!enBase) return;
     let stop = false;
     const tick = () => {
       void compterElementsDossier(dossier.id).then((lus) => {
@@ -269,7 +267,7 @@ export function DossierOuvert({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [dossier.id, intercalairesSync]);
+  }, [dossier.id, enBase]);
 
   const onglets: IntercalaireItem[] = [
     ...INTERCALAIRES_STANDARDS.map((s) => ({
@@ -283,19 +281,6 @@ export function DossierOuvert({
       personnalise: true as const,
     })),
   ];
-
-  const titreStandard =
-    intercalaire === "procedure"
-      ? "Procédure"
-      : intercalaire === "documents"
-        ? "Documents"
-        : intercalaire === "mails"
-          ? "Mails"
-          : intercalaire === "diligences"
-            ? "Diligences"
-            : intercalaire === "factures"
-              ? "Factures"
-              : "Chrono";
 
   return (
     <div
@@ -322,7 +307,7 @@ export function DossierOuvert({
         </div>
         <div className="dossier-tete__actions">
           <PanneauConvention dossierId={dossier.id} />
-          {intercalairesSync ? <CompleterDossier dossierId={dossier.id} /> : null}
+          {enBase ? <CompleterDossier dossierId={dossier.id} /> : null}
           <button
             type="button"
             className="bouton-chemise bouton-chemise--discret"
@@ -439,16 +424,16 @@ export function DossierOuvert({
               preparation={preparation}
               onBrouillonCree={onBrouillonCree}
             />
-          ) : (
+          ) : intercalaire in INTERCALAIRES_VIDES ? (
             <div className="p-[22px] pb-24">
               <h3 className="feuille-titre mb-2">
-                {fr(titreStandard)}
+                {fr(INTERCALAIRES_VIDES[intercalaire as keyof typeof INTERCALAIRES_VIDES])}
               </h3>
               <p className="etat-vide">
                 {fr("Vue non détaillée dans cette version.")}
               </p>
             </div>
-          )}
+          ) : null}
         </Feuille>
         <Intercalaires
           items={onglets}
@@ -458,7 +443,7 @@ export function DossierOuvert({
             setIntercalaire(id);
           }}
           onCreer={
-            intercalairesSync
+            enBase
               ? async (nom) => {
                   const id = await creerIntercalaire(dossier.id, nom);
                   setIntercalaire(id);
@@ -466,7 +451,7 @@ export function DossierOuvert({
               : undefined
           }
           onRetirer={
-            intercalairesSync
+            enBase
               ? async (id) => {
                   if (estIntercalaireStandard(id)) return;
                   await retirerIntercalaire(String(id));

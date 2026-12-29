@@ -16,7 +16,7 @@ export type QualiteReglage = {
 
 type PanneauQualitesProps = {
   /** Galerie : liste figée, modifications locales. */
-  demo?: readonly QualiteReglage[];
+  qualitesFixes?: readonly QualiteReglage[];
   instanceUrl: string;
   horsLigne: boolean;
 };
@@ -27,17 +27,17 @@ function messageRefus({ statut, message }: { statut: number; message: string }, 
   return `${phrase} ${message}`;
 }
 
-export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualitesProps) {
-  const [lignes, setLignes] = useState<QualiteReglage[]>(demo === undefined ? [] : [...demo]);
+export function PanneauQualites({ qualitesFixes, instanceUrl, horsLigne }: PanneauQualitesProps) {
+  const [lignes, setLignes] = useState<QualiteReglage[]>(qualitesFixes === undefined ? [] : [...qualitesFixes]);
   const [libelle, setLibelle] = useState("");
   const [admet, setAdmet] = useState(false);
   const [message, setMessage] = useState(
-    demo === undefined && horsLigne ? "Hors ligne : les qualités se modifient en ligne." : "",
+    qualitesFixes === undefined && horsLigne ? "Hors ligne : les qualités se modifient en ligne." : "",
   );
-  const modifiable = demo !== undefined || !horsLigne;
+  const modifiable = qualitesFixes !== undefined || !horsLigne;
 
   useEffect(() => {
-    if (demo !== undefined) return;
+    if (qualitesFixes !== undefined) return;
     void (async () => {
       try {
         const database = await getPowerSyncDatabase();
@@ -67,7 +67,7 @@ export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualite
         setLignes([]);
       }
     })();
-  }, [demo]);
+  }, [qualitesFixes]);
 
   const archiver = (ligne: QualiteReglage) => {
     if (!modifiable) return;
@@ -79,7 +79,7 @@ export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualite
       );
       setMessage(effet === "archive" ? "Qualité archivée." : "Qualité retirée.");
     };
-    if (demo !== undefined) {
+    if (qualitesFixes !== undefined) {
       appliquer(effetRetraitQualite(ligne.utilisee));
       return;
     }
@@ -114,7 +114,7 @@ export function PanneauQualites({ demo, instanceUrl, horsLigne }: PanneauQualite
       archivee: false,
       utilisee: false,
     };
-    if (demo !== undefined) {
+    if (qualitesFixes !== undefined) {
       setLignes((etat) => [...etat, ligne]);
       setLibelle("");
       setMessage("Qualité ajoutée.");

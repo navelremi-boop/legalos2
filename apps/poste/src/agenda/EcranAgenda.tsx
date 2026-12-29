@@ -163,6 +163,11 @@ const LIBELLES_FILTRE: Record<CategorieAgenda, string> = {
 
 const DUREE_AFFICHEE_MINUTES = 60;
 
+/** Éléments et invitations de la même heure, côte à côte : aucun n'en cache un autre. */
+function largeurColonne({ colonne, colonnes }: { colonne: number; colonnes: number }) {
+  return { left: `${String((colonne * 100) / colonnes)}%`, width: `${String(100 / colonnes)}%` };
+}
+
 type Dossier = { nom: string; reference: string | null; chemise: string | null };
 type Vue = "jour" | "semaine" | "echeances";
 
@@ -376,7 +381,7 @@ export function EcranAgenda({
 
   return (
     <div
-      className="fond-neutre relative flex h-full min-h-0 flex-col ecran ecran--large"
+      className="fond-neutre relative flex h-full min-h-0 flex-col ecran ecran--large ecran--borne"
       data-testid="ecran-agenda"
       data-fond="neutre"
     >
@@ -624,15 +629,16 @@ export function EcranAgenda({
             (ligne.type_element === "audience" || ligne.type_element === "rendez_vous") &&
             !estEcheance(ligne) &&
             dansLaGrille(minutes(ligne));
+          const invitationsDuJourAffichees = invitationsDuJour(elementsInvit, jour);
           const places = placerSimultanes(
-            duJour.filter(dansGrille).map((ligne) => ({
-              id: ligne.id,
-              debutMinute: minutes(ligne) ?? 0,
-              dureeMinute: DUREE_AFFICHEE_MINUTES,
-            })),
+            [
+              ...duJour.filter(dansGrille).map((ligne) => ({ id: ligne.id, debutMinute: minutes(ligne) ?? 0 })),
+              ...invitationsDuJourAffichees
+                .filter((element) => dansLaGrille(element.minutes))
+                .map((element) => ({ id: element.id, debutMinute: element.minutes ?? 0 })),
+            ].map((creneau) => ({ ...creneau, dureeMinute: DUREE_AFFICHEE_MINUTES })),
           );
           const placeDe = (id: string) => places.find((place) => place.id === id);
-          const invitationsDuJourAffichees = invitationsDuJour(elementsInvit, jour);
           return (
             <section key={jour} className="contents" style={{ display: "contents" }} data-testid="agenda-jour" data-jour={jour}>
               <h2
@@ -708,7 +714,8 @@ export function EcranAgenda({
                   .filter((element) => dansLaGrille(element.minutes))
                   .map((element) => {
                     const debut = element.minutes;
-                    if (debut === null) return null;
+                    const place = placeDe(element.id);
+                    if (debut === null || !place) return null;
                     const pos = positionGrille(debut, DUREE_AFFICHEE_MINUTES);
                     if (!pos) return null;
                     return (
@@ -716,7 +723,7 @@ export function EcranAgenda({
                         key={element.id}
                         element={element}
                         onOuvrirMail={onOuvrirMail}
-                        style={{ top: pos.top, height: pos.hauteur, left: 0, right: 0 }}
+                        style={{ top: pos.top, height: pos.hauteur, ...largeurColonne(place) }}
                       />
                     );
                   })}
@@ -747,8 +754,7 @@ export function EcranAgenda({
                         style={{
                           top: pos.top,
                           height: pos.hauteur,
-                          left: `${String((place.colonne * 100) / place.colonnes)}%`,
-                          width: `${String(100 / place.colonnes)}%`,
+                          ...largeurColonne(place),
                         }}
                         data-colonne={place.colonne}
                         data-colonnes={place.colonnes}

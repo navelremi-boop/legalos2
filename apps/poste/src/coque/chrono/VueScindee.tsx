@@ -28,15 +28,14 @@ function filtreCorrespond(item: ChronoItem, filtre: ChronoFiltre): boolean {
 }
 
 type VueScindeeProps = {
-  /** Éléments synchronisés. Vide tant que le branchement mail / pièces / factures n’est pas fait. */
-  items?: ChronoItem[];
+  items: ChronoItem[];
 };
 
 /**
  * Vue scindée de l’intercalaire Chrono (§ 7.4) : liste groupée + aperçu.
- * Sans élément : état vide. Le jeu de démonstration n’est pas le défaut (galerie seulement).
+ * Sans élément : état vide.
  */
-export function VueScindee({ items = [] }: VueScindeeProps) {
+export function VueScindee({ items }: VueScindeeProps) {
   const [filtre, setFiltre] = useState<ChronoFiltre>("tout");
   const [selectionId, setSelectionId] = useState(items[0]?.id ?? "");
   const filtrés = useMemo(

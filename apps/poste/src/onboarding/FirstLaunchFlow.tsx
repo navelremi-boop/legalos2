@@ -2,8 +2,8 @@ import { useState, type SubmitEvent } from "react";
 import {
   ErrorMessage,
   Field,
-  PrimaryButton,
   SecondaryButton,
+  SubmitButton,
   TextInput,
 } from "@/components/onboarding/FormControls";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
@@ -247,9 +247,9 @@ export function FirstLaunchFlow({ initialInstanceUrl, avis, onOuvrir, onEffacer 
               }}
             />
           </Field>
-          <PrimaryButton type="submit" disabled={busy}>
+          <SubmitButton disabled={busy}>
             {fr("Continuer quand même")}
-          </PrimaryButton>
+          </SubmitButton>
         </form>
       </OnboardingShell>
     );
@@ -307,9 +307,9 @@ export function FirstLaunchFlow({ initialInstanceUrl, avis, onOuvrir, onEffacer 
             />
           </Field>
           <div className="flex flex-col gap-2">
-            <PrimaryButton type="submit" disabled={busy}>
+            <SubmitButton disabled={busy}>
               {busy ? fr("Connexion…") : fr("Se connecter")}
-            </PrimaryButton>
+            </SubmitButton>
             <SecondaryButton
               disabled={busy}
               onClick={() => {
@@ -361,9 +361,9 @@ export function FirstLaunchFlow({ initialInstanceUrl, avis, onOuvrir, onEffacer 
           <SaisieCode valeur={codeTotp} onChange={setCodeTotp} />
         )}
         <div className="flex flex-col gap-2">
-          <PrimaryButton type="submit" disabled={busy || (!secours && codeTotp.length !== 6)}>
+          <SubmitButton disabled={busy || (!secours && codeTotp.length !== 6)}>
             {busy ? fr("Vérification…") : fr("Vérifier")}
-          </PrimaryButton>
+          </SubmitButton>
           <SecondaryButton
             disabled={busy}
             onClick={() => {

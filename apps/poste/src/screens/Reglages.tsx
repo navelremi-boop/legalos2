@@ -1,6 +1,6 @@
 import { saisieEnregistree } from "@/coque/saisiesEnCours";
 import { DocumentsNonEnvoyes } from "@/documents/DocumentsNonEnvoyes";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { choisirDensite, lireDensite, type Densite } from "@/coque/densite";
 import { BarreActions } from "@/coque/BarreActions";
 import { Feuille } from "@/coque/Feuille";
@@ -49,13 +49,13 @@ type ReglagesProps = {
   onNouveauMail: () => void;
   onSaisirTemps: () => void;
   /** Galerie seulement : la rubrique Messagerie s'affiche avec ces données, sans appeler l'API. */
-  messagerieDemo?: DemonstrationMessagerie;
+  messagerieFixe?: DemonstrationMessagerie;
   /** Galerie : qualités livrées, modifications locales. */
-  qualitesDemo?: readonly QualiteReglage[];
+  qualitesFixes?: readonly QualiteReglage[];
   /** Galerie : membres du cabinet figés pour la rubrique Utilisateurs. */
-  utilisateursDemo?: readonly ProfilMembre[];
+  utilisateursFixes?: readonly ProfilMembre[];
   /** Galerie seulement : cabinet imposé (aucune base locale derrière la galerie). */
-  cabinetIdDemo?: string;
+  cabinetIdFixe?: string;
 };
 
 function estRemise(valeur: string): valeur is RemiseAZero {
@@ -73,10 +73,10 @@ export function Reglages({
   onNouveauDossier,
   onNouveauMail,
   onSaisirTemps,
-  messagerieDemo,
-  qualitesDemo,
-  utilisateursDemo,
-  cabinetIdDemo,
+  messagerieFixe,
+  qualitesFixes,
+  utilisateursFixes,
+  cabinetIdFixe,
 }: ReglagesProps) {
   const [nom, setNom] = useState("");
   const [slug, setSlug] = useState("");
@@ -94,7 +94,7 @@ export function Reglages({
   const [numeroDepartMinimal, setNumeroDepartMinimal] = useState<number | null>(null);
   /** Rôle de l'utilisateur, connu après une lecture de son profil en ligne ; `null` tant qu'il ne l'est pas. */
   const [administrateur, setAdministrateur] = useState<boolean | null>(
-    utilisateursDemo === undefined ? null : true,
+    utilisateursFixes === undefined ? null : true,
   );
   const [messageSynchro, setMessageSynchro] = useState("");
   const [erreurCabinet, setErreurCabinet] = useState("");
@@ -102,7 +102,18 @@ export function Reglages({
   const baseSlugRef = useRef("");
   /** Cabinet du poste (jeton, session, ou seule ligne locale) ; `null` jusqu'à la première synchronisation. */
   const cabinetCourant = useCabinetCourant();
-  const cabinetId = cabinetIdDemo ?? cabinetCourant;
+  const cabinetId = cabinetIdFixe ?? cabinetCourant;
+
+  /** Valeurs lues dans la base : un champ que l'utilisateur a changé garde sa saisie. */
+  const suivreCabinet = useCallback((lu: { nom: string; slug: string }) => {
+    const [nomBase, slugBase] = [baseNomRef.current, baseSlugRef.current];
+    setNom((courant) => (courant === nomBase ? lu.nom : courant));
+    setSlug((courant) => (courant === slugBase ? lu.slug : courant));
+    baseNomRef.current = lu.nom;
+    baseSlugRef.current = lu.slug;
+    setBaseNom(lu.nom);
+    setBaseSlug(lu.slug);
+  }, []);
 
   useEffect(() => {
     let stop = false;
@@ -112,16 +123,7 @@ export function Reglages({
           if (stop) return;
           setConflits(etat.conflits);
           setRefusMessage(etat.refus);
-          const cabinet = etat.cabinet;
-          if (!cabinet) return;
-          const nomBase = baseNomRef.current;
-          const slugBase = baseSlugRef.current;
-          setNom((courant) => (courant === nomBase ? cabinet.nom : courant));
-          setSlug((courant) => (courant === slugBase ? cabinet.slug : courant));
-          baseNomRef.current = cabinet.nom;
-          baseSlugRef.current = cabinet.slug;
-          setBaseNom(cabinet.nom);
-          setBaseSlug(cabinet.slug);
+          if (etat.cabinet) suivreCabinet(etat.cabinet);
         })
         .catch(() => {
           if (!stop) {
@@ -136,7 +138,7 @@ export function Reglages({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [cabinetId]);
+  }, [cabinetId, suivreCabinet]);
 
   useEffect(() => {
     if (cabinetId === null) return;
@@ -144,14 +146,7 @@ export function Reglages({
     void lireCabinetReglages(cabinetId)
       .then((ligne) => {
         if (stop || ligne === null) return;
-        const nomLu = ligne.nom;
-        const slugLu = ligne.slug;
-        setNom(nomLu);
-        setSlug(slugLu);
-        baseNomRef.current = nomLu;
-        baseSlugRef.current = slugLu;
-        setBaseNom(nomLu);
-        setBaseSlug(slugLu);
+        suivreCabinet(ligne);
         const modeleLu = ligne.reference_modele?.trim() ?? "";
         if (modeleLu.length > 0) setModeleReference(modeleLu);
         const remiseLue = ligne.reference_remise_a_zero ?? "";
@@ -161,7 +156,7 @@ export function Reglages({
     return () => {
       stop = true;
     };
-  }, [cabinetId]);
+  }, [cabinetId, suivreCabinet]);
 
   useEffect(() => {
     if (horsLigne || cabinetId === null) return;
@@ -184,7 +179,7 @@ export function Reglages({
   }, [horsLigne, instanceUrl, cabinetId]);
 
   useEffect(() => {
-    if (horsLigne || utilisateursDemo !== undefined) return;
+    if (horsLigne || utilisateursFixes !== undefined) return;
     let stop = false;
     void lireMonProfil(instanceUrl).then((resultat) => {
       if (!stop && resultat.ok) setAdministrateur(resultat.profil.role === "administrateur");
@@ -192,7 +187,7 @@ export function Reglages({
     return () => {
       stop = true;
     };
-  }, [horsLigne, instanceUrl, utilisateursDemo]);
+  }, [horsLigne, instanceUrl, utilisateursFixes]);
 
   const apercuActif = horsLigne ? apercuHorsLigne() : apercuValeurs;
   let apercuTexte = "";
@@ -289,7 +284,7 @@ export function Reglages({
           </nav>
           <div className="reglages-contenu min-w-0 flex-1 space-y-6 overflow-auto">
           <div id="reglages-utilisateurs" hidden={sectionOuverte !== "utilisateurs"}>
-            <PanneauUtilisateurs instanceUrl={instanceUrl} horsLigne={horsLigne} demo={utilisateursDemo} />
+            <PanneauUtilisateurs instanceUrl={instanceUrl} horsLigne={horsLigne} membresFixes={utilisateursFixes} />
           </div>
           {sectionOuverte === "identite-cabinet" ? (
             <div id="reglages-identite-cabinet">
@@ -301,7 +296,7 @@ export function Reglages({
           ) : null}
           <div id="reglages-qualites" hidden={sectionOuverte !== "qualites"}>
             <PanneauQualites
-              demo={qualitesDemo}
+              qualitesFixes={qualitesFixes}
               instanceUrl={instanceUrl}
               horsLigne={horsLigne}
             />
@@ -530,7 +525,7 @@ export function Reglages({
           </section>
 
           <div id="reglages-messagerie" hidden={sectionOuverte !== "messagerie"}>
-            <ReglagesMessagerie instanceUrl={instanceUrl} horsLigne={horsLigne} demonstration={messagerieDemo} />
+            <ReglagesMessagerie instanceUrl={instanceUrl} horsLigne={horsLigne} jeuFixe={messagerieFixe} />
           </div>
 
           {refusMessage !== null ? (

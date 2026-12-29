@@ -34,7 +34,7 @@ type DocumentRow = {
   taille: number | null;
   modifie_le: string | null;
   auteur_id: string | null;
-  versions_count: number | null;
+  divergent: number | null;
 };
 
 /** Charge le classeur d'un dossier depuis PowerSync. */
@@ -69,8 +69,9 @@ export async function chargerClasseur(dossierId: string): Promise<JeuClasseur> {
               ORDER BY v.numero DESC LIMIT 1
             ) AS auteur_id,
             (
-              SELECT COUNT(*) FROM document_versions v WHERE v.document_id = d.id
-            ) AS versions_count
+              SELECT COUNT(v.parent_numero) > COUNT(DISTINCT v.parent_numero)
+              FROM document_versions v WHERE v.document_id = d.id
+            ) AS divergent
      FROM documents d
      WHERE d.dossier_id = ?
      ORDER BY d.nom COLLATE NOCASE`,
@@ -108,7 +109,7 @@ export async function chargerClasseur(dossierId: string): Promise<JeuClasseur> {
         taille: d.taille,
         modifie_le: texteOuNull(d.modifie_le),
         auteur_id: texteOuNull(d.auteur_id),
-        versions_count: d.versions_count ?? 0,
+        divergent: d.divergent === 1,
       }),
     ),
     auteurs,

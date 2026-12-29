@@ -5,9 +5,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { IconDots } from "@tabler/icons-react";
 import { fr } from "@/lib/fr";
 import { RACCOURCIS } from "@/coque/raccourcis";
+import { useFermetureMenu } from "@/coque/useFermetureMenu";
 import { formatDuree } from "@/lib/format";
 import { libelleEtiquetteReference, libelleReferenceDossier } from "@/lib/referenceDossier";
 
@@ -43,10 +45,9 @@ type BarreHautProps = {
   onOngletActiver?: (id: string) => void;
   onOngletFermer?: (id: string) => void;
   sync: SyncEtat;
-  /** Libellé déjà formaté (§ 7.7), sinon `chronoSecondes`. */
-  chronoLibelle?: string;
   chronoSecondes?: number;
   chronoTitre?: string;
+  /** Chemise du dossier chronométré. */
   chronoChemise?: string;
   onChrono?: () => void;
   onPalette?: () => void;
@@ -76,7 +77,6 @@ export function BarreHaut({
   onOngletActiver,
   onOngletFermer,
   sync,
-  chronoLibelle,
   chronoSecondes,
   chronoTitre,
   chronoChemise,
@@ -90,14 +90,15 @@ export function BarreHaut({
       ? fr("Synchronisé")
       : fr(`Hors ligne, ${String(sync.enAttente)} modifications en attente`);
 
-  const chronoAffiche =
-    chronoLibelle ??
-    (chronoSecondes !== undefined ? formatDuree(chronoSecondes) : formatDuree(0));
+  const chronoAffiche = formatDuree(chronoSecondes ?? 0);
 
   const pisteRef = useRef<HTMLDivElement>(null);
   const droiteRef = useRef<HTMLDivElement>(null);
   const [visibles, setVisibles] = useState(onglets.length);
   const [menuOuvert, setMenuOuvert] = useState(false);
+  const [menuPosition, setMenuPosition] = useState({ top: 0, right: 0 });
+  const menuBoutonRef = useRef<HTMLButtonElement>(null);
+  const menuListeRef = useRef<HTMLUListElement>(null);
   const ongletsCle = onglets.map((o) => o.id).join("|");
   const [cleSuivie, setCleSuivie] = useState(ongletsCle);
 
@@ -106,6 +107,12 @@ export function BarreHaut({
     setVisibles(onglets.length);
     setMenuOuvert(false);
   }
+
+  const fermerMenu = useCallback((rendreLeFocus: boolean) => {
+    setMenuOuvert(false);
+    if (rendreLeFocus) menuBoutonRef.current?.focus();
+  }, []);
+  useFermetureMenu(menuOuvert, fermerMenu, menuBoutonRef, menuListeRef);
 
   const recalculer = useCallback(() => {
     const piste = pisteRef.current;
@@ -259,59 +266,68 @@ export function BarreHaut({
         {aOverflow ? (
           <div className="onglets-overflow">
             <button
+              ref={menuBoutonRef}
               type="button"
               className="onglets-overflow__btn"
               aria-expanded={menuOuvert}
               aria-haspopup="menu"
               aria-label={fr("Dossiers ouverts supplémentaires")}
               data-testid="onglets-overflow"
-              onClick={() => {
+              onClick={(event) => {
+                const r = event.currentTarget.getBoundingClientRect();
+                setMenuPosition({ top: r.bottom + 6, right: window.innerWidth - r.right });
                 setMenuOuvert((v) => !v);
               }}
             >
               <IconDots size={16} stroke={1.8} aria-hidden />
             </button>
-            {menuOuvert ? (
-              <ul
-                className="onglets-overflow__menu"
-                role="menu"
-                aria-label={fr("Dossiers ouverts")}
-              >
-                {ongletsMenu.map((onglet) => {
-                  const reference = libelleReferenceDossier(onglet.reference);
-                  return (
-                  <li key={onglet.id} role="none" className="onglets-overflow__ligne">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-chemise={onglet.chemise}
-                      data-reference={reference}
-                      className="onglets-overflow__item"
-                      onClick={() => {
-                        onOngletActiver?.(onglet.id);
-                        setMenuOuvert(false);
-                      }}
-                    >
-                      <span className="onglet-dossier__pastille" aria-hidden />
-                      <span className="min-w-0 flex-1 truncate">
-                        {fr(`${reference} — ${onglet.nom}`)}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="onglet-dossier__fermer"
-                      aria-label={fr(`Fermer ${onglet.nom}`)}
-                      onClick={() => {
-                        onOngletFermer?.(onglet.id);
-                      }}
-                    >
-                      ×
-                    </button>
-                  </li>
-                  );
-                })}
-              </ul>
-            ) : null}
+            {/* Dans un portail : la barre coupe ce qui dépasse (`overflow: hidden`). */}
+            {menuOuvert
+              ? createPortal(
+                  <ul
+                    ref={menuListeRef}
+                    className="onglets-overflow__menu"
+                    style={menuPosition}
+                    role="menu"
+                    aria-label={fr("Dossiers ouverts")}
+                  >
+                    {ongletsMenu.map((onglet) => {
+                      const reference = libelleReferenceDossier(onglet.reference);
+                      return (
+                      <li key={onglet.id} role="none" className="onglets-overflow__ligne">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-chemise={onglet.chemise}
+                          data-reference={reference}
+                          className="onglets-overflow__item"
+                          onClick={() => {
+                            onOngletActiver?.(onglet.id);
+                            setMenuOuvert(false);
+                          }}
+                        >
+                          <span className="onglet-dossier__pastille" aria-hidden />
+                          <span className="min-w-0 flex-1 truncate">
+                            {fr(`${reference} — ${onglet.nom}`)}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="onglet-dossier__fermer"
+                          aria-label={fr(`Fermer ${onglet.nom}`)}
+                          onClick={() => {
+                            onOngletFermer?.(onglet.id);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </li>
+                      );
+                    })}
+                  </ul>,
+                  document.body,
+                )
+              : null}
           </div>
         ) : null}
       </div>
