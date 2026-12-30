@@ -12,7 +12,8 @@ const racine = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const CIBLE = join(racine, "target-recette");
 const EXE = join(CIBLE, "debug", "legal-os-poste.exe");
 
-const EST_ESSAI = /\.test\.tsx?$|__tests__/u;
+/** Essais unitaires, et permission écrite par `build.rs` lui-même pour les constructions de WebdriverIO. */
+const EST_ESSAI = /\.test\.tsx?$|__tests__|^webdriver\.json$/u;
 
 /** Tout ce qui entre dans la construction du poste, dépendances comprises. */
 const ENTREES = [
@@ -32,7 +33,7 @@ const ENTREES = [
   "../../pnpm-lock.yaml",
 ];
 
-/** Date de la dernière modification d'un fichier compilé dans le poste : les essais unitaires n'y entrent pas. */
+/** Date de la dernière modification d'un fichier compilé dans le poste : `EST_ESSAI` n'y entre pas. */
 function dernierChangement() {
   const app = join(racine, "apps", "poste");
   const suivre = (chemin) =>

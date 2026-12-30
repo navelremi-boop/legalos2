@@ -16,6 +16,7 @@ import {
 import { initialesDuCompte } from "@/coque/identiteCompte";
 import { MenuCompte } from "@/coque/MenuCompte";
 import { suivreSaisies } from "@/coque/saisiesEnCours";
+import { lireChemise } from "@/dossiers/lireChemise";
 import { HotePanneaux, PanneauLateral } from "@/coque/PanneauLateral";
 import { MonProfil } from "@/identite/MonProfil";
 import { FormulaireDelai } from "@/delais/FormulaireDelai";
@@ -396,13 +397,11 @@ export function CoqueApp({
 
   const dossierChronoId = chrono.dossierId;
   useEffect(() => {
+    if (dossierChronoId === null) return;
     let stop = false;
-    void getPowerSyncDatabase()
-      .then((database) =>
-        database.getAll<{ id: string; chemise: string }>("SELECT id, chemise FROM dossiers WHERE id = ?", [dossierChronoId]),
-      )
-      .then(([lu]) => {
-        if (!stop) setDossierChrono(lu ?? null);
+    void lireChemise(dossierChronoId)
+      .then((chemise) => {
+        if (!stop) setDossierChrono(chemise === null ? null : { id: dossierChronoId, chemise });
       })
       // Sans la chemise, la pastille garde sa couleur neutre.
       .catch(() => undefined);

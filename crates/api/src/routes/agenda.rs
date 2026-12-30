@@ -30,13 +30,14 @@ const RAPPEL: &str = "Date du rappel";
 const FAIT: &str = "Date de réalisation";
 
 /// Instant RFC 3339, décalage explicite (`Z` ou `±hh:mm`) et date réelle : la seule forme que tous les postes lisent
-/// pareil. Plus strict que `time`, qui admet un autre séparateur que `T`, un `z` minuscule et la seconde 60.
+/// pareil. Plus strict que `time`, qui admet un autre séparateur que `T`, un `z` minuscule et la seconde 60. Une année
+/// d'avant 1900 est une faute de frappe, comme sur le poste.
 fn instant<'a>(quoi: &str, valeur: &'a str) -> Result<&'a str, ApiError> {
     let valeur = valeur.trim();
     let lisible = valeur.get(10..11) == Some("T")
         && valeur.get(17..19) != Some("60")
         && !valeur.ends_with('z')
-        && OffsetDateTime::parse(valeur, &Rfc3339).is_ok();
+        && OffsetDateTime::parse(valeur, &Rfc3339).is_ok_and(|date| date.year() >= 1900);
     if lisible {
         Ok(valeur)
     } else {
