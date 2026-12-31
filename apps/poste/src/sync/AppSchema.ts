@@ -575,10 +575,14 @@ const factures = new Table(
     cabinet_id: column.text,
     dossier_id: column.text,
     contact_id: column.text,
+    /** Facture corrigée par cet avoir ; nul sur une facture. */
+    facture_origine_id: column.text,
     numero: column.text,
-    /** HT en centimes (avoirs négatifs) — Tableau de bord « Facturé HT ». */
+    /** Montants en centimes, positifs aussi sur un avoir. */
     montant_ht_centimes: column.integer,
     montant_ttc_centimes: column.integer,
+    /** Provisions déjà réglées, imputées sur cette facture : elles réduisent son reste dû. */
+    provisions_imputees_centimes: column.integer,
     /** `facture` ou `avoir`. */
     type: column.text,
     statut: column.text,
@@ -592,10 +596,14 @@ const factures = new Table(
     irrecouvrable: column.integer,
     irrecouvrable_motif: column.text,
     irrecouvrable_le: column.text,
-    /** null | acceptee | rejetee | a_deposer — KPI plateforme du Tableau de bord. */
+    /** null (aucun dépôt demandé) | a_deposer | deposee (reçue, sans avis) | acceptee | rejetee. */
     statut_pa: column.text,
+    /** Motif du rejet donné par la plateforme. */
+    statut_pa_motif: column.text,
+    /** Instant du statut ; nul sur un dépôt d'avant son enregistrement. */
+    statut_pa_le: column.text,
   },
-  { indexes: { contact: ["contact_id"], dossier: ["dossier_id"] } },
+  { indexes: { contact: ["contact_id"], dossier: ["dossier_id"], origine: ["facture_origine_id"] } },
 );
 
 /**
@@ -614,11 +622,14 @@ const factureEncaissements = new Table(
   {
     facture_id: column.text,
     montant_centimes: column.integer,
+    /** null (rien à transmettre) | a_transmettre | transmis | refuse, avec le motif de la plateforme. */
+    transmission: column.text,
+    transmission_motif: column.text,
   },
   { indexes: { facture: ["facture_id"] } },
 );
 
-/** Dépôts PA (lecture seule) — KPI « à regarder » du Tableau de bord. */
+/** Dépôts reçus par la plateforme agréée (lecture seule) ; l'état d'une facture est `factures.statut_pa`. */
 const envoisPlateforme = new Table(
   {
     facture_id: column.text,

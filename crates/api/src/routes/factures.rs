@@ -12,6 +12,7 @@ use crate::conflits::{noter_historique, ContexteChamp};
 use crate::droits::{exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
 use crate::facturation::{cii_en16931, tva_centimes, FactureCii, LigneCii, PartieCii};
+use crate::file_plateforme::{inscrire_depot, inscrire_reglement, FilePlateforme};
 use crate::identite_cabinet::IdentiteCabinet;
 use crate::mentions_facture::{
     acheteur_depuis_fiche, charger_fiche_client, client_du_dossier, date_paris, echeance,
@@ -19,20 +20,50 @@ use crate::mentions_facture::{
 };
 use crate::pdf_facturx::{self, LignePdf};
 use crate::plateforme::{
-    empreinte_et_base64, DepotFacture, EncaissementPa, ErreurPlateforme, HttpPlateformeAgreee,
-    PartieDeclaree, PlateformeAgreee,
+    empreinte_et_base64, DepotFacture, ErreurPlateforme, HttpPlateformeAgreee, PartieDeclaree,
+    PlateformeAgreee,
 };
+use crate::reglements::{date_reglement, part_debours, reste_du};
+use crate::routes::relances::format_euros;
 use crate::state::AppState;
 
-fn err_pa(err: ErreurPlateforme) -> ApiError {
+fn err_annuaire(err: ErreurPlateforme) -> ApiError {
     match err {
         ErreurPlateforme::Absente => ApiError::internal("plateforme absente"),
-        ErreurPlateforme::Indisponible => ApiError::internal("plateforme indisponible"),
-        ErreurPlateforme::Refusee => ApiError::bad_request("plateforme a refusé l'opération"),
-        ErreurPlateforme::DepotRefuse(motif) => {
-            ApiError::bad_request(format!("La plateforme agréée a refusé le dépôt : {motif}"))
+        ErreurPlateforme::Indisponible
+        | ErreurPlateforme::Identification
+        | ErreurPlateforme::Conflit => ApiError::internal("plateforme indisponible"),
+        ErreurPlateforme::Introuvable => {
+            ApiError::not_found("SIREN inconnu de l'annuaire de la plateforme agréée")
         }
+        ErreurPlateforme::Refus(motif) => ApiError::bad_request(format!(
+            "La plateforme agréée a refusé la demande : {motif}"
+        )),
     }
+}
+
+/// Date civile au format AAAA-MM-JJ.
+pub(crate) fn iso(date: time::Date) -> String {
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        date.month() as u8,
+        date.day()
+    )
+}
+
+/// Clé d'idempotence rognée. Elle part dans un en-tête HTTP vers la plateforme : ASCII imprimable seulement.
+fn cle_nette(cle: &str) -> Result<&str, ApiError> {
+    let cle = cle.trim();
+    if cle.len() < 8 {
+        return Err(ApiError::bad_request("Clé d'idempotence trop courte"));
+    }
+    if cle.len() > 200 || !cle.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(ApiError::bad_request(
+            "Clé d'idempotence invalide (200 caractères ASCII au plus, sans espace)",
+        ));
+    }
+    Ok(cle)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -107,16 +138,29 @@ pub struct FactureResponse {
     pub irrecouvrable_le: Option<String>,
     /// Déjà payé figé à la validation (encaissements + provisions imputées) ; 0 sur un brouillon.
     pub deja_paye_centimes: i64,
+    /// Plateforme agréée : `a_deposer` (demandé, pas encore reçu), `deposee` (reçue, sans avis), `acceptee`, `rejetee` ;
+    /// nul si aucun dépôt n'a été demandé.
+    pub statut_pa: Option<String>,
+    /// Motif du rejet donné par la plateforme ; nul hors rejet, ou si elle n'en donne pas.
+    pub statut_pa_motif: Option<String>,
+    /// Date du statut (RFC 3339) ; nulle si elle n'a pas été enregistrée.
+    pub statut_pa_le: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct EmettreRequest {
+    /// 8 à 200 caractères ASCII sans espace.
     pub cle_idempotence: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct EncaisserRequest {
     pub montant_centimes: i64,
+    /// Date du règlement (AAAA-MM-JJ), au plus tard aujourd'hui à Paris.
+    #[serde(default)]
+    #[schema(required = true, value_type = String)]
+    pub date_reglement: Option<String>,
+    /// 8 à 200 caractères ASCII sans espace.
     pub cle_idempotence: String,
 }
 
@@ -367,7 +411,7 @@ pub async fn valider_a(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("commit"))?;
-        assurer_artefacts(state, cabinet_id, utilisateur_id, id).await?;
+        produire_artefacts(&state.pool, id).await?;
         return charger(state, cabinet_id, id).await;
     }
     controler_temps_de_la_facture(&mut tx, cabinet_id, actuelle.2, id).await?;
@@ -470,7 +514,7 @@ pub async fn valider_a(
         .await
         .map_err(|_| ApiError::internal("commit validation"))?;
     // PDF + Factur-X figés après attribution du numéro (cahier § 3.7).
-    assurer_artefacts(state, cabinet_id, utilisateur_id, id).await?;
+    produire_artefacts(&state.pool, id).await?;
     charger(state, cabinet_id, id).await
 }
 
@@ -558,14 +602,9 @@ async fn imputer_provisions_dossier(
     if plafond_centimes <= 0 {
         return Ok(0);
     }
-    let candidates = sqlx::query_as::<_, (Uuid, i64)>(
+    let candidates = sqlx::query_scalar::<_, Uuid>(
         r#"
-        SELECT f.id,
-               COALESCE((
-                   SELECT SUM(e.montant_centimes)::bigint
-                   FROM facture_encaissements e
-                   WHERE e.facture_id = f.id
-               ), 0)
+        SELECT f.id
         FROM factures f
         WHERE f.cabinet_id = $1
           AND f.dossier_id = $2
@@ -586,7 +625,15 @@ async fn imputer_provisions_dossier(
     .map_err(|_| ApiError::internal("lecture des provisions"))?;
 
     let mut total = 0_i64;
-    for (provision_id, encaisse) in candidates {
+    for provision_id in candidates {
+        // Lu une fois la provision verrouillée : un règlement enregistré pendant l'attente du verrou compte.
+        let encaisse = sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE(SUM(montant_centimes), 0)::bigint FROM facture_encaissements WHERE facture_id = $1",
+        )
+        .bind(provision_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| ApiError::internal("règlements de la provision"))?;
         if encaisse <= 0 {
             continue;
         }
@@ -642,6 +689,42 @@ pub async fn charger_mentions(
     )
 }
 
+fn cle_d_une_autre_facture() -> ApiError {
+    ApiError::conflict("Cette clé d'idempotence a déjà servi pour une autre facture")
+}
+
+/// Rien de neuf à envoyer : la clé a déjà servi à cette facture, ou un dépôt est en cours ou abouti. Clé d'une autre
+/// facture : 409. `envois_plateforme` garde les clés des dépôts faits avant la file.
+async fn depot_deja_demande<'e>(
+    executeur: impl sqlx::PgExecutor<'e>,
+    facture_id: Uuid,
+    cle: &str,
+) -> Result<bool, ApiError> {
+    let (ailleurs, deja) = sqlx::query_as::<_, (bool, bool)>(
+        r#"
+        WITH cles AS (
+            SELECT facture_id FROM file_plateforme WHERE cle_idempotence = $2
+            UNION ALL
+            SELECT facture_id FROM envois_plateforme WHERE cle_idempotence = $2
+        )
+        SELECT EXISTS (SELECT 1 FROM cles WHERE facture_id <> $1),
+               EXISTS (SELECT 1 FROM cles WHERE facture_id = $1)
+               OR EXISTS (SELECT 1 FROM factures WHERE id = $1 AND statut_pa IN ('deposee', 'acceptee'))
+               OR EXISTS (SELECT 1 FROM file_plateforme
+                          WHERE facture_id = $1 AND genre <> 'reglement' AND etat <> 'refusee')
+        "#,
+    )
+    .bind(facture_id)
+    .bind(cle)
+    .fetch_one(executeur)
+    .await
+    .map_err(|_| ApiError::internal("lecture envoi"))?;
+    if ailleurs {
+        return Err(cle_d_une_autre_facture());
+    }
+    Ok(deja)
+}
+
 #[utoipa::path(
     post,
     path = "/factures/{id}/emettre",
@@ -650,12 +733,12 @@ pub async fn charger_mentions(
     params(("id" = Uuid, Path, description = "Identifiant de la facture validée")),
     request_body = EmettreRequest,
     responses(
-        (status = 200, description = "Facture transmise à la plateforme agréée (dépôt du PDF Factur-X figé à la validation, ou e-reporting pour un particulier ou un client étranger) ; rejeu avec la même clé d'idempotence sans nouvel envoi", body = FactureResponse),
-        (status = 400, description = "Clé d'idempotence trop courte (moins de 8 caractères), dépôt ou opération refusés par la plateforme (par exemple PDF non conforme ou CII ne correspondant pas à la facture) : le dépôt n'est alors pas enregistré", body = crate::error::ApiErrorBody),
+        (status = 200, description = "Dépôt inscrit (PDF Factur-X figé à la validation, ou e-reporting pour un particulier ou un client étranger) et état de la facture après une première tentative : `a_deposer` si la plateforme est absente ou en panne (l'instance réessaie), `deposee`, ou `rejetee` avec son motif. Même clé, ou dépôt déjà en cours ou abouti : état courant, sans nouvel envoi. Une facture `rejetee` se redépose avec une clé nouvelle", body = FactureResponse),
+        (status = 400, description = "Clé d'idempotence invalide", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Facture introuvable, d'un autre cabinet ou d'un dossier restreint hors accès (même réponse)", body = crate::error::ApiErrorBody),
-        (status = 409, description = "Facture visible mais pas encore validée", body = crate::error::ApiErrorBody),
-        (status = 500, description = "Plateforme absente ou indisponible, erreur interne", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Facture visible mais pas encore validée, clé d'idempotence déjà prise par une autre facture, ou facture trop ancienne pour être régénérée", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn emettre(
@@ -665,62 +748,41 @@ pub async fn emettre(
     Json(body): Json<EmettreRequest>,
 ) -> Result<Json<FactureResponse>, ApiError> {
     let facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
-    let cle = body.cle_idempotence.trim();
-    if cle.len() < 8 {
-        return Err(ApiError::bad_request("Clé d'idempotence trop courte"));
-    }
-    let deja = sqlx::query_as::<_, (String,)>(
-        "SELECT identifiant_pa FROM envois_plateforme WHERE cle_idempotence = $1",
-    )
-    .bind(cle)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("lecture envoi"))?;
-    if deja.is_some() {
+    let cle = cle_nette(&body.cle_idempotence)?;
+    if depot_deja_demande(&state.pool, id, cle).await? {
         return charger(&state, claims.cabinet_id, id).await.map(Json);
     }
-    let pa = HttpPlateformeAgreee::depuis_env().map_err(err_pa)?;
-    let identifiant = match facture.type_client.as_str() {
-        "particulier" | "etranger" => {
-            pa.e_reporter(
-                cle,
-                serde_json::json!({
-                    "reference": id.to_string(),
-                    "numero": facture.numero,
-                    "montant_ttc_centimes": facture.montant_ttc_centimes,
-                    "type_client": facture.type_client,
-                }),
-            )
-            .await
-            .map_err(err_pa)?;
-            format!("e-reporting-{id}")
-        }
+    let genre = match facture.type_client.as_str() {
+        "particulier" | "etranger" => "e_reporting",
         _ => {
-            // Le dépôt porte le PDF Factur-X figé à la validation (jamais un PDF régénéré pour l'occasion) et les
-            // valeurs de la facture en base, que la plateforme rapproche du CII joint.
-            assurer_artefacts(&state, claims.cabinet_id, claims.sub, id).await?;
-            let pdf = lire_pdf_fige(&state.pool, id).await?;
-            let donnees = lire_donnees_facture(&state.pool, id).await?;
-            let depot = depot_depuis(id, &facture, &donnees, &pdf);
-            let resultat = pa.deposer(cle, depot).await.map_err(err_pa)?;
-            resultat.id
+            // Ce qui empêcherait de produire le dépôt se dit maintenant, pas dans la tâche de fond.
+            depot_de(&state.pool, id).await?;
+            "depot"
         }
     };
-    sqlx::query(
-        "INSERT INTO envois_plateforme (cle_idempotence, facture_id, identifiant_pa) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-    )
-    .bind(cle)
-    .bind(id)
-    .bind(identifiant)
-    .execute(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("journal d'envoi"))?;
-    sqlx::query("UPDATE factures SET statut_pa = 'acceptee' WHERE id = $1 AND cabinet_id = $2")
-        .bind(id)
-        .bind(claims.cabinet_id)
-        .execute(&state.pool)
+    let mut tx = state
+        .pool
+        .begin()
         .await
-        .map_err(|_| ApiError::internal("statut plateforme"))?;
+        .map_err(|_| ApiError::internal("transaction"))?;
+    sqlx::query("SELECT 1 FROM factures WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal("lecture facture"))?;
+    // Relu sous verrou : une autre demande a pu passer entre-temps.
+    if depot_deja_demande(&mut *tx, id, cle).await? {
+        drop(tx);
+        return charger(&state, claims.cabinet_id, id).await.map(Json);
+    }
+    let envoi = inscrire_depot(&mut tx, claims.cabinet_id, id, genre, cle)
+        .await
+        .map_err(|_| ApiError::internal("inscription de l'envoi"))?
+        .ok_or_else(cle_d_une_autre_facture)?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("commit"))?;
+    FilePlateforme::new(state.pool.clone()).tenter(envoi).await;
     charger(&state, claims.cabinet_id, id).await.map(Json)
 }
 
@@ -732,12 +794,12 @@ pub async fn emettre(
     params(("id" = Uuid, Path, description = "Identifiant de la facture validée")),
     request_body = EncaisserRequest,
     responses(
-        (status = 200, description = "Règlement enregistré (montant en centimes) et statut « encaissée » transmis à la plateforme agréée ; idempotent par clé", body = FactureResponse),
-        (status = 400, description = "Montant nul ou négatif, clé d'idempotence trop courte (moins de 8 caractères), opération refusée par la plateforme", body = crate::error::ApiErrorBody),
+        (status = 200, description = "Règlement enregistré avec sa date (montant en centimes), et sa transmission à la plateforme agréée inscrite dans la même transaction : elle part une fois la facture déposée, et n'empêche jamais l'enregistrement. Même clé et même contenu : rien n'est ajouté", body = FactureResponse),
+        (status = 400, description = "Montant nul ou négatif, date absente, invalide ou future, clé d'idempotence invalide", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Facture introuvable, d'un autre cabinet ou d'un dossier restreint hors accès (même réponse)", body = crate::error::ApiErrorBody),
-        (status = 409, description = "Facture visible mais pas encore validée", body = crate::error::ApiErrorBody),
-        (status = 500, description = "Plateforme absente ou indisponible, erreur interne", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Facture visible mais pas encore validée, avoir, créance irrécouvrable, montant supérieur au reste dû (que le message donne), ou clé d'idempotence déjà prise par un autre règlement", body = crate::error::ApiErrorBody),
+        (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn encaisser(
@@ -747,40 +809,91 @@ pub async fn encaisser(
     Json(body): Json<EncaisserRequest>,
 ) -> Result<Json<FactureResponse>, ApiError> {
     let facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
-    if facture.irrecouvrable {
-        return Err(ApiError::conflict(
-            "Créance irrécouvrable : encaissement impossible tant qu'elle n'est pas levée.",
-        ));
+    if facture.type_document != "facture" {
+        return Err(ApiError::conflict("Un avoir ne se règle pas"));
     }
     if body.montant_centimes <= 0 {
         return Err(ApiError::bad_request("Montant nul"));
     }
-    let cle = body.cle_idempotence.trim();
-    if cle.len() < 8 {
-        return Err(ApiError::bad_request("Clé d'idempotence trop courte"));
-    }
-    sqlx::query(
-        "INSERT INTO facture_encaissements (id, facture_id, montant_centimes, cle_idempotence) VALUES ($1, $2, $3, $4) ON CONFLICT (cle_idempotence) DO NOTHING",
+    let cle = cle_nette(&body.cle_idempotence)?;
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("transaction"))?;
+    let aujourdhui = date_paris(&mut *tx, time::OffsetDateTime::now_utc()).await?;
+    let date = date_reglement(body.date_reglement.as_deref(), aujourdhui)?;
+    // Les règlements d'une facture passent un par un : chacun voit le reste dû que laisse le précédent.
+    let (irrecouvrable, du) = sqlx::query_as::<_, (bool, i64)>(
+        "SELECT irrecouvrable, montant_ttc_centimes - provisions_imputees_centimes FROM factures WHERE id = $1 FOR UPDATE",
     )
-    .bind(Uuid::now_v7())
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture facture"))?;
+    let deja = sqlx::query_as::<_, (Uuid, i64, Option<time::Date>)>(
+        "SELECT facture_id, montant_centimes, date_reglement FROM facture_encaissements WHERE cle_idempotence = $1",
+    )
+    .bind(cle)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture encaissement"))?;
+    let cle_prise =
+        || ApiError::conflict("Cette clé d'idempotence a déjà servi pour un autre règlement");
+    if let Some(deja) = deja {
+        if deja != (id, body.montant_centimes, Some(date)) {
+            return Err(cle_prise());
+        }
+        drop(tx);
+        return charger(&state, claims.cabinet_id, id).await.map(Json);
+    }
+    if irrecouvrable {
+        return Err(ApiError::conflict(
+            "Créance irrécouvrable : encaissement impossible tant qu'elle n'est pas levée.",
+        ));
+    }
+    let reste = reste_du(&mut *tx, id).await?;
+    if body.montant_centimes > reste {
+        return Err(ApiError::conflict(format!(
+            "Le règlement dépasse le reste dû, qui est de {}.",
+            format_euros(reste)
+        )));
+    }
+    let (debours, deja_regle) = sqlx::query_as::<_, (i64, i64)>(
+        r#"
+        SELECT (SELECT COALESCE(SUM(montant_ht_centimes), 0)::bigint FROM facture_lignes
+                WHERE facture_id = $1 AND nature = 'debours'),
+               (SELECT COALESCE(SUM(montant_centimes), 0)::bigint FROM facture_encaissements WHERE facture_id = $1)
+        "#,
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("ventilation"))?;
+    let encaissement_id = Uuid::now_v7();
+    let insere = sqlx::query(
+        "INSERT INTO facture_encaissements (id, facture_id, montant_centimes, cle_idempotence, date_reglement, debours_centimes, transmission) VALUES ($1, $2, $3, $4, $5, $6, 'a_transmettre') ON CONFLICT (cle_idempotence) DO NOTHING",
+    )
+    .bind(encaissement_id)
     .bind(id)
     .bind(body.montant_centimes)
     .bind(cle)
-    .execute(&state.pool)
+    .bind(date)
+    .bind(part_debours(du, debours, deja_regle, body.montant_centimes))
+    .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("encaissement"))?;
-    let pa = HttpPlateformeAgreee::depuis_env().map_err(err_pa)?;
-    pa.envoyer_encaissement(
-        cle,
-        EncaissementPa {
-            reference: id.to_string(),
-            montant_centimes: body.montant_centimes,
-            taux_tva_bp: facture.taux_tva_bp,
-            montant_ttc_centimes: facture.montant_ttc_centimes,
-        },
-    )
-    .await
-    .map_err(err_pa)?;
+    if insere.rows_affected() == 0 {
+        // Une autre facture vient de prendre la clé.
+        return Err(cle_prise());
+    }
+    let envoi = inscrire_reglement(&mut tx, claims.cabinet_id, id, encaissement_id)
+        .await
+        .map_err(|_| ApiError::internal("inscription de l'envoi"))?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError::internal("commit"))?;
+    FilePlateforme::new(state.pool.clone()).tenter(envoi).await;
     charger(&state, claims.cabinet_id, id).await.map(Json)
 }
 
@@ -837,7 +950,7 @@ pub async fn avoir(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("commit"))?;
-        assurer_artefacts(&state, claims.cabinet_id, claims.sub, body.id).await?;
+        produire_artefacts(&state.pool, body.id).await?;
         return charger(&state, claims.cabinet_id, body.id).await.map(Json);
     }
     // Les deux identités de l'avoir sont celles de la facture corrigée, telles qu'elles étaient à son émission
@@ -988,7 +1101,7 @@ pub async fn avoir(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("commit avoir"))?;
-    assurer_artefacts(&state, claims.cabinet_id, claims.sub, body.id).await?;
+    produire_artefacts(&state.pool, body.id).await?;
     charger(&state, claims.cabinet_id, body.id).await.map(Json)
 }
 
@@ -996,7 +1109,6 @@ struct FactureLue {
     dossier_id: Uuid,
     type_document: String,
     type_client: String,
-    numero: Option<i64>,
     montant_ht_centimes: i64,
     montant_tva_centimes: i64,
     montant_ttc_centimes: i64,
@@ -1036,7 +1148,6 @@ async fn facture_validee(
         dossier_id: row.0,
         type_document: row.1,
         type_client: row.2,
-        numero: row.4,
         montant_ht_centimes: row.5,
         montant_tva_centimes: row.6,
         montant_ttc_centimes: row.7,
@@ -1100,12 +1211,7 @@ pub async fn poser_irrecouvrable(
     let date_pose = date_paris(&mut *tx, time::OffsetDateTime::now_utc()).await?;
     let date_appliquee = match date_opt {
         Some(d) => d.to_owned(),
-        None => format!(
-            "{:04}-{:02}-{:02}",
-            date_pose.year(),
-            date_pose.month() as u8,
-            date_pose.day()
-        ),
+        None => iso(date_pose),
     };
     sqlx::query(
         "UPDATE factures SET irrecouvrable = true, irrecouvrable_motif = $2, irrecouvrable_le = $3::date WHERE id = $1 AND statut = 'validee' AND irrecouvrable = false",
@@ -1213,7 +1319,7 @@ pub async fn lire_cii(
     axum::extract::Path(id): axum::extract::Path<Uuid>,
 ) -> Result<axum::response::Response, ApiError> {
     let _facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
-    assurer_artefacts(&state, claims.cabinet_id, claims.sub, id).await?;
+    produire_artefacts(&state.pool, id).await?;
     let xml = sqlx::query_as::<_, (String,)>(
         "SELECT cii_xml FROM facture_artefacts WHERE facture_id = $1",
     )
@@ -1246,7 +1352,7 @@ pub async fn lire_pdf(
     axum::extract::Path(id): axum::extract::Path<Uuid>,
 ) -> Result<axum::response::Response, ApiError> {
     let _facture = facture_validee(&state, claims.cabinet_id, claims.sub, id).await?;
-    assurer_artefacts(&state, claims.cabinet_id, claims.sub, id).await?;
+    produire_artefacts(&state.pool, id).await?;
     let pdf = sqlx::query_as::<_, (Vec<u8>,)>(
         "SELECT pdf_octets FROM facture_artefacts WHERE facture_id = $1",
     )
@@ -1286,8 +1392,11 @@ pub async fn annuaire(
     axum::extract::Path(siren): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     crate::identifiants::verifier_siren_tva(Some(siren.trim()), None)?;
-    let pa = HttpPlateformeAgreee::depuis_env().map_err(err_pa)?;
-    let fiche = pa.interroger_annuaire(siren.trim()).await.map_err(err_pa)?;
+    let pa = HttpPlateformeAgreee::depuis_env().map_err(err_annuaire)?;
+    let fiche = pa
+        .interroger_annuaire(siren.trim())
+        .await
+        .map_err(err_annuaire)?;
     Ok(Json(fiche))
 }
 
@@ -1495,50 +1604,64 @@ async fn lire_pdf_fige(pool: &sqlx::PgPool, id: Uuid) -> Result<Vec<u8>, ApiErro
     .ok_or_else(|| ApiError::internal("artefact PDF absent"))
 }
 
-/// Dépôt à la plateforme agréée : le PDF figé et, tirées de la base, les valeurs que la plateforme rapproche du CII
-/// joint (numéro, date d'émission, montants, vendeur, acheteur).
-fn depot_depuis(
-    id: Uuid,
-    facture: &FactureLue,
-    donnees: &DonneesFacture,
-    pdf: &[u8],
-) -> DepotFacture {
-    let (pdf_sha256, pdf_facturx_base64) = empreinte_et_base64(pdf);
-    let vendeur = &donnees.mentions.vendeur;
-    let acheteur = &donnees.mentions.acheteur;
-    let date = donnees.date_emission;
-    DepotFacture {
+/// Dépôt d'une facture validée : le PDF Factur-X figé à la validation (jamais un PDF régénéré pour l'occasion) et,
+/// tirées de la base, les valeurs que la plateforme rapproche du CII joint (numéro, date, montants, vendeur, acheteur).
+pub(crate) async fn depot_de(pool: &sqlx::PgPool, id: Uuid) -> Result<DepotFacture, ApiError> {
+    produire_artefacts(pool, id).await?;
+    let pdf = lire_pdf_fige(pool, id).await?;
+    let donnees = lire_donnees_facture(pool, id).await?;
+    let (pdf_sha256, pdf_facturx_base64) = empreinte_et_base64(&pdf);
+    let vendeur = donnees.mentions.vendeur;
+    let acheteur = donnees.mentions.acheteur;
+    let type_document = if donnees.avoir {
+        "avoir"
+    } else if donnees.acompte {
+        "acompte"
+    } else {
+        "facture"
+    };
+    Ok(DepotFacture {
         reference: id.to_string(),
-        numero: facture.numero,
-        montant_ttc_centimes: facture.montant_ttc_centimes,
-        type_document: if donnees.avoir {
-            "avoir".to_owned()
-        } else if donnees.acompte {
-            "acompte".to_owned()
-        } else {
-            "facture".to_owned()
-        },
-        date_emission: format!(
-            "{:04}-{:02}-{:02}",
-            date.year(),
-            date.month() as u8,
-            date.day()
-        ),
-        montant_ht_centimes: facture.montant_ht_centimes,
-        montant_tva_centimes: facture.montant_tva_centimes,
+        numero: Some(donnees.numero),
+        montant_ttc_centimes: donnees.ttc_centimes,
+        type_document: type_document.to_owned(),
+        date_emission: iso(donnees.date_emission),
+        montant_ht_centimes: donnees.ttc_centimes - donnees.tva_centimes,
+        montant_tva_centimes: donnees.tva_centimes,
         vendeur: PartieDeclaree {
-            nom: vendeur.denomination.clone(),
-            siren: Some(vendeur.siren.clone()),
-            numero_tva: Some(vendeur.numero_tva.clone()),
+            nom: vendeur.denomination,
+            siren: Some(vendeur.siren),
+            numero_tva: Some(vendeur.numero_tva),
         },
         acheteur: PartieDeclaree {
-            nom: acheteur.nom.clone(),
-            siren: acheteur.siren.clone(),
-            numero_tva: acheteur.numero_tva.clone(),
+            nom: acheteur.nom,
+            siren: acheteur.siren,
+            numero_tva: acheteur.numero_tva,
         },
         pdf_sha256,
         pdf_facturx_base64,
-    }
+    })
+}
+
+/// Transaction déclarée pour un particulier ou un client étranger (F8).
+pub(crate) async fn e_reporting_de(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+) -> Result<serde_json::Value, ApiError> {
+    let (numero, montant_ttc_centimes, type_client) =
+        sqlx::query_as::<_, (Option<i64>, i64, String)>(
+            "SELECT numero, montant_ttc_centimes, type_client FROM factures WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| ApiError::internal("lecture facture"))?;
+    Ok(serde_json::json!({
+        "reference": id.to_string(),
+        "numero": numero,
+        "montant_ttc_centimes": montant_ttc_centimes,
+        "type_client": type_client,
+    }))
 }
 
 /// CII d'une facture validée, régénéré depuis la base (sans toucher aux artefacts stockés).
@@ -1558,24 +1681,19 @@ pub async fn pdf_depuis_base(pool: &sqlx::PgPool, id: Uuid) -> Result<Vec<u8>, A
     .map_err(|err| ApiError::internal(format!("PDF Factur-X : {err}")))
 }
 
-async fn assurer_artefacts(
-    state: &AppState,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    id: Uuid,
-) -> Result<(), ApiError> {
+/// PDF et CII figés de la facture, produits au premier besoin. L'appelant a contrôlé qu'elle est validée et visible.
+async fn produire_artefacts(pool: &sqlx::PgPool, id: Uuid) -> Result<(), ApiError> {
     let existe =
         sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM facture_artefacts WHERE facture_id = $1")
             .bind(id)
-            .fetch_one(&state.pool)
+            .fetch_one(pool)
             .await
             .map_err(|_| ApiError::internal("lecture artefacts"))?
             .0;
     if existe > 0 {
         return Ok(());
     }
-    facture_validee(state, cabinet_id, utilisateur_id, id).await?;
-    let donnees = lire_donnees_facture(&state.pool, id).await?;
+    let donnees = lire_donnees_facture(pool, id).await?;
     let (xml, pdf) = tokio::task::spawn_blocking(move || {
         let xml = cii_depuis_donnees(&donnees);
         pdf_depuis_donnees(&donnees, &xml).map(|pdf| (xml, pdf))
@@ -1589,7 +1707,7 @@ async fn assurer_artefacts(
     .bind(id)
     .bind(xml)
     .bind(pdf)
-    .execute(&state.pool)
+    .execute(pool)
     .await
     .map_err(|_| ApiError::internal("stockage artefacts"))?;
     Ok(())
@@ -1636,9 +1754,12 @@ pub(crate) async fn charger(
         bool,
         Option<String>,
         Option<time::Date>,
+        Option<String>,
+        Option<String>,
+        Option<time::OffsetDateTime>,
     );
     let row = sqlx::query_as::<_, Ligne>(
-        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, acompte, irrecouvrable, irrecouvrable_motif, irrecouvrable_le FROM factures WHERE id = $1 AND cabinet_id = $2",
+        "SELECT statut, numero, montant_ht_centimes, montant_tva_centimes, montant_ttc_centimes, objet, date_emission, date_echeance, acompte, irrecouvrable, irrecouvrable_motif, irrecouvrable_le, statut_pa, statut_pa_motif, statut_pa_le FROM factures WHERE id = $1 AND cabinet_id = $2",
     )
     .bind(id)
     .bind(cabinet_id)
@@ -1650,14 +1771,6 @@ pub(crate) async fn charger(
         .await?
         .map(|m| m.deja_paye_centimes)
         .unwrap_or(0);
-    let iso = |date: time::Date| {
-        format!(
-            "{:04}-{:02}-{:02}",
-            date.year(),
-            date.month() as u8,
-            date.day()
-        )
-    };
     Ok(FactureResponse {
         id,
         statut: row.0,
@@ -1673,5 +1786,11 @@ pub(crate) async fn charger(
         irrecouvrable_motif: row.10,
         irrecouvrable_le: row.11.map(iso),
         deja_paye_centimes: deja_paye,
+        statut_pa: row.12,
+        statut_pa_motif: row.13,
+        statut_pa_le: row.14.and_then(|le| {
+            le.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        }),
     })
 }

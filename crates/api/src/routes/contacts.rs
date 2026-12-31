@@ -881,6 +881,18 @@ pub async fn lier_dossiers(
         body.lie_a_id,
     )
     .await?;
+    // Rien d'inséré et pas de lien : l'identifiant est celui d'un autre lien.
+    let lies = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM dossier_liens WHERE dossier_id = $1 AND lie_a_id = $2)",
+    )
+    .bind(dossier_id)
+    .bind(body.lie_a_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lien de dossiers"))?;
+    if !lies {
+        return Err(ApiError::not_found("Lien introuvable"));
+    }
     inserer_lien(
         &mut tx,
         claims.cabinet_id,

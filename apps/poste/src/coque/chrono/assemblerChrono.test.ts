@@ -22,6 +22,8 @@ const facture = (extra: Partial<LigneFacture>): LigneFacture => ({
   objet: "Provision sur honoraires",
   montant_ttc_centimes: 240_000,
   encaisse_centimes: 0,
+  impute_centimes: 0,
+  annule_centimes: 0,
   irrecouvrable: 0,
   date_emission: "2026-09-19",
   date_echeance: "2026-10-19",

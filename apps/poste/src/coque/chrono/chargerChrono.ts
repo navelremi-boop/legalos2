@@ -7,6 +7,7 @@ import {
   type LignePiece,
 } from "@/coque/chrono/assemblerChrono";
 import type { ChronoItem } from "@/coque/chrono/types";
+import { COLONNES_MONTANTS_DUS } from "@/facturation/resteDu";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 /** Chrono d'un dossier : mails classés, pièces, brouillons de facture et factures validées de la base locale. */
@@ -35,8 +36,7 @@ export async function chargerChrono(dossierId: string): Promise<ChronoItem[]> {
       `SELECT f.id AS id, f.numero AS numero, f.type AS type, f.statut AS statut, f.objet AS objet,
               f.montant_ttc_centimes AS montant_ttc_centimes, f.irrecouvrable AS irrecouvrable,
               f.date_emission AS date_emission, f.date_echeance AS date_echeance,
-              (SELECT COALESCE(SUM(e.montant_centimes), 0) FROM facture_encaissements e
-               WHERE e.facture_id = f.id) AS encaisse_centimes
+              ${COLONNES_MONTANTS_DUS}
        FROM factures f
        WHERE f.dossier_id = ? AND f.statut = 'validee' AND f.numero IS NOT NULL`,
       [dossierId],

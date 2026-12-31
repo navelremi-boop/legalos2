@@ -1,15 +1,13 @@
 /** Encours et impayés par ancienneté (PLAN Facturation, suite + dettes Tableau de bord). */
 
+import { resteDuCentimes, type MontantsDus } from "@/facturation/resteDu";
+
 export type TrancheAnciennete = "0-30" | "31-60" | "61-90" | "90+";
 
-export type FactureEncours = {
+export type FactureEncours = MontantsDus & {
   id: string;
   /** Date d'émission AAAA-MM-JJ ; absente → hors tranches d'âge (reste dans le total). */
   dateEmission: string | null;
-  montantTtcCentimes: number;
-  encaisseCentimes: number;
-  /** Sortie de l'encours sans avoir. */
-  irrecouvrable?: boolean;
   /** Libellé client pour la ventilation par client. */
   clientNom?: string | null;
 };
@@ -50,7 +48,7 @@ function tranchePour(jours: number): TrancheAnciennete {
 }
 
 /**
- * Total = somme des restes dus (factures − encaissements), hors irrécouvrables.
+ * Total = somme des restes dus.
  * Tranches d'âge depuis la **date d'émission** (maquette + dette Tableau de bord).
  * Une facture sans émission compte dans le total mais pas dans les buckets.
  */
@@ -67,9 +65,8 @@ export function encoursParAnciennete(
   const clients = new Map<string, EncoursClient>();
   let total = 0;
   for (const facture of factures) {
-    if (facture.irrecouvrable) continue;
-    const reste = Math.max(0, facture.montantTtcCentimes - facture.encaisseCentimes);
-    if (reste <= 0) continue;
+    const reste = resteDuCentimes(facture);
+    if (reste === 0) continue;
     total += reste;
     const nom = (facture.clientNom ?? "").trim() || "Client non désigné";
     const ligneClient = clients.get(nom) ?? { clientNom: nom, montantCentimes: 0, nombre: 0 };

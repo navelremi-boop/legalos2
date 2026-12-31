@@ -1,7 +1,8 @@
 import { decalerJour } from "@/agenda/navigationAgenda";
 import type { ApercuChrono, ChronoItem, ChronoPeriode } from "@/coque/chrono/types";
 import { titreFacture } from "@/dossiers/elementsChrono";
-import { libelleStatutFacture, resteDuCentimes } from "@/facturation/factureAffichage";
+import { libelleStatutFacture } from "@/facturation/factureAffichage";
+import { resteDuCentimes, type LigneMontantsDus } from "@/facturation/resteDu";
 import { formatDateActe, formatDateCourte, formatMontant } from "@/lib/format";
 import { jourParis } from "@/lib/jourParis";
 import { dossierImap } from "@/messagerie/dossiersImap";
@@ -35,14 +36,13 @@ export type LigneBrouillon = {
   cree_le: string | null;
 };
 
-export type LigneFacture = {
+export type LigneFacture = LigneMontantsDus & {
   id: string;
   numero: string;
   type: string | null;
   statut: string;
   objet: string | null;
   montant_ttc_centimes: number | null;
-  encaisse_centimes: number;
   irrecouvrable: number | null;
   date_emission: string | null;
   date_echeance: string | null;
@@ -206,6 +206,8 @@ function apercuFacture(ligne: LigneFacture): ApercuChrono {
     numero: ligne.numero,
     montantTtcCentimes: ttc,
     encaisseCentimes: ligne.encaisse_centimes,
+    imputeCentimes: ligne.impute_centimes,
+    annuleCentimes: ligne.annule_centimes,
     irrecouvrable: ligne.irrecouvrable === 1,
     type: ligne.type ?? "facture",
   };
@@ -223,10 +225,13 @@ function apercuFacture(ligne: LigneFacture): ApercuChrono {
       ? [montant]
       : [
           montant,
+          ...(etat.imputeCentimes > 0
+            ? [{ libelle: "Provisions imputées", valeur: formatMontant(etat.imputeCentimes) }]
+            : []),
           { libelle: "Encaissé", valeur: formatMontant(ligne.encaisse_centimes) },
           { libelle: "Reste dû", valeur: formatMontant(resteDuCentimes(etat)) },
         ],
-    progres: avoir || ttc <= 0 ? undefined : Math.min(1, ligne.encaisse_centimes / ttc),
+    progres: avoir || ttc <= 0 ? undefined : Math.min(1, (ligne.encaisse_centimes + ligne.impute_centimes) / ttc),
     encart: {
       variante: "definitif",
       titre: statut,

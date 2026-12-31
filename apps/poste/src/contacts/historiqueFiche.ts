@@ -1,3 +1,4 @@
+import { estAnnulee, resteDuCentimes } from "@/facturation/resteDu";
 import { instantDepuisEntete } from "@/lib/dateEntete";
 import { dateCivile, formatDateActe, formatDateHeureParis, formatMontantRond } from "@/lib/format";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
@@ -12,16 +13,22 @@ export type DossierFiche = {
 };
 
 /**
- * Facture du contact client. `reference` et `dateIso` (émission) sont nuls sur un brouillon, `objet` quand il n'a pas
- * été saisi.
+ * Facture ou avoir du contact client. `reference` et `dateIso` (émission) sont nuls sur un brouillon, `objet` quand il
+ * n'a pas été saisi.
  */
 export type FactureFiche = {
   id: string;
   reference: string | null;
   dateIso: string | null;
   objet: string | null;
+  /** Positif aussi pour un avoir. */
   ttcCentimes: number;
+  avoir: boolean;
   encaisseCentimes: number;
+  /** Provisions déjà réglées, imputées sur la facture. */
+  imputeCentimes: number;
+  /** Avoirs qui corrigent la facture. */
+  annuleCentimes: number;
   brouillon: boolean;
   /** Sortie de l'encours sans avoir (créance irrécouvrable). */
   irrecouvrable?: boolean;
@@ -62,7 +69,7 @@ export type NoteFiche = {
 };
 
 export type SyntheseFactures = {
-  /** Somme TTC des factures de la période (voir `anneeFacturation`), ou de toutes à défaut de dates. */
+  /** Somme TTC, avoirs déduits, des factures de la période (voir `anneeFacturation`), ou de toutes à défaut de dates. */
   factureCentimes: number;
   /** Année de la période, `null` tant qu'une facture n'a pas de date lisible. */
   annee: number | null;
@@ -76,7 +83,7 @@ export type TuileFacture = {
   montant: string;
 };
 
-export type StatutFacture = "payee" | "partielle" | "attente" | "brouillon";
+export type StatutFacture = "payee" | "partielle" | "attente" | "brouillon" | "annulee" | "avoir";
 
 export type LigneFacture = {
   id: string;
@@ -215,7 +222,7 @@ export function anneeFacturation(factures: readonly FactureFiche[]): number | nu
 
 /**
  * Facturé, encaissé et encours. Un brouillon ne compte dans aucun des trois : il n'a pas de numéro, il peut
- * disparaître, il n'engage pas encore le client. L'encours est le reste à payer, jamais négatif.
+ * disparaître, il n'engage pas encore le client. L'encours est la somme des restes dus (`resteDuCentimes`).
  */
 export function syntheseFactures(factures: readonly FactureFiche[]): SyntheseFactures {
   const validees = factures.filter((ligne) => !ligne.brouillon);
@@ -225,12 +232,15 @@ export function syntheseFactures(factures: readonly FactureFiche[]): SyntheseFac
   let encours = 0;
   for (const ligne of validees) {
     encaisse += ligne.encaisseCentimes;
-    if (!ligne.irrecouvrable) {
-      const reste = ligne.ttcCentimes - ligne.encaisseCentimes;
-      encours += reste > 0 ? reste : 0;
-    }
+    encours += resteDuCentimes({
+      ...ligne,
+      type: ligne.avoir ? "avoir" : "facture",
+      statut: "validee",
+      montantTtcCentimes: ligne.ttcCentimes,
+      irrecouvrable: ligne.irrecouvrable ?? false,
+    });
     const date = ligne.dateIso === null ? null : dateCivile(ligne.dateIso);
-    if (annee === null || date?.annee === annee) facture += ligne.ttcCentimes;
+    if (annee === null || date?.annee === annee) facture += ligne.avoir ? -ligne.ttcCentimes : ligne.ttcCentimes;
   }
   return { factureCentimes: facture, annee, encaisseCentimes: encaisse, encoursCentimes: encours };
 }
@@ -250,13 +260,17 @@ export function tuilesFactures(factures: readonly FactureFiche[]): TuileFacture[
 }
 
 /**
- * Statut déduit des encaissements : « Payée » (au moins le TTC), « Partiellement payée » (entre zéro exclu et le
- * TTC exclu), « En attente » (aucun encaissement). Un brouillon reste « Brouillon ».
+ * Statut déduit des règlements, provisions imputées comprises : « Payée » (au moins le TTC), « Partiellement payée »
+ * (entre zéro exclu et le TTC exclu), « En attente » (aucun règlement). Une facture entièrement annulée par avoir est
+ * « Annulée » ; un brouillon reste « Brouillon ».
  */
 export function statutFacture(facture: FactureFiche): StatutFacture {
   if (facture.brouillon) return "brouillon";
-  if (facture.encaisseCentimes <= 0) return "attente";
-  return facture.encaisseCentimes >= facture.ttcCentimes ? "payee" : "partielle";
+  if (facture.avoir) return "avoir";
+  if (estAnnulee({ ...facture, montantTtcCentimes: facture.ttcCentimes })) return "annulee";
+  const regle = facture.encaisseCentimes + facture.imputeCentimes;
+  if (regle <= 0) return "attente";
+  return regle >= facture.ttcCentimes ? "payee" : "partielle";
 }
 
 const LIBELLE_STATUT: Record<StatutFacture, string> = {
@@ -264,6 +278,8 @@ const LIBELLE_STATUT: Record<StatutFacture, string> = {
   partielle: "Partiellement payée",
   attente: "En attente",
   brouillon: "Brouillon",
+  annulee: "Annulée",
+  avoir: "Avoir",
 };
 
 /** Ordre chronologique quand les dates existent, sinon par numéro ; les factures sans date ou sans numéro passent en dernier. */

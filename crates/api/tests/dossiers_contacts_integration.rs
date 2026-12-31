@@ -436,6 +436,30 @@ async fn dossier_contact_lien_historique_conflit() {
     assert_eq!(vis, "restreint");
     assert!(lie_r);
 
+    // Identifiant déjà pris par un autre lien : refusé, sans demi-lien dans l'autre sens.
+    let (st, pris) = json_auth(
+        &app,
+        "POST",
+        &format!("/dossiers/{dossier_b}/liens"),
+        &token_a,
+        json!({
+            "id": lien["id"],
+            "idempotence_cle": format!("dc-lien-pris-{dossier_b}"),
+            "lie_a_id": dossier_r
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{pris:?}");
+    let demi: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dossier_liens WHERE (dossier_id = $1 AND lie_a_id = $2) OR (dossier_id = $2 AND lie_a_id = $1)",
+    )
+    .bind(dossier_b)
+    .bind(dossier_r)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(demi, 0);
+
     let (st, histo) = json_auth(
         &app,
         "GET",

@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { encoursParAnciennete } from "./encours.ts";
+import { encoursParAnciennete, type FactureEncours } from "./encours.ts";
+
+const DUE = { type: "facture", statut: "validee", imputeCentimes: 0, annuleCentimes: 0, irrecouvrable: false };
+const dues = (factures: (Omit<FactureEncours, keyof typeof DUE> & Partial<FactureEncours>)[]): FactureEncours[] =>
+  factures.map((facture) => ({ ...DUE, ...facture }));
 
 describe("encoursParAnciennete", () => {
   it("total = factures − encaissements, hors irrécouvrable", () => {
     const synthese = encoursParAnciennete(
-      [
+      dues([
         {
           id: "a",
           dateEmission: "2026-11-01",
@@ -21,7 +25,7 @@ describe("encoursParAnciennete", () => {
           irrecouvrable: true,
           clientNom: "Martin",
         },
-      ],
+      ]),
       "2026-12-07",
     );
     assert.equal(synthese.totalCentimes, 80_000);
@@ -32,12 +36,12 @@ describe("encoursParAnciennete", () => {
 
   it("répartit par tranches d'âge depuis l'émission", () => {
     const synthese = encoursParAnciennete(
-      [
+      dues([
         { id: "1", dateEmission: "2026-11-20", montantTtcCentimes: 10_000, encaisseCentimes: 0 },
         { id: "2", dateEmission: "2026-10-20", montantTtcCentimes: 20_000, encaisseCentimes: 0 },
         { id: "3", dateEmission: "2026-09-20", montantTtcCentimes: 30_000, encaisseCentimes: 0 },
         { id: "4", dateEmission: "2026-08-01", montantTtcCentimes: 40_000, encaisseCentimes: 0 },
-      ],
+      ]),
       "2026-12-07",
     );
     assert.equal(synthese.totalCentimes, 100_000);
@@ -54,7 +58,7 @@ describe("encoursParAnciennete", () => {
 
   it("ignore les factures sans émission dans les buckets ; ventile par client", () => {
     const synthese = encoursParAnciennete(
-      [
+      dues([
         {
           id: "sans",
           dateEmission: null,
@@ -69,7 +73,7 @@ describe("encoursParAnciennete", () => {
           encaisseCentimes: 0,
           clientNom: "Martin",
         },
-      ],
+      ]),
       "2026-12-07",
     );
     assert.equal(synthese.totalCentimes, 17_000);

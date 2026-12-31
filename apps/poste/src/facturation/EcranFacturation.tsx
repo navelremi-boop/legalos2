@@ -4,14 +4,10 @@ import { Feuille } from "@/coque/Feuille";
 import { TexteReferences } from "@/coque/TexteReferences";
 import { IconeCadenas } from "@/coque/chrono/icones";
 import { totalHtAFacturer, type LigneAFacturer } from "@/facturation/aFacturer";
-import { encaisserFacture } from "@/facturation/encaisserFacture";
+import { encaisserFacture, ouvrirSaisieEncaissement, type SaisieEncaissement } from "@/facturation/encaisserFacture";
+import { libelleStatutFacture, phrasesPlateforme } from "@/facturation/factureAffichage";
 import { lireAFacturerLocal } from "@/facturation/lireAFacturer";
-import {
-  libelleStatutFacture,
-  lireFacturesCabinet,
-  resteDuCentimes,
-  type FactureCabinet,
-} from "@/facturation/lireFacturesCabinet";
+import { lireFacturesCabinet, type FactureCabinet } from "@/facturation/lireFacturesCabinet";
 import { leverIrrecouvrable, poserIrrecouvrable } from "@/facturation/irrecouvrableFacture";
 import {
   apercuRelance,
@@ -19,6 +15,7 @@ import {
   type ApercuRelance,
 } from "@/facturation/relancerFacture";
 import { encoursParAnciennete } from "@/facturation/encours";
+import { resteDuCentimes } from "@/facturation/resteDu";
 import { centimesDepuisEuros, eurosDepuisCentimes } from "@/facturation/ecrireTemps";
 import { lireTableauDeBord, type LectureTableauDeBord } from "@/facturation/lireTableauDeBord";
 import {
@@ -96,6 +93,7 @@ export function EcranFacturation({
   const [motifIrrec, setMotifIrrec] = useState("");
   const [apercuRelanceEtat, setApercuRelanceEtat] = useState<ApercuRelance | null>(null);
   const [montantEncais, setMontantEncais] = useState("");
+  const [saisieEncais, setSaisieEncais] = useState<SaisieEncaissement | null>(null);
   const [messageAction, setMessageAction] = useState("");
   const [filtre, setFiltre] = useState<FiltreFactures>("tous");
   const [recherche, setRecherche] = useState("");
@@ -170,36 +168,21 @@ export function EcranFacturation({
     return `${String(aEncaisser)} factures à encaisser, ${String(brouillons)} brouillons, ${String(lignesAFacturer.length)} dossiers à facturer`;
   }, [demo, lignesFixes, factures, lignesAFacturer.length]);
 
-  const encours = useMemo(
-    () =>
-      encoursParAnciennete(
-        factures.map((f) => ({
-          id: f.id,
-          dateEmission: f.dateEmission,
-          montantTtcCentimes: f.montantTtcCentimes,
-          encaisseCentimes: f.encaisseCentimes,
-          irrecouvrable: f.irrecouvrable,
-          clientNom: f.clientNom,
-        })),
-        aujourdhuiParis(),
-      ),
-    [factures],
-  );
+  const encours = useMemo(() => encoursParAnciennete(factures, aujourdhuiParis()), [factures]);
 
   async function confirmerEncaissement() {
-    if (!factureChoisie || !instanceUrl) return;
+    if (!factureChoisie || !instanceUrl || saisieEncais === null) return;
     const centimes = centimesDepuisEuros(montantEncais);
     if (centimes === null) {
       setMessageAction(fr("Indiquez un montant reçu valide."));
       return;
     }
-    const reste = resteDuCentimes(factureChoisie);
-    const montant = Math.min(centimes, reste);
     setMessageAction(fr("Enregistrement de l'encaissement…"));
     const resultat = await encaisserFacture({
       instanceUrl,
       factureId: factureChoisie.id,
-      montantCentimes: montant,
+      montantCentimes: centimes,
+      saisie: saisieEncais,
     });
     if (!resultat.ok) {
       setMessageAction(fr(resultat.message));
@@ -430,7 +413,7 @@ export function EcranFacturation({
                     <div className="facturation-kpi-v">
                       {fr(`${String(tableau?.plateformeARegarder ?? 0)} à regarder`)}
                     </div>
-                    <p>{fr("Factures validées sans dépôt enregistré sur la plateforme")}</p>
+                    <p>{fr("Factures rejetées, en attente d'envoi ou jamais déposées")}</p>
                   </div>
                   <div className="facturation-kpi" data-testid="facturation-kpi-mails">
                     <h4>{fr("Mails à classer")}</h4>
@@ -493,7 +476,7 @@ export function EcranFacturation({
                 </div>
                 <p className="facturation-hint" data-testid="facturation-tdb-mention">
                   {fr(
-                    "Comment lire ces chiffres. Chiffres calculés sur les dossiers auxquels vous avez accès. Facturé : factures validées, hors taxes, avoirs déduits. Encaissé : sommes reçues sur les factures émises pendant la période. Encours : factures validées moins encaissements, ancienneté depuis l'émission. Rentabilité : facturé hors taxes rapporté à la valeur du temps passé au taux retenu.",
+                    "Comment lire ces chiffres. Chiffres calculés sur les dossiers auxquels vous avez accès. Facturé : factures validées, hors taxes, avoirs déduits. Encaissé : sommes reçues sur les factures émises pendant la période. Encours : factures validées moins encaissements, provisions imputées et avoirs, ancienneté depuis l'émission. Rentabilité : facturé hors taxes rapporté à la valeur du temps passé au taux retenu.",
                   )}
                 </p>
               </div>
@@ -603,7 +586,7 @@ export function EcranFacturation({
                                   </span>
                                   <span className="facturation-fl__mt">
                                     {formatMontant(facture.montantTtcCentimes)}
-                                    {resteDuCentimes(facture) > 0 && facture.encaisseCentimes > 0 ? (
+                                    {libelle === "Payée en partie" ? (
                                       <small>{fr(`reste ${formatMontant(resteDuCentimes(facture))}`)}</small>
                                     ) : null}
                                   </span>
@@ -635,6 +618,7 @@ export function EcranFacturation({
                       setModeIrrec(false);
                       setModeEncais(true);
                       setMontantEncais(eurosDepuisCentimes(resteDuCentimes(factureChoisie)));
+                      setSaisieEncais(ouvrirSaisieEncaissement());
                       setMessageAction("");
                     }}
                     onAnnulerEncais={() => {
@@ -846,7 +830,7 @@ function ApercuFacture({
         ) : null}
         <StatutBadge libelle={libelle} />
       </div>
-      <h3>{fr(facture.numero ? `Facture ${facture.numero}` : "Brouillon de facture")}</h3>
+      <h3>{fr(facture.numero ? `${libelle === "Avoir" ? "Avoir" : "Facture"} ${facture.numero}` : "Brouillon de facture")}</h3>
       <p className="facturation-apercu__sous">
         {fr(
           [facture.clientNom, facture.objet].filter((part) => part && part.trim() !== "").join(", ") ||
@@ -860,6 +844,18 @@ function ApercuFacture({
         </div>
         {libelle !== "Brouillon" && libelle !== "Avoir" ? (
           <>
+            {facture.imputeCentimes > 0 ? (
+              <div>
+                <span>{fr("Provisions imputées")}</span>
+                <span>{formatMontant(facture.imputeCentimes)}</span>
+              </div>
+            ) : null}
+            {facture.annuleCentimes > 0 ? (
+              <div>
+                <span>{fr("Avoir")}</span>
+                <span>{formatMontant(facture.annuleCentimes)}</span>
+              </div>
+            ) : null}
             <div>
               <span>{fr("Encaissé")}</span>
               <span>{formatMontant(facture.encaisseCentimes)}</span>
@@ -871,6 +867,11 @@ function ApercuFacture({
           </>
         ) : null}
       </div>
+      {phrasesPlateforme(facture).map((phrase) => (
+        <p key={phrase} className="facturation-hint" data-testid="facturation-plateforme">
+          {fr(phrase)}
+        </p>
+      ))}
       {libelle === "Irrécouvrable" && facture.irrecouvrableMotif ? (
         <p className="facturation-hint" data-testid="facturation-irrec-motif">
           {fr(

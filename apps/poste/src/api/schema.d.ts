@@ -3218,10 +3218,14 @@ export interface components {
             type_element: string;
         };
         EmettreRequest: {
+            /** @description 8 à 200 caractères ASCII sans espace. */
             cle_idempotence: string;
         };
         EncaisserRequest: {
+            /** @description 8 à 200 caractères ASCII sans espace. */
             cle_idempotence: string;
+            /** @description Date du règlement (AAAA-MM-JJ), au plus tard aujourd'hui à Paris. */
+            date_reglement: string;
             /** Format: int64 */
             montant_centimes: number;
         };
@@ -3276,6 +3280,15 @@ export interface components {
             /** @description Objet de la facture, s'il a été saisi. */
             objet?: string | null;
             statut: string;
+            /**
+             * @description Plateforme agréée : `a_deposer` (demandé, pas encore reçu), `deposee` (reçue, sans avis), `acceptee`, `rejetee` ;
+             *     nul si aucun dépôt n'a été demandé.
+             */
+            statut_pa?: string | null;
+            /** @description Date du statut (RFC 3339) ; nulle si elle n'a pas été enregistrée. */
+            statut_pa_le?: string | null;
+            /** @description Motif du rejet donné par la plateforme ; nul hors rejet, ou si elle n'en donne pas. */
+            statut_pa_motif?: string | null;
         };
         FicheReferentiel: {
             adresse_brute?: string | null;
@@ -7661,7 +7674,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Facture transmise à la plateforme agréée (dépôt du PDF Factur-X figé à la validation, ou e-reporting pour un particulier ou un client étranger) ; rejeu avec la même clé d'idempotence sans nouvel envoi */
+            /** @description Dépôt inscrit (PDF Factur-X figé à la validation, ou e-reporting pour un particulier ou un client étranger) et état de la facture après une première tentative : `a_deposer` si la plateforme est absente ou en panne (l'instance réessaie), `deposee`, ou `rejetee` avec son motif. Même clé, ou dépôt déjà en cours ou abouti : état courant, sans nouvel envoi. Une facture `rejetee` se redépose avec une clé nouvelle */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7670,7 +7683,7 @@ export interface operations {
                     "application/json": components["schemas"]["FactureResponse"];
                 };
             };
-            /** @description Clé d'idempotence trop courte (moins de 8 caractères), dépôt ou opération refusés par la plateforme (par exemple PDF non conforme ou CII ne correspondant pas à la facture) : le dépôt n'est alors pas enregistré */
+            /** @description Clé d'idempotence invalide */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7697,7 +7710,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Facture visible mais pas encore validée */
+            /** @description Facture visible mais pas encore validée, clé d'idempotence déjà prise par une autre facture, ou facture trop ancienne pour être régénérée */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7706,7 +7719,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Plateforme absente ou indisponible, erreur interne */
+            /** @description Erreur interne */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -7733,7 +7746,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Règlement enregistré (montant en centimes) et statut « encaissée » transmis à la plateforme agréée ; idempotent par clé */
+            /** @description Règlement enregistré avec sa date (montant en centimes), et sa transmission à la plateforme agréée inscrite dans la même transaction : elle part une fois la facture déposée, et n'empêche jamais l'enregistrement. Même clé et même contenu : rien n'est ajouté */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7742,7 +7755,7 @@ export interface operations {
                     "application/json": components["schemas"]["FactureResponse"];
                 };
             };
-            /** @description Montant nul ou négatif, clé d'idempotence trop courte (moins de 8 caractères), opération refusée par la plateforme */
+            /** @description Montant nul ou négatif, date absente, invalide ou future, clé d'idempotence invalide */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7769,7 +7782,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Facture visible mais pas encore validée */
+            /** @description Facture visible mais pas encore validée, avoir, créance irrécouvrable, montant supérieur au reste dû (que le message donne), ou clé d'idempotence déjà prise par un autre règlement */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7778,7 +7791,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Plateforme absente ou indisponible, erreur interne */
+            /** @description Erreur interne */
             500: {
                 headers: {
                     [name: string]: unknown;

@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::auth::access::AuthAccess;
 use crate::droits::{dossier_ouvert, exiger_visible_pour};
 use crate::error::ApiError;
+use crate::reglements::reste_du;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -48,7 +49,7 @@ pub struct RelanceResponse {
     pub etat_envoi: String,
 }
 
-fn format_euros(centimes: i64) -> String {
+pub(crate) fn format_euros(centimes: i64) -> String {
     let neg = centimes < 0;
     let abs = centimes.unsigned_abs();
     let euros = abs / 100;
@@ -128,9 +129,11 @@ async fn construire_apercu(
         .contact_id
         .ok_or_else(|| ApiError::bad_request("Facture sans client"))?;
     let destinataire = email_client(&state.pool, cabinet_id, contact).await?;
-    let reste = reste_du(&state.pool, facture_id, facture.ttc).await?;
+    let reste = reste_du(&state.pool, facture_id).await?;
     if reste <= 0 {
-        return Err(ApiError::bad_request("Facture soldée : aucune relance"));
+        return Err(ApiError::bad_request(
+            "Facture soldée ou annulée par un avoir : aucune relance",
+        ));
     }
     let niveau = prochain_niveau(&state.pool, facture_id).await?;
     let (modele_id, objet_m, corps_m) = charger_modele(&state.pool, cabinet_id, niveau).await?;
@@ -182,17 +185,6 @@ async fn email_client(
     coord
         .map(|r| r.0)
         .ok_or_else(|| ApiError::bad_request("Aucun e-mail sur la fiche du client"))
-}
-
-async fn reste_du(pool: &sqlx::PgPool, facture_id: Uuid, ttc: i64) -> Result<i64, ApiError> {
-    let encaisse = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(SUM(montant_centimes), 0)::bigint FROM facture_encaissements WHERE facture_id = $1",
-    )
-    .bind(facture_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|_| ApiError::internal("somme encaissements"))?;
-    Ok((ttc - encaisse).max(0))
 }
 
 async fn prochain_niveau(pool: &sqlx::PgPool, facture_id: Uuid) -> Result<i32, ApiError> {

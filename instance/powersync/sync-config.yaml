@@ -296,24 +296,24 @@ streams:
 
   factures_publics:
     auto_subscribe: true
-    query: SELECT id, cabinet_id, dossier_id, contact_id, numero::text AS numero, montant_ht_centimes, montant_ttc_centimes, type, statut, objet, date_emission::text AS date_emission, date_echeance::text AS date_echeance, CASE WHEN irrecouvrable THEN 1 ELSE 0 END AS irrecouvrable, irrecouvrable_motif, irrecouvrable_le::text AS irrecouvrable_le, statut_pa FROM factures WHERE visibilite = 'public' AND cabinet_id::text = auth.parameter('cabinet_id')
+    query: SELECT id, cabinet_id, dossier_id, contact_id, facture_origine_id, numero::text AS numero, montant_ht_centimes, montant_ttc_centimes, provisions_imputees_centimes, type, statut, objet, date_emission::text AS date_emission, date_echeance::text AS date_echeance, CASE WHEN irrecouvrable THEN 1 ELSE 0 END AS irrecouvrable, irrecouvrable_motif, irrecouvrable_le::text AS irrecouvrable_le, statut_pa, statut_pa_motif, statut_pa_le::text AS statut_pa_le FROM factures WHERE visibilite = 'public' AND cabinet_id::text = auth.parameter('cabinet_id')
 
   factures_restreints:
     auto_subscribe: true
     query: |
-      SELECT factures.id, factures.cabinet_id, factures.dossier_id, factures.contact_id, factures.numero::text AS numero, factures.montant_ht_centimes, factures.montant_ttc_centimes, factures.type, factures.statut, factures.objet, factures.date_emission::text AS date_emission, factures.date_echeance::text AS date_echeance, CASE WHEN factures.irrecouvrable THEN 1 ELSE 0 END AS irrecouvrable, factures.irrecouvrable_motif, factures.irrecouvrable_le::text AS irrecouvrable_le, factures.statut_pa
+      SELECT factures.id, factures.cabinet_id, factures.dossier_id, factures.contact_id, factures.facture_origine_id, factures.numero::text AS numero, factures.montant_ht_centimes, factures.montant_ttc_centimes, factures.provisions_imputees_centimes, factures.type, factures.statut, factures.objet, factures.date_emission::text AS date_emission, factures.date_echeance::text AS date_echeance, CASE WHEN factures.irrecouvrable THEN 1 ELSE 0 END AS irrecouvrable, factures.irrecouvrable_motif, factures.irrecouvrable_le::text AS irrecouvrable_le, factures.statut_pa, factures.statut_pa_motif, factures.statut_pa_le::text AS statut_pa_le
       FROM factures
       INNER JOIN groupe_acces_membres ON factures.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
 
   encaissements_publics:
     auto_subscribe: true
-    query: SELECT id, facture_id, montant_centimes FROM facture_encaissements WHERE visibilite = 'public' AND cabinet_id::text = auth.parameter('cabinet_id')
+    query: SELECT id, facture_id, montant_centimes, transmission, transmission_motif FROM facture_encaissements WHERE visibilite = 'public' AND cabinet_id::text = auth.parameter('cabinet_id')
 
   encaissements_restreints:
     auto_subscribe: true
     query: |
-      SELECT facture_encaissements.id, facture_encaissements.facture_id, facture_encaissements.montant_centimes
+      SELECT facture_encaissements.id, facture_encaissements.facture_id, facture_encaissements.montant_centimes, facture_encaissements.transmission, facture_encaissements.transmission_motif
       FROM facture_encaissements
       INNER JOIN groupe_acces_membres ON facture_encaissements.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()

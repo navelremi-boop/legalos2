@@ -4,6 +4,7 @@
 
 import { calculerNonFacture, type LigneRegistre } from "./nonFacture.ts";
 import { encoursParAnciennete, type FactureEncours, type SyntheseEncours } from "@/facturation/encours";
+import { estAnnulee, resteDuCentimes, type MontantsDus } from "@/facturation/resteDu";
 
 export type PeriodeTableau = {
   /** Début inclus AAAA-MM-JJ. */
@@ -39,8 +40,6 @@ export function periodeMoisPrecedent(jour: string): PeriodeTableau {
 
 export type FactureTableau = FactureEncours & {
   montantHtCentimes: number;
-  type: string;
-  statut: string;
   dossierId: string | null;
   dossierNom?: string | null;
   dossierReference?: string | null;
@@ -196,9 +195,7 @@ export function synthetiserTableauDeBord(
     };
     ligne.factureHtCentimes += htFacture(f);
     ligne.encaisseCentimes += f.encaisseCentimes;
-    if (!f.irrecouvrable) {
-      ligne.encoursCentimes += Math.max(0, f.montantTtcCentimes - f.encaisseCentimes);
-    }
+    ligne.encoursCentimes += resteDuCentimes(f);
     clients.set(nom, ligne);
   }
   const rentabiliteClients = [...clients.values()].sort(
@@ -220,6 +217,26 @@ export function synthetiserTableauDeBord(
   };
 }
 
+/**
+ * Factures à regarder sur la plateforme agréée : rejet ou règlement refusé, quelle que soit la pièce ; dépôt en attente ou
+ * jamais demandé, hors avoirs et créances irrécouvrables.
+ */
+export function compterPlateformeARegarder(
+  factures: readonly {
+    type: string;
+    statut: string;
+    irrecouvrable: boolean;
+    statutPa: string | null;
+    reglementRefuse: string | null;
+  }[],
+): number {
+  return factures.filter((f) => {
+    if (f.statut !== "validee") return false;
+    if (f.statutPa === "rejetee" || f.reglementRefuse !== null) return true;
+    return (f.statutPa === null || f.statutPa === "a_deposer") && f.type !== "avoir" && !f.irrecouvrable;
+  }).length;
+}
+
 /** Filtre liste Factures (dette maquette). */
 export type FiltreFactures =
   | "tous"
@@ -230,18 +247,11 @@ export type FiltreFactures =
   | "avoirs";
 
 export function factureCorrespondFiltre(
-  facture: {
-    type: string;
-    statut: string;
-    dateEcheance: string | null;
-    montantTtcCentimes: number;
-    encaisseCentimes: number;
-    irrecouvrable?: boolean;
-  },
+  facture: MontantsDus & { dateEcheance: string | null },
   filtre: FiltreFactures,
   aujourdhui: string,
 ): boolean {
-  const reste = Math.max(0, facture.montantTtcCentimes - facture.encaisseCentimes);
+  const reste = resteDuCentimes(facture);
   switch (filtre) {
     case "tous":
       return true;
@@ -250,23 +260,17 @@ export function factureCorrespondFiltre(
     case "avoirs":
       return facture.type === "avoir";
     case "a-encaisser":
-      return (
-        facture.statut !== "brouillon" &&
-        facture.type !== "avoir" &&
-        reste > 0 &&
-        !facture.irrecouvrable
-      );
+      return reste > 0;
     case "encaissees":
-      return facture.statut !== "brouillon" && facture.type !== "avoir" && reste <= 0;
-    case "en-retard":
       return (
-        facture.statut !== "brouillon" &&
+        facture.statut === "validee" &&
         facture.type !== "avoir" &&
         !facture.irrecouvrable &&
-        reste > 0 &&
-        facture.dateEcheance !== null &&
-        facture.dateEcheance < aujourdhui
+        !estAnnulee(facture) &&
+        reste === 0
       );
+    case "en-retard":
+      return reste > 0 && facture.dateEcheance !== null && facture.dateEcheance < aujourdhui;
   }
 }
 

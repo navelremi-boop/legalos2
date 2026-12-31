@@ -397,11 +397,14 @@ async function emettreFacture(jeton, id, cle) {
   return r.corps;
 }
 
+const jourParis = () => new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris" }).format(new Date());
+
 async function encaisserFacture(jeton, id, montantCentimes, cle) {
   const r = await jsonFetch(jeton, `/factures/${id}/encaissements`, {
     method: "POST",
     body: JSON.stringify({
       montant_centimes: montantCentimes,
+      date_reglement: jourParis(),
       cle_idempotence: cle,
     }),
   });
@@ -825,6 +828,7 @@ async function main() {
     method: "POST",
     body: JSON.stringify({
       montant_centimes: 1_000,
+      date_reglement: jourParis(),
       cle_idempotence: `fs-enc-irr-${suffixe}`,
     }),
   });

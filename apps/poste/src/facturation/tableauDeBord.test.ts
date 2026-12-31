@@ -15,6 +15,9 @@ function f(partial: Partial<FactureTableau> & { id: string }): FactureTableau {
     montantTtcCentimes: 12_000,
     montantHtCentimes: 10_000,
     encaisseCentimes: 0,
+    imputeCentimes: 0,
+    annuleCentimes: 0,
+    irrecouvrable: false,
     type: "facture",
     statut: "validee",
     dossierId: "d1",
@@ -99,6 +102,7 @@ describe("filtres et recherche Factures", () => {
     assert.equal(
       factureCorrespondFiltre(
         {
+          ...f({ id: "x" }),
           type: "facture",
           statut: "validee",
           dateEcheance: "2026-09-01",
@@ -113,6 +117,7 @@ describe("filtres et recherche Factures", () => {
     assert.equal(
       factureCorrespondFiltre(
         {
+          ...f({ id: "x" }),
           type: "avoir",
           statut: "validee",
           dateEcheance: null,

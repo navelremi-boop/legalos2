@@ -631,12 +631,11 @@ console.log("s9: dépôt = PDF Factur-X figé (empreinte égale à celle du PDF 
   const z = await brouillon(6_000, { objet: "Dépôt par l'API" });
   await json(`/factures/${z}/valider`, jeton, "POST");
   const pdfZ = await lirePdf(z);
-  const cleZ = `api-refus-${z}`;
-  const verifierRefus = async (nom, fragment) => {
-    const r = await appelBrut(`/factures/${z}/emettre`, { cle_idempotence: cleZ });
-    const message = String(r.corps.message ?? "");
-    if (r.status !== 400 || !message.includes("La plateforme agréée a refusé le dépôt") || !message.includes(fragment)) {
-      fail(`API : « ${nom} » → ${r.status} ${message.slice(0, 200)} (attendu 400 avec « ${fragment} »)`);
+  const verifierRefus = async (nom, fragment, cle) => {
+    const r = await appelBrut(`/factures/${z}/emettre`, { cle_idempotence: cle });
+    const motif = String(r.corps.statut_pa_motif ?? "");
+    if (r.status !== 200 || r.corps.statut_pa !== "rejetee" || !motif.startsWith("Dépôt refusé") || !motif.includes(fragment)) {
+      fail(`API : « ${nom} » → ${r.status} ${r.corps.statut_pa} ${motif.slice(0, 200)} (attendu rejetee avec « ${fragment} »)`);
     }
     if ((await ligneSql(`SELECT COUNT(*) FROM envois_plateforme WHERE facture_id = '${z}'`))[0] !== "0") {
       fail(`API : « ${nom} » : dépôt refusé mais enregistré comme réussi`);
@@ -647,7 +646,7 @@ console.log("s9: dépôt = PDF Factur-X figé (empreinte égale à celle du PDF 
   await sqlServeur(
     `UPDATE facture_artefacts SET pdf_octets = (SELECT pdf_octets FROM facture_artefacts WHERE facture_id = '${b}') WHERE facture_id = '${z}'`,
   );
-  await verifierRefus("CII d'une autre facture", "numéro du CII");
+  await verifierRefus("CII d'une autre facture", "numéro du CII", `api-refus-1-${z}`);
   // PDF altéré (flux compressé de factur-x.xml corrompu) : l'artefact est régénéré puis abîmé.
   await sqlServeur(`DELETE FROM facture_artefacts WHERE facture_id = '${z}'`);
   if (!(await lirePdf(z)).equals(pdfZ)) fail("la régénération de l'artefact n'est pas identique à l'octet");
@@ -656,15 +655,16 @@ console.log("s9: dépôt = PDF Factur-X figé (empreinte égale à celle du PDF 
     `UPDATE facture_artefacts SET pdf_octets = set_byte(pdf_octets, ${position}, get_byte(pdf_octets, ${position}) # 85) WHERE facture_id = '${z}'`,
   );
   if (abime.code !== 0) fail(`altération de l'artefact : ${abime.err.slice(0, 120)}`);
-  await verifierRefus("PDF altéré", "corrompu");
-  // Artefact rétabli : la même clé aboutit, le PDF déposé est le PDF figé, une seule fois.
+  await verifierRefus("PDF altéré", "corrompu", `api-refus-2-${z}`);
+  // Artefact rétabli : une demande nouvelle aboutit, le PDF déposé est le PDF figé, une seule fois.
+  const cleZ = `api-retabli-${z}`;
   await sqlServeur(`DELETE FROM facture_artefacts WHERE facture_id = '${z}'`);
   await json(`/factures/${z}/emettre`, jeton, "POST", { cle_idempotence: cleZ });
   await json(`/factures/${z}/emettre`, jeton, "POST", { cle_idempotence: cleZ });
   const ficheZ = await fichePa(z);
   if (ficheZ.corps.pdf_sha256 !== sha256(pdfZ) || ficheZ.corps.statut !== "deposee") fail("dépôt rétabli : PDF ou statut inattendu");
   if ((await ligneSql(`SELECT COUNT(*) FROM envois_plateforme WHERE facture_id = '${z}'`))[0] !== "1") fail("dépôt rétabli enregistré plusieurs fois");
-  console.log("s9: API : CII d'une autre facture et PDF altéré refusés (400, message clair, dépôt non enregistré) ; clé réutilisable avec le PDF figé");
+  console.log("s9: API : CII d'une autre facture et PDF altéré : facture rejetee avec le motif, dépôt non enregistré ; une clé nouvelle redépose le PDF figé");
 }
 
 // Noms à caractères spéciaux : le CII les échappe, la plateforme les rapproche de la base.
@@ -716,10 +716,12 @@ console.log("s9: e-reporting particulier + annuaire PA (Luhn 400, SIREN valide O
 
 await json(`/factures/${a}/encaissements`, jeton, "POST", {
   montant_centimes: 6_000,
+  date_reglement: parisAujourdhui(),
   cle_idempotence: `enc-${a}`,
 });
 await json(`/factures/${a}/encaissements`, jeton, "POST", {
   montant_centimes: 6_000,
+  date_reglement: parisAujourdhui(),
   cle_idempotence: `enc-${a}`,
 });
 const apres = await fetch(`${pa}/v1/factures/${a}/statuts`).then((r) => r.json());
@@ -731,6 +733,7 @@ console.log("s9: encaissement partiel, 6000 centimes, sans doublon");
 
 await json(`/factures/${a}/encaissements`, jeton, "POST", {
   montant_centimes: 6_000,
+  date_reglement: parisAujourdhui(),
   cle_idempotence: `enc2-${a}`,
 });
 const solde = await fetch(`${pa}/v1/factures/${a}/statuts`).then((r) => r.json());

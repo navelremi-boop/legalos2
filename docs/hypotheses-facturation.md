@@ -1,6 +1,6 @@
 # Hypothèses — facturation
 
-Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La revue par l'avocat avant toute mise en service réelle reste ouverte (B10, dette « Avant J17 »). Le cahier § 3.7 impose les centimes, l'arrondi EN 16931 par catégorie, la numérotation serveur, l'immutabilité et l'avoir. F11, F12 et F13, ajoutées le 30/10/2026, sont à valider par l'avocat avant J17, comme F0 à F10. F14 et F15, ajoutées par le lot correctif Factur-X (J8 rouvert), le sont aussi ; F5 est remplacée par elles. F16 (franchise en base, art. 293 B du CGI), ajoutée le 03/12/2026 d'après la consigne de l'architecte du 01/12/2026, est à prévoir dans **Facturation, suite** — non implémentée ici. F17 (provisions / acomptes), ajoutée le 07/12/2026 pour **Facturation, suite**, est à valider par l'avocat.
+Validation provisoire de l'architecte le 27/09/2026 : F0 à F8 sont retenues. La revue par l'avocat avant toute mise en service réelle reste ouverte (B10, dette « Avant J17 »). Le cahier § 3.7 impose les centimes, l'arrondi EN 16931 par catégorie, la numérotation serveur, l'immutabilité et l'avoir. F11, F12 et F13, ajoutées le 30/10/2026, sont à valider par l'avocat avant J17, comme F0 à F10. F14 et F15, ajoutées par le lot correctif Factur-X (J8 rouvert), le sont aussi ; F5 est remplacée par elles. F16 (franchise en base, art. 293 B du CGI), ajoutée le 03/12/2026 d'après la consigne de l'architecte du 01/12/2026, est à prévoir dans **Facturation, suite** — non implémentée ici. F17 (provisions / acomptes), ajoutée le 07/12/2026 pour **Facturation, suite**, est à valider par l'avocat. F18 (ventilation d'un règlement), ajoutée le 31/12/2026 pour **Serveur, corrections**, l'est aussi.
 
 ## F0 — Taux horaire paramétrable
 
@@ -96,3 +96,13 @@ Une **provision** est une facture d'acompte (colonne `acompte`, CII type 386) é
 **Encaissement** : sur la provision validée, comme toute facture (statut « encaissée » à la PA avec le montant).
 
 **Imputation** : à la validation d'une facture finale du même dossier (`type = facture`, `acompte = false`), les montants **déjà encaissés** des provisions validées du dossier non encore imputées sont portés en `deja_paye_centimes` / `TotalPrepaidAmount`, dans l'ordre des numéros, plafonnés au TTC de la facture finale. Chaque provision touchée est liée une seule fois (`facture_provisions_imputees`) et ne peut plus servir. Un avoir ne reprend pas le flag acompte. **À valider par l'avocat.**
+
+## F18 — Ventilation d'un règlement par taux de TVA
+
+Chaque règlement est transmis à la plateforme agréée avec sa date et son montant ventilé par taux (cahier § 3.7). Une facture n'a qu'un taux, plus d'éventuels débours hors TVA (F3).
+
+- **Sans débours** : tout le règlement est au taux de la facture (0 % en franchise, F16).
+- **Avec débours** : le règlement se répartit entre la part taxée (TTC) et les débours, au prorata de ce que chacun représente dans la somme due (TTC moins provisions imputées). Une provision ne comportant pas de débours (F17), les débours entrent en entier dans cette somme.
+- **Arrondi** : la part de débours est arrondie au centime (demi-centime vers le haut) sur le cumul des règlements ; la part taxée est le reste. La somme des parts d'une facture entièrement réglée est donc exactement celle de ses débours, quel que soit le nombre de règlements. Cas : facture de 337,60 € dont 13 € de débours, réglée en 100,00 €, 100,01 € et 137,59 € : débours 3,85 €, 3,85 € et 5,30 €.
+
+Le prorata est un choix de calcul, aucune source ne l'impose ici : le client ou l'avocat pourrait affecter un règlement partiel d'abord aux débours, ou d'abord aux honoraires. **À valider par l'avocat.**

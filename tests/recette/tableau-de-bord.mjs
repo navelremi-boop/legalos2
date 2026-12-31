@@ -69,7 +69,8 @@ if (!defaut || defaut[1] !== "tableau") {
   fail(`ongletInitial par défaut = « ${defaut?.[1] ?? "?"} », attendu tableau`);
 }
 if (!schema.includes("statut_pa")) fail("AppSchema factures sans statut_pa (rejets / PA)");
-if (!lire.includes("rejetee") && !lire.includes("statutPa")) {
+const indicateurs = readFileSync(join(root, "apps", "poste", "src", "facturation", "tableauDeBord.ts"), "utf8");
+if (!lire.includes("compterPlateformeARegarder(factures)") || !indicateurs.includes('f.statutPa === "rejetee"')) {
   fail("lireTableauDeBord doit tenir compte des rejets PA");
 }
 ok("structure source : onglet tableau, modules, statut_pa");

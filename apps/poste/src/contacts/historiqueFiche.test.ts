@@ -38,7 +38,10 @@ const FACTURE: FactureFiche = {
   dateIso: "2026-09-03",
   objet: "Provision sur honoraires",
   ttcCentimes: 240_000,
+  avoir: false,
   encaisseCentimes: 240_000,
+  imputeCentimes: 0,
+  annuleCentimes: 0,
   brouillon: false,
 };
 

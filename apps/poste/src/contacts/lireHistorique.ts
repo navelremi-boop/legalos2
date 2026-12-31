@@ -7,6 +7,7 @@ import {
   type MailFiche,
 } from "@/contacts/historiqueFiche";
 import type { NoteLue } from "@/contacts/signatureNote";
+import { COLONNES_MONTANTS_DUS, type LigneMontantsDus } from "@/facturation/resteDu";
 import { getPowerSyncDatabase } from "@/sync/database";
 
 type DossierLu = {
@@ -47,28 +48,26 @@ export async function compterDossiersParContact(): Promise<Map<string, number>> 
   return map;
 }
 
-type FactureLue = {
+type FactureLue = LigneMontantsDus & {
   id: string;
+  type: string | null;
   numero: number | string | null;
   montant_ttc_centimes: number | null;
   statut: string | null;
   objet: string | null;
   date_emission: string | null;
   irrecouvrable: number | null;
-  encaisse_centimes: number | null;
 };
 
-/** Factures du client et somme des encaissements déjà synchronisés. */
+/** Factures et avoirs du client, avec leurs règlements déjà synchronisés. */
 export async function lireFacturesContact(contactId: string): Promise<FactureFiche[]> {
   const database = await getPowerSyncDatabase();
   const lignes = await database.getAll<FactureLue>(
-    `SELECT f.id AS id, f.numero AS numero, f.montant_ttc_centimes AS montant_ttc_centimes, f.statut AS statut,
+    `SELECT f.id AS id, f.type AS type, f.numero AS numero, f.montant_ttc_centimes AS montant_ttc_centimes, f.statut AS statut,
             f.irrecouvrable AS irrecouvrable, f.objet AS objet, f.date_emission AS date_emission,
-            COALESCE(SUM(e.montant_centimes), 0) AS encaisse_centimes
+            ${COLONNES_MONTANTS_DUS}
      FROM factures f
-     LEFT JOIN facture_encaissements e ON e.facture_id = f.id
-     WHERE f.contact_id = ?
-     GROUP BY f.id, f.numero, f.montant_ttc_centimes, f.statut, f.irrecouvrable, f.objet, f.date_emission`,
+     WHERE f.contact_id = ?`,
     [contactId],
   );
   return lignes.map((ligne) => ({
@@ -77,7 +76,10 @@ export async function lireFacturesContact(contactId: string): Promise<FactureFic
     dateIso: ligne.date_emission,
     objet: ligne.objet?.trim() || null,
     ttcCentimes: ligne.montant_ttc_centimes ?? 0,
-    encaisseCentimes: ligne.encaisse_centimes ?? 0,
+    avoir: ligne.type === "avoir",
+    encaisseCentimes: ligne.encaisse_centimes,
+    imputeCentimes: ligne.impute_centimes,
+    annuleCentimes: ligne.annule_centimes,
     brouillon: ligne.statut !== "validee",
     irrecouvrable: (ligne.irrecouvrable ?? 0) !== 0,
   }));

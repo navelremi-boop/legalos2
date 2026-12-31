@@ -22,6 +22,7 @@ async fn main() -> anyhow::Result<()> {
         state.messagerie.clone(),
     );
     legalos_api::referentiel_mensuel::demarrer(state.pool.clone());
+    legalos_api::file_plateforme::demarrer(state.pool.clone());
 
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind).await?;
