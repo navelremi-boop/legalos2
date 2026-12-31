@@ -23,6 +23,7 @@ import {
   CHAMP_SEUL_PAR_TABLE,
   TABLES_MODIFIABLES,
 } from "../../apps/poste/src/sync/uploadContrat.ts";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import {
   demoAccessToken,
   demoEmail,
@@ -35,10 +36,6 @@ import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-ses
 const session = creerSession("conflits-poste");
 const { fail, instanceUrl, api, evaluate, ouvrirReglages } = session;
 const marque = String(Date.now()).slice(-6);
-
-const collabEmail = "collab-j5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 async function apiConflitsPrete() {
   try {
@@ -553,12 +550,13 @@ while (Date.now() - journalRestreintDebut < 90_000) {
 }
 if (journalRestreint < 1) fail("conflit du dossier restreint non journalisé côté serveur");
 
+const collab = await creerCollaborateur(api, await demoAccessToken(api, `Conflits collab ${marque}`));
 // Poste « c » : SQLite isolé. Réutiliser « b » laisserait le dossier restreint du titulaire.
 await avecPoste(
   "c",
-  collabEmail,
-  collabPassword,
-  collabTotp,
+  collab.email,
+  collab.password,
+  collab.secret,
   "Poste S5 collab",
   async (send) => {
     const debut = Date.now();

@@ -3,18 +3,13 @@
  * et `serveur-encaissements.mjs`. L'instance locale est réelle : API, Postgres, tâche de fond, simulateur.
  */
 import { randomUUID } from "node:crypto";
-import { demoAccessToken } from "./demo-auth.mjs";
+import { demoEmail, demoPassword } from "./demo-auth.mjs";
 import { effacerPosteLocal, empreintePosteDeveloppement } from "./effacer-poste.mjs";
 import { ibanFr, sirenDepuis, tvaFr } from "./essais-facturation.mjs";
 import { creerPosteEssai } from "./poste-essai.mjs";
 import { sleep, sqlServeur } from "./poste-session.mjs";
 import { retirerBoitesDuCabinet } from "./retirer-boites.mjs";
 
-const COMPTE = {
-  email: "collab-j5@cabinet-fictif.example",
-  password: "MotDePasseCollab123!",
-  secret: "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA",
-};
 const PLATEFORME = process.env.LEGALOS_PA_URL ?? "http://127.0.0.1:8090";
 
 /** Date civile à Paris, `decalage` jours après aujourd'hui. */
@@ -55,23 +50,16 @@ export async function creerCabinetFacturation(session) {
 
   /** Le jeton expire au bout de 15 minutes : chaque groupe en demande un neuf. */
   async function rafraichirJeton() {
-    const r = await apiJson("", "POST", "/auth/connexion", { email: titulaire, password: COMPTE.password, nom_appareil: `Recette ${marque}` });
+    const r = await apiJson("", "POST", "/auth/connexion", { email: titulaire, password: demoPassword, nom_appareil: `Recette ${marque}` });
     verifier("jeton de la recette", r.status === 200 && typeof r.json?.access_token === "string", String(r.status));
     jeton = r.json.access_token;
   }
 
-  // Le compte de recette partagé donne le mot de passe haché ; rien d'autre ne vient de son cabinet.
-  const jetonDemo = await demoAccessToken(session.api, `facturation-${marque}`);
-  const reference = await apiJson(jetonDemo, "POST", "/collaborateurs", {
-    email: COMPTE.email,
-    password: COMPTE.password,
-    totp_secret_base32: COMPTE.secret,
-  });
-  verifier("compte de référence", reference.status === 200, String(reference.status));
+  // Le compte de démonstration donne le mot de passe haché ; rien d'autre ne vient de son cabinet.
   await sqlServeur(
     `WITH c AS (INSERT INTO cabinets (id, slug, nom, totp_obligatoire) VALUES ('${cabinet}', 'facturation-${marque}', 'Cabinet Marchal', FALSE) RETURNING id)
      INSERT INTO utilisateurs (id, cabinet_id, email, password_hash, role)
-     SELECT '${randomUUID()}', c.id, '${titulaire}', u.password_hash, 'administrateur' FROM c, utilisateurs u WHERE u.id = '${reference.json.id}'`,
+     SELECT '${randomUUID()}', c.id, '${titulaire}', u.password_hash, 'administrateur' FROM c, utilisateurs u WHERE u.email = '${demoEmail}'`,
   );
   // L'instance ne va pas chercher pour lui le référentiel des juridictions chaque mois.
   await sqlServeur(`INSERT INTO cabinet_referentiel_prefs (cabinet_id, maj_le) VALUES ('${cabinet}', '2999-01-01')`);
@@ -186,7 +174,7 @@ export async function creerCabinetFacturation(session) {
   return {
     cabinet,
     titulaire,
-    motDePasse: COMPTE.password,
+    motDePasse: demoPassword,
     client,
     dossier,
     verifier,

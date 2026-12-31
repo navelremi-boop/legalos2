@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { eprouverCliquer, presser } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import {
   effacerPosteLocal,
@@ -33,11 +34,8 @@ const { fail, ok, marque, apiJson } = session;
 const choix = process.argv.find((a) => a.startsWith("--essais="))?.slice("--essais=".length).split(",") ?? null;
 
 const COMPTE_A = { email: demoEmail, password: demoPassword, secret: totpSecretB32 };
-const COMPTE_B = {
-  email: "collab-j5@cabinet-fictif.example",
-  password: "MotDePasseCollab123!",
-  secret: "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA",
-};
+/** Second compte, invité puis activé au début de la recette. */
+let COMPTE_B = null;
 /** Nom propre à un dossier restreint de A : cherché à l'écran et dans les octets de la base. */
 const MARQUE_A = `Zephyrine${marque}`;
 const lit = (texte) => `'${String(texte).replaceAll("'", "''")}'`;
@@ -1185,13 +1183,8 @@ async function preparer() {
   const claims = JSON.parse(Buffer.from(ctx.jeton.split(".")[1], "base64url").toString("utf8"));
   ctx.subA = claims.sub;
   ctx.cabinet = claims.cabinet_id;
-  const b = await apiJson(ctx.jeton, "POST", "/collaborateurs", {
-    email: COMPTE_B.email,
-    password: COMPTE_B.password,
-    totp_secret_base32: COMPTE_B.secret,
-  });
-  verifier("second compte fictif", b.status === 200, String(b.status));
-  ctx.subB = b.json.id;
+  COMPTE_B = await creerCollaborateur(session.api, ctx.jeton);
+  ctx.subB = COMPTE_B.id;
   ctx.restreint = await creerDossier(`${MARQUE_A} initial`, true);
   ctx.public = await creerDossier(`Public ${marque} initial`, false);
 }

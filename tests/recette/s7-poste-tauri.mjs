@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { attendrePage, cliquer } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 import { retirerBoitesSansEchec } from "./lib/retirer-boites.mjs";
@@ -31,8 +32,6 @@ const {
 
 const marque = String(Date.now()).slice(-6);
 const collabEmail = `s7-collab-${marque}@cabinet-fictif.example`;
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 const messageId = `<s7-poste-${randomUUID()}@cabinet.example>`;
 const motRecherche = `fenetre${marque}`;
 const adresseDemo = `demo.nominatif.${marque}@cabinet.example`;
@@ -99,11 +98,7 @@ async function main() {
   const texteCompte = await reponseCompte.text();
   if (!reponseCompte.ok) fail(`création compte ${reponseCompte.status} ${texteCompte.slice(0, 180)}`);
   if (texteCompte.includes(motCompte)) fail("mot de passe dans la réponse HTTP");
-  const collab = await json("/collaborateurs", jeton, "POST", {
-    email: collabEmail,
-    password: collabPassword,
-    totp_secret_base32: collabTotp,
-  });
+  const collab = await creerCollaborateur(api, jeton, { email: collabEmail });
   const dossierId = randomUUID();
   const dossier = await json("/dossiers", jeton, "POST", {
     id: dossierId,
@@ -236,7 +231,7 @@ async function main() {
   try {
     await waitCdp(posteB);
     const cdpB = await connectCdp(posteB.port);
-    await login(cdpB.send, collabEmail, collabPassword, collabTotp, `Poste B ${marque}`);
+    await login(cdpB.send, collab.email, collab.password, collab.secret, `Poste B ${marque}`);
     await attendre(
       "s7b",
       `SELECT COUNT(*) FROM comptes_mail WHERE adresse = '${adresseCollab}'`,

@@ -7,14 +7,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { attendrePage, cliquer, taperDans } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqlServeur, sqliteLocal } from "./lib/poste-session.mjs";
 
 const session = creerSession("dossiers-contacts");
 const { fail, ok, apiJson, assurerInstance, instanceUrl } = session;
-const collabEmail = "collab-j5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 await assurerInstance();
 const table = await sqlServeur(
@@ -191,21 +189,7 @@ for (const mot of ["professionnel", "particulier", "etranger"]) {
 }
 ok("API : fiche, rôles, lien réciproque, historique, SIREN, TVA, type_client");
 
-const creation = await fetch(`${instanceUrl}/api/collaborateurs`, {
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: `Bearer ${jeton}` },
-  body: JSON.stringify({
-    email: collabEmail,
-    password: collabPassword,
-    totp_secret_base32: collabTotp,
-  }),
-});
-if (!creation.ok && creation.status !== 409 && creation.status !== 400) {
-  const deja = await sqlServeur(
-    `SELECT 1 FROM utilisateurs WHERE email = '${collabEmail}'`,
-  ).catch(() => "");
-  if (deja !== "1") fail(`collaborateur ${creation.status}`);
-}
+const collab = await creerCollaborateur(session.api, jeton);
 
 session.resetPostes(["dca", "dcb"]);
 const posteA = session.startApp("dca", "9271");
@@ -374,7 +358,7 @@ const posteB = session.startApp("dcb", "9272");
 try {
   await session.waitCdp(posteB);
   const b = await session.connectCdp(posteB.port);
-  await session.login(b.send, collabEmail, collabPassword, collabTotp, `DC B ${session.marque}`);
+  await session.login(b.send, collab.email, collab.password, collab.secret, `DC B ${session.marque}`);
   const debutSync = Date.now();
   let publicVu = false;
   while (Date.now() - debutSync < 120_000) {

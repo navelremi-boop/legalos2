@@ -1,4 +1,5 @@
-//! Droit d'un utilisateur sur un dossier (§ 3.1) : le seul endroit de l'API qui lit `dossier_acces`.
+//! Droit d'un utilisateur sur un dossier (§ 3.1) : seul endroit de l'API qui en décide. La liste des membres se tient
+//! dans `routes/membres_dossier.rs`.
 //!
 //! Dossier absent, d'un autre cabinet ou restreint hors `dossier_acces` : un seul et même 404, sans rien révéler (règle
 //! de l'architecte du 20/10/2026, étendue à toute l'API le 22/10/2026), au rejeu comme à la première demande. Une route

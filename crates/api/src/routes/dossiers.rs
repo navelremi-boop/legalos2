@@ -15,6 +15,7 @@ use crate::conflits::{
 use crate::droits::{dossier_visible, exiger_dossier_visible};
 use crate::error::ApiError;
 use crate::routes::cabinets::{annee_civile_paris, initiales_utilisateur, remise_depuis_sql};
+use crate::routes::membres_dossier;
 use crate::state::AppState;
 
 const CHEMISES: &[&str] = &[
@@ -187,6 +188,9 @@ pub async fn creer_dossier(
         }));
     }
 
+    if body.restreint {
+        membres_dossier::verrouiller_droits(&mut tx, &claims).await?;
+    }
     let cabinet = sqlx::query_as::<_, (String, String)>(
         r#"
         SELECT reference_modele, reference_remise_a_zero
@@ -288,18 +292,7 @@ pub async fn creer_dossier(
     .map_err(|_| ApiError::internal("création dossier"))?;
 
     if body.restreint {
-        sqlx::query(
-            r#"
-            INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte)
-            VALUES ($1, $2, $1::text, $2::text)
-            ON CONFLICT DO NOTHING
-            "#,
-        )
-        .bind(body.id)
-        .bind(claims.sub)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| ApiError::internal("droit dossier"))?;
+        membres_dossier::ajouter(&mut tx, body.id, claims.sub).await?;
     }
 
     let visibilite = if body.restreint {

@@ -459,7 +459,7 @@ async fn scenario(url_base_jetable: String) {
             "création d'un compte",
             "POST",
             "/collaborateurs".to_owned(),
-            json!({"email": "nouveau@cabinet.example", "password": "un mot de passe long", "totp_secret_base32": "ABCDEFGHIJKLMNOP"}),
+            json!({"email": "nouveau@cabinet.example", "role": "collaborateur", "prenom": "Camille", "nom": "Exemple"}),
         ),
     ] {
         let (statut, _) = appel(&app, methode, &uri, &b, corps).await;
@@ -591,20 +591,11 @@ async fn scenario(url_base_jetable: String) {
         "POST",
         "/collaborateurs",
         &a,
-        json!({"email": "nouveau@cabinet.example", "password": "un mot de passe long", "totp_secret_base32": "ABCDEFGHIJKLMNOP"}),
+        json!({"email": "nouveau@cabinet.example", "role": "collaborateur", "prenom": "Camille", "nom": "Exemple"}),
     )
     .await;
     assert_eq!(statut, StatusCode::OK, "{cree}");
-    assert_eq!(
-        cree["role"],
-        json!("collaborateur"),
-        "un compte créé par l'API n'est jamais administrateur"
-    );
-    assert_eq!(
-        cree["codes_secours"].as_array().map(|codes| codes.len()),
-        Some(10),
-        "dix codes de secours, une seule fois"
-    );
+    assert_eq!(cree["role"], json!("collaborateur"));
     let (statut, liste_comptes) = appel(&app, "GET", "/collaborateurs", &a, Value::Null).await;
     assert_eq!(statut, StatusCode::OK);
     assert!(
@@ -612,8 +603,8 @@ async fn scenario(url_base_jetable: String) {
             .as_array()
             .expect("liste")
             .iter()
-            .all(|compte| compte.get("codes_secours").is_none()),
-        "la liste ne redonne pas les codes"
+            .all(|compte| compte["email"] != cree["email"] && compte.get("code").is_none()),
+        "un invité n'est pas encore un collaborateur actif, et la liste ne redonne aucun code"
     );
     let (_, liste_b) = appel(&app, "GET", "/messagerie/modeles", &b, Value::Null).await;
     assert!(liste_b

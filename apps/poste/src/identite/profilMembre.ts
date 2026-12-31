@@ -11,7 +11,8 @@ export type ProfilMembre = {
   id: string;
   email: string;
   role: string;
-  actif: boolean;
+  /** `actif`, `reinitialisation`, `invite` ou `desactive`. */
+  etat: string;
   civilite: string | null;
   prenom: string | null;
   nom: string | null;
@@ -55,6 +56,20 @@ export function libelleRole(role: string): string {
   return role === "administrateur" ? "Administrateur" : "Collaborateur";
 }
 
+/** État du compte à côté du nom ; rien pour un compte en service. */
+export function libelleEtat(etat: string): string {
+  switch (etat) {
+    case "actif":
+      return "";
+    case "invite":
+      return "Invité";
+    case "reinitialisation":
+      return "Réinitialisation en attente";
+    default:
+      return "Désactivé";
+  }
+}
+
 /** Le barreau et la toque se saisissent seulement pour un avocat ou un avocat collaborateur. */
 export function saisieBarreauToque(qualite: string): boolean {
   return estQualiteAvocat(qualite);
@@ -78,7 +93,7 @@ export function profilDepuisJson(json: unknown): ProfilMembre | null {
     id,
     email,
     role: texteNet(brut.role) ?? "collaborateur",
-    actif: brut.actif !== false,
+    etat: texteNet(brut.etat) ?? (brut.actif === false ? "desactive" : "actif"),
     civilite: texteNet(brut.civilite),
     prenom: texteNet(brut.prenom),
     nom: texteNet(brut.nom),

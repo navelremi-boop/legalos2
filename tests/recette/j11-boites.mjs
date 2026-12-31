@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { MOT_IMAP_TEST, connecterAuReseauApi, conteneur } from "./lib/moteur-mail.mjs";
 import { racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
@@ -344,16 +345,14 @@ async function main() {
   // Trois collaborateurs : A (démo), B, C
   // ==========================================================================================
   const jetonA = await demoAccessToken(api, `j11-boites-a-${marque}`);
-  const creerCollaborateur = async (lettre, totpSecret) => {
+  const ajouterCollaborateur = async (lettre) => {
     const email = `j11-boites-${lettre}-${marque}@cabinet-fictif.example`;
-    const mot = "MotDePasseCollab123!";
-    await exiger("/collaborateurs", jetonA, "POST", { email, password: mot, totp_secret_base32: totpSecret }, `création du collaborateur ${lettre}`);
-    const jeton = await accessToken(api, { email, password: mot, totpSecret, nomAppareil: `j11-boites-${lettre}-${marque}` });
-    const id = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = '${email}'`);
+    const { id, password, secret } = await creerCollaborateur(api, jetonA, { email });
+    const jeton = await accessToken(api, { email, password, totpSecret: secret, nomAppareil: `j11-boites-${lettre}-${marque}` });
     return { jeton, id };
   };
-  const b = await creerCollaborateur("b", "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA");
-  const c = await creerCollaborateur("c", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPI");
+  const b = await ajouterCollaborateur("b");
+  const c = await ajouterCollaborateur("c");
   const idA = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = '${demoEmail}'`);
   const cabinet = await sqlServeur(`SELECT cabinet_id FROM utilisateurs WHERE id = '${idA}'`);
   verifier("trois collaborateurs distincts", new Set([idA, b.id, c.id]).size === 3);

@@ -15,7 +15,8 @@
         "title": "LEGAL OS",
         "width": 1280,
         "height": 800,
-        "devtools": false
+        "devtools": false,
+        "generalAutofillEnabled": false
       }
     ],
     "security": {

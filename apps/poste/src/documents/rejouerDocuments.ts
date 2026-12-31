@@ -12,6 +12,8 @@ export type DependancesRejeu = {
   importEnCours: () => boolean;
   nonRenvoyes: () => Promise<readonly DocumentNonRenvoye[]>;
   renvoyer: (documentId: string) => Promise<unknown>;
+  /** Le document n'est plus ouvert à l'utilisateur : il quitte le poste. Vrai si c'est fait. */
+  retirerSiFerme: (documentId: string) => Promise<boolean>;
 };
 
 /** Rend vrai s'il reste des documents qu'un nouvel essai peut envoyer. */
@@ -36,6 +38,7 @@ export async function rejouerDocuments(deps: DependancesRejeu, refus: RegistreRe
     try {
       await deps.renvoyer(id);
     } catch (erreur) {
+      if (erreur instanceof VersionRefusee && erreur.statut === 404 && (await deps.retirerSiFerme(id))) continue;
       if (erreur instanceof VersionRefusee && erreur.definitive) {
         refus.noter({ documentId: id, nom, cause: erreur.cause, genre: "version" });
       } else {

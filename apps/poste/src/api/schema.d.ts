@@ -36,6 +36,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["activation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/activation/confirmer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirmer_activation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/codes-secours": {
         parameters: {
             query?: never;
@@ -78,6 +110,22 @@ export interface paths {
         get: operations["jwks"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/mot-de-passe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["changer_mot_de_passe"];
         delete?: never;
         options?: never;
         head?: never;
@@ -301,7 +349,7 @@ export interface paths {
         };
         get: operations["lister_collaborateurs"];
         put?: never;
-        post: operations["creer_collaborateur"];
+        post: operations["inviter_collaborateur"];
         delete?: never;
         options?: never;
         head?: never;
@@ -996,6 +1044,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dossiers/{dossier_id}/membres": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lire_membres"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dossiers/{dossier_id}/membres/{utilisateur_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ajouter_membre"];
+        post?: never;
+        delete: operations["retirer_membre"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dossiers/{dossier_id}/parties": {
         parameters: {
             query?: never;
@@ -1006,6 +1086,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["creer_partie"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dossiers/{dossier_id}/restreindre": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restreindre_dossier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dossiers/{dossier_id}/rouvrir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rouvrir_dossier"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2196,6 +2308,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/utilisateurs/{utilisateur_id}/desactiver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["desactiver_utilisateur"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/utilisateurs/{utilisateur_id}/profil": {
         parameters: {
             query?: never;
@@ -2210,6 +2338,70 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["modifier_profil_membre"];
+        trace?: never;
+    };
+    "/utilisateurs/{utilisateur_id}/reactiver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reactiver_utilisateur"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/utilisateurs/{utilisateur_id}/reinitialiser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reinitialiser_utilisateur"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/utilisateurs/{utilisateur_id}/reinviter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reinviter_utilisateur"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/utilisateurs/{utilisateur_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["changer_role_utilisateur"];
         trace?: never;
     };
 }
@@ -2247,6 +2439,18 @@ export interface components {
             rejeu: boolean;
             /** Format: int32 */
             tentatives: number;
+        };
+        ActivationRequest: {
+            /** @description Code remis par l'administrateur (invitation ou réinitialisation). Casse, espaces et tirets indifférents. */
+            code: string;
+            /** @description Douze caractères au moins. */
+            mot_de_passe: string;
+        };
+        ActivationResponse: {
+            /** @description Secret du second facteur, à enregistrer dans l'application d'authentification. */
+            secret_totp_base32: string;
+            /** @description Le même, pour un QR code. */
+            uri_otpauth: string;
         };
         AgendaResponse: {
             /** Format: int32 */
@@ -2395,6 +2599,18 @@ export interface components {
             /** @description Libellé français à afficher. */
             libelle: string;
         };
+        ChangerMotDePasseRequest: {
+            ancien_mot_de_passe: string;
+            code_secours?: string | null;
+            /** @description Code du second facteur, ou bien `code_secours` : l'un des deux, dès que le compte a un second facteur. */
+            code_totp?: string | null;
+            /** @description Douze caractères au moins. */
+            nouveau_mot_de_passe: string;
+        };
+        ChangerRoleRequest: {
+            /** @description `administrateur` ou `collaborateur`. */
+            role: string;
+        };
         ChronoMailResponse: {
             etat_classement: string;
             expediteur: string;
@@ -2407,6 +2623,16 @@ export interface components {
             /** Format: uuid */
             dossier_id: string;
         };
+        CodeActivationResponse: {
+            /** @description À remettre à l'intéressé, affiché une seule fois. À usage unique. */
+            code: string;
+            email: string;
+            /** @description Instant UTC, 72 heures après l'émission. */
+            expire_le: string;
+            role: string;
+            /** Format: uuid */
+            utilisateur_id: string;
+        };
         CodeSecoursRequest: {
             /** @description Code de secours à usage unique. */
             code: string;
@@ -2416,14 +2642,6 @@ export interface components {
         CodesSecoursResponse: {
             /** @description Dix codes, affichés une seule fois. Les précédents ne valent plus. */
             codes: string[];
-        };
-        CollaborateurCreeResponse: {
-            /** @description Dix codes, affichés une seule fois. Absents de la liste. */
-            codes_secours: string[];
-            email: string;
-            /** Format: uuid */
-            id: string;
-            role: string;
         };
         CollaborateurResponse: {
             email: string;
@@ -2499,6 +2717,18 @@ export interface components {
             /** Format: uuid */
             id: string;
             type_compte: string;
+        };
+        ConfirmerActivationRequest: {
+            /** @description Le même code d'activation. */
+            code: string;
+            /** @description Premier code du second facteur. */
+            code_totp: string;
+        };
+        ConfirmerActivationResponse: {
+            /** @description Dix codes, affichés une seule fois. */
+            codes_secours: string[];
+            /** @description Identifiant de connexion. */
+            email: string;
         };
         ConnexionModifiee: {
             adresse: string;
@@ -2664,11 +2894,6 @@ export interface components {
             nom: string;
             note?: string | null;
             telephone?: string | null;
-        };
-        CreerCollaborateurRequest: {
-            email: string;
-            password: string;
-            totp_secret_base32: string;
         };
         CreerCompte: components["schemas"]["ReglagesEnvoi"] & {
             adresse: string;
@@ -3056,6 +3281,13 @@ export interface components {
             genre: string;
             methode: string;
             url: string;
+        };
+        DesactiverUtilisateurRequest: {
+            /**
+             * Format: uuid
+             * @description Utilisateur actif qui reçoit les dossiers restreints dont le compte est le seul membre actif.
+             */
+            successeur_id?: string | null;
         };
         DesignationResponse: {
             /** Format: uuid */
@@ -3502,6 +3734,21 @@ export interface components {
              */
             verifiee: boolean;
         };
+        /** @description L'invité choisit lui-même son mot de passe ; le serveur génère son second facteur. */
+        InviterCollaborateurRequest: {
+            barreau?: string | null;
+            /** @description `madame` ou `monsieur`. */
+            civilite?: string | null;
+            /** @description Enregistré sans espaces autour, en minuscules. */
+            email: string;
+            nom: string;
+            prenom: string;
+            /** @description `avocat`, `avocat_collaborateur`, `juriste`, `assistant` ou `autre`. */
+            qualite?: string | null;
+            /** @description `administrateur` ou `collaborateur`. */
+            role: string;
+            toque?: string | null;
+        };
         IrrecouvrableRequest: {
             /** @description Date de pose (AAAA-MM-JJ). Absente : date du jour à Paris. */
             date?: string | null;
@@ -3556,6 +3803,22 @@ export interface components {
             email: string;
             /** Format: uuid */
             utilisateur_id: string;
+        };
+        MembreDossier: {
+            /** @description Faux : compte désactivé, qui ne peut plus ouvrir le dossier. */
+            actif: boolean;
+            email: string;
+            nom?: string | null;
+            prenom?: string | null;
+            /** Format: uuid */
+            utilisateur_id: string;
+        };
+        MembresDossierResponse: {
+            /** Format: uuid */
+            dossier_id: string;
+            /** @description Vide pour un dossier ouvert : tout le cabinet y a accès. */
+            membres: components["schemas"]["MembreDossier"][];
+            restreint: boolean;
         };
         MessageResponse: {
             /** Format: uuid */
@@ -4056,6 +4319,11 @@ export interface components {
             /** @description `madame` ou `monsieur`, nul tant que non saisi. */
             civilite?: string | null;
             email: string;
+            /**
+             * @description `actif`, `reinitialisation` (compte en service qui attend son code), `invite` (jamais activé, un code est en
+             *     attente ou échu) ou `desactive`.
+             */
+            etat: string;
             /** Format: uuid */
             id: string;
             initiales?: string | null;
@@ -4065,7 +4333,7 @@ export interface components {
             qualite?: string | null;
             /** Format: int64 */
             revision: number;
-            /** @description `administrateur` ou `collaborateur` ; ne se modifie pas par ces routes. */
+            /** @description `administrateur` ou `collaborateur` ; se change par `PATCH /utilisateurs/{id}/role`. */
             role: string;
             toque?: string | null;
         };
@@ -4200,6 +4468,10 @@ export interface components {
             rapprochees: number;
             /** Format: int32 */
             traitees: number;
+        };
+        RestreindreDossierRequest: {
+            /** @description Autres membres ; l'auteur de la demande l'est toujours. */
+            membres?: string[];
         };
         RetenirOrganismeRequest: {
             /** Format: uuid */
@@ -4560,6 +4832,108 @@ export interface operations {
             };
         };
     };
+    activation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivationRequest"];
+            };
+        };
+        responses: {
+            /** @description Mot de passe retenu et second facteur généré ; le compte reste fermé jusqu'à la confirmation. Recommencer remplace les deux */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivationResponse"];
+                };
+            };
+            /** @description Mot de passe trop court */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Code inconnu, déjà utilisé ou échu */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Trop d'essais */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    confirmer_activation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmerActivationRequest"];
+            };
+        };
+        responses: {
+            /** @description Compte actif, code d'activation consommé ; la connexion se fait ensuite normalement */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmerActivationResponse"];
+                };
+            };
+            /** @description Aucun mot de passe choisi avec ce code */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Code d'activation inconnu, déjà utilisé ou échu, ou code du second facteur faux */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Trop d'essais */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     regenerer_codes_secours: {
         parameters: {
             query?: never;
@@ -4611,7 +4985,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnexionResponse"];
                 };
             };
-            /** @description Identifiants invalides */
+            /** @description Identifiants invalides ou compte désactivé, sans dire lequel */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -4642,6 +5016,66 @@ export interface operations {
             };
         };
     };
+    changer_mot_de_passe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangerMotDePasseRequest"];
+            };
+        };
+        responses: {
+            /** @description Mot de passe changé, toutes les sessions fermées ; jetons neufs pour ce poste */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpVerifyResponse"];
+                };
+            };
+            /** @description Nouveau mot de passe trop court, second facteur absent ou en double */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié, session fermée ou poste révoqué */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Ancien mot de passe ou second facteur faux, sans dire lequel */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Trop d'essais */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     rafraichir: {
         parameters: {
             query?: never;
@@ -4664,7 +5098,7 @@ export interface operations {
                     "application/json": components["schemas"]["RafraichirResponse"];
                 };
             };
-            /** @description Jeton refusé ou poste révoqué */
+            /** @description Jeton refusé, poste révoqué, compte désactivé ou session fermée */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5290,7 +5724,7 @@ export interface operations {
             };
         };
     };
-    creer_collaborateur: {
+    inviter_collaborateur: {
         parameters: {
             query?: never;
             header?: never;
@@ -5299,17 +5733,26 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreerCollaborateurRequest"];
+                "application/json": components["schemas"]["InviterCollaborateurRequest"];
             };
         };
         responses: {
-            /** @description Collaborateur du cabinet (rôle collaborateur) et ses codes de secours, affichés une seule fois */
+            /** @description Invité créé, inactif, et son code d'activation, affiché une seule fois */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollaborateurCreeResponse"];
+                    "application/json": components["schemas"]["CodeActivationResponse"];
+                };
+            };
+            /** @description E-mail, rôle ou identité refusés */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
             /** @description Non authentifié */
@@ -5323,6 +5766,15 @@ export interface operations {
             };
             /** @description Réservé aux administrateurs du cabinet */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description E-mail déjà connu ; rien n'est modifié */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7384,6 +7836,158 @@ export interface operations {
             };
         };
     };
+    lire_membres: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dossier */
+                dossier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Membres du dossier */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembresDossierResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable, ou dont vous n'êtes pas membre */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    ajouter_membre: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dossier restreint */
+                dossier_id: string;
+                /** @description Utilisateur actif du cabinet */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Membre ajouté, ou déjà membre */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembresDossierResponse"];
+                };
+            };
+            /** @description Utilisateur inconnu, désactivé ou d'un autre cabinet */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable, ou dont vous n'êtes pas membre */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier ouvert à tout le cabinet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    retirer_membre: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dossier restreint */
+                dossier_id: string;
+                /** @description Membre à retirer, soi-même compris */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Membre retiré, ou déjà absent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable, ou dont vous n'êtes pas membre */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dernier membre actif, ou dossier ouvert à tout le cabinet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     creer_partie: {
         parameters: {
             query?: never;
@@ -7410,6 +8014,110 @@ export interface operations {
             };
             /** @description Non authentifié */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    restreindre_dossier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dossier ouvert */
+                dossier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestreindreDossierRequest"];
+            };
+        };
+        responses: {
+            /** @description Dossier restreint à ses membres, ou déjà restreint avec tous ceux de la liste */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembresDossierResponse"];
+                };
+            };
+            /** @description Utilisateur inconnu, désactivé ou d'un autre cabinet */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable, ou dont vous n'êtes pas membre */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier déjà restreint, avec d'autres membres */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    rouvrir_dossier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dossier restreint */
+                dossier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dossier ouvert à tout le cabinet, ou déjà ouvert ; sa liste de membres est oubliée */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembresDossierResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dossier introuvable, ou dont vous n'êtes pas membre */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11163,7 +11871,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Membres du cabinet (actifs ou non) avec leur identité */
+            /** @description Membres du cabinet, invités et désactivés compris, avec leur identité et leur état */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11183,6 +11891,78 @@ export interface operations {
             };
             /** @description Réservé aux administrateurs du cabinet */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    desactiver_utilisateur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Membre du cabinet */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DesactiverUtilisateurRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Compte désactivé, sessions fermées, code en attente éteint ; ou déjà dans cet état */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilMembreResponse"];
+                };
+            };
+            /** @description Le successeur n'est pas un autre utilisateur actif du cabinet */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Utilisateur introuvable ou d'un autre cabinet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dernier administrateur actif ; ou `successeur_requis` : seul membre actif de dossiers restreints, dont le message donne le nombre */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11246,6 +12026,255 @@ export interface operations {
             };
             /** @description Utilisateur introuvable ou d'un autre cabinet */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    reactiver_utilisateur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Membre du cabinet */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compte actif ; les sessions d'avant la désactivation restent fermées */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilMembreResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Utilisateur introuvable ou d'un autre cabinet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Compte jamais activé */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    reinitialiser_utilisateur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Membre actif dont le mot de passe et le second facteur tombent */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Code d'activation, affiché une seule fois ; mot de passe, second facteur, codes de secours et sessions ne valent plus */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeActivationResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Utilisateur introuvable ou d'un autre cabinet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Compte jamais activé ou désactivé, ou dernier administrateur actif */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    reinviter_utilisateur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Membre invité, jamais activé */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nouveau code d'activation, affiché une seule fois ; l'ancien ne vaut plus */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeActivationResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Utilisateur introuvable ou d'un autre cabinet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Compte déjà activé */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    changer_role_utilisateur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Membre du cabinet */
+                utilisateur_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangerRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Rôle changé, ou déjà celui-là */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilMembreResponse"];
+                };
+            };
+            /** @description Rôle inconnu */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Utilisateur introuvable ou d'un autre cabinet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Dernier administrateur actif */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -7,13 +7,11 @@
 import { randomUUID } from "node:crypto";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { cliquer } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { creerSession, sleep, sqliteLocal } from "./lib/poste-session.mjs";
 
 const session = creerSession("agenda-tauri");
 const { fail, ok } = session;
-const collabEmail = "collab-j5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 await session.assurerInstance();
 const table = await sqliteAttenteTable();
@@ -68,18 +66,7 @@ async function sqliteAttenteTable() {
   ).catch(() => "");
 }
 
-const creation = await fetch(`${session.instanceUrl}/api/collaborateurs`, {
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: `Bearer ${jeton}` },
-  body: JSON.stringify({
-    email: collabEmail,
-    password: collabPassword,
-    totp_secret_base32: collabTotp,
-  }),
-});
-if (!creation.ok && creation.status !== 409 && creation.status !== 400) {
-  fail(`collaborateur ${creation.status}`);
-}
+const collab = await creerCollaborateur(session.api, jeton);
 
 session.resetPostes(["aga", "b"]);
 let posteA = session.startApp("aga", "9281");
@@ -416,7 +403,7 @@ const posteB = session.startApp("b", "9282");
 try {
   await session.waitCdp(posteB);
   const b = await session.connectCdp(posteB.port);
-  await session.login(b.send, collabEmail, collabPassword, collabTotp, `Agenda B ${session.marque}`);
+  await session.login(b.send, collab.email, collab.password, collab.secret, `Agenda B ${session.marque}`);
   const debutSync = Date.now();
   let publicVu = false;
   while (Date.now() - debutSync < 120_000) {

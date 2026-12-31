@@ -23,6 +23,7 @@ pub mod identite_cabinet;
 pub mod instances;
 pub mod intercalaires;
 pub mod invitations;
+pub mod membres_dossier;
 pub mod messagerie;
 pub mod modeles_arborescence;
 pub mod modeles_documents;
@@ -72,6 +73,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/auth/totp/secours", post(auth::totp_secours))
         .route("/auth/codes-secours", post(auth::regenerer_codes_secours))
         .route("/auth/rafraichir", post(auth::rafraichir))
+        .route("/auth/activation", post(auth::activation))
+        .route(
+            "/auth/activation/confirmer",
+            post(auth::confirmer_activation),
+        )
+        .route("/auth/mot-de-passe", post(auth::changer_mot_de_passe))
         .route("/auth/jwks", get(auth::jwks))
         .route("/cabinets/me", get(cabinets::cabinet_me))
         .route("/cabinets/{cabinet_id}", patch(cabinets::patch_cabinet))
@@ -206,6 +213,22 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(instances::creer_service),
         )
         .route(
+            "/dossiers/{dossier_id}/membres",
+            get(membres_dossier::lire_membres),
+        )
+        .route(
+            "/dossiers/{dossier_id}/membres/{utilisateur_id}",
+            put(membres_dossier::ajouter_membre).delete(membres_dossier::retirer_membre),
+        )
+        .route(
+            "/dossiers/{dossier_id}/restreindre",
+            post(membres_dossier::restreindre_dossier),
+        )
+        .route(
+            "/dossiers/{dossier_id}/rouvrir",
+            post(membres_dossier::rouvrir_dossier),
+        )
+        .route(
             "/dossiers/{dossier_id}/instances",
             post(instances::creer_instance),
         )
@@ -249,7 +272,27 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/collaborateurs",
-            get(collaborateurs::lister_collaborateurs).post(collaborateurs::creer_collaborateur),
+            get(collaborateurs::lister_collaborateurs).post(collaborateurs::inviter_collaborateur),
+        )
+        .route(
+            "/utilisateurs/{utilisateur_id}/reinviter",
+            post(collaborateurs::reinviter_utilisateur),
+        )
+        .route(
+            "/utilisateurs/{utilisateur_id}/reinitialiser",
+            post(collaborateurs::reinitialiser_utilisateur),
+        )
+        .route(
+            "/utilisateurs/{utilisateur_id}/desactiver",
+            post(collaborateurs::desactiver_utilisateur),
+        )
+        .route(
+            "/utilisateurs/{utilisateur_id}/reactiver",
+            post(collaborateurs::reactiver_utilisateur),
+        )
+        .route(
+            "/utilisateurs/{utilisateur_id}/role",
+            patch(collaborateurs::changer_role_utilisateur),
         )
         .route("/repertoires", post(documents::creer_repertoire))
         .route(

@@ -36,7 +36,9 @@ pub mod verrous;
 
 use std::sync::Arc;
 
+use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, Method};
+use axum::response::Response;
 use axum::Router;
 use sqlx::PgPool;
 use tower_http::cors::{Any, CorsLayer};
@@ -52,8 +54,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(routes::router(state.clone()))
         .merge(SwaggerUi::new("/docs").url("/openapi.json", openapi))
         .layer(axum::middleware::from_fn(recette_compteurs::compter))
+        .layer(axum::middleware::map_response(sans_copie))
         .layer(couche_cors())
         .layer(TraceLayer::new_for_http())
+}
+
+/// La WebView du poste garde sinon une copie des réponses sur le disque, que ni un retrait de droits ni la
+/// synchronisation n'efface.
+async fn sans_copie(mut reponse: Response) -> Response {
+    reponse
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    reponse
 }
 
 /// Origines Tauri / WebView toujours acceptées (build distribué compris).

@@ -8,6 +8,7 @@ use base64::{
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 const DEBUT_PEM: &str = "-----BEGIN PRIVATE KEY-----";
@@ -78,36 +79,30 @@ impl JwtKeys {
         &self,
         issuer: &str,
         audience: &str,
-        user_id: Uuid,
-        cabinet_id: Uuid,
-        poste_id: Uuid,
+        porteur: &Porteur,
         ttl_secs: u64,
     ) -> anyhow::Result<String> {
-        let claims = AccessClaims::new(issuer, audience, user_id, cabinet_id, poste_id, ttl_secs);
+        let claims = AccessClaims::new(issuer, audience, porteur, ttl_secs);
         self.sign(&claims, "access")
     }
 
     pub fn sign_session(
         &self,
         issuer: &str,
-        user_id: Uuid,
-        cabinet_id: Uuid,
-        poste_id: Uuid,
+        porteur: &Porteur,
         ttl_secs: u64,
     ) -> anyhow::Result<String> {
-        let claims = SessionClaims::new(issuer, user_id, cabinet_id, poste_id, ttl_secs);
+        let claims = SessionClaims::new(issuer, porteur, ttl_secs);
         self.sign(&claims, "totp_pending")
     }
 
     pub fn sign_refresh(
         &self,
         issuer: &str,
-        user_id: Uuid,
-        cabinet_id: Uuid,
-        poste_id: Uuid,
+        porteur: &Porteur,
         ttl_secs: u64,
     ) -> anyhow::Result<String> {
-        let claims = RefreshClaims::new(issuer, user_id, cabinet_id, poste_id, ttl_secs);
+        let claims = RefreshClaims::new(issuer, porteur, ttl_secs);
         self.sign(&claims, "refresh")
     }
 
@@ -161,6 +156,14 @@ impl JwtKeys {
     }
 }
 
+/// À qui un jeton est remis, sur quel poste, et quand (horloge de la base).
+pub struct Porteur {
+    pub utilisateur_id: Uuid,
+    pub cabinet_id: Uuid,
+    pub poste_id: Uuid,
+    pub emis_le: OffsetDateTime,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AccessClaims {
     pub sub: Uuid,
@@ -172,27 +175,27 @@ pub struct AccessClaims {
     pub iat: u64,
     #[serde(rename = "typ")]
     pub token_type: String,
+    #[serde(default)]
+    pub emis_us: Option<i64>,
 }
 
 impl AccessClaims {
-    fn new(
-        issuer: &str,
-        audience: &str,
-        user_id: Uuid,
-        cabinet_id: Uuid,
-        poste_id: Uuid,
-        ttl_secs: u64,
-    ) -> Self {
+    pub fn emission(&self) -> OffsetDateTime {
+        emission(self.emis_us, self.iat)
+    }
+
+    fn new(issuer: &str, audience: &str, porteur: &Porteur, ttl_secs: u64) -> Self {
         let now = now_secs();
         Self {
-            sub: user_id,
-            cabinet_id,
-            poste_id,
+            sub: porteur.utilisateur_id,
+            cabinet_id: porteur.cabinet_id,
+            poste_id: porteur.poste_id,
             iss: issuer.into(),
             aud: audience.into(),
             iat: now,
             exp: now + ttl_secs,
             token_type: "access".into(),
+            emis_us: Some(microsecondes(porteur.emis_le)),
         }
     }
 }
@@ -207,19 +210,26 @@ pub struct SessionClaims {
     pub iat: u64,
     #[serde(rename = "typ")]
     pub token_type: String,
+    #[serde(default)]
+    pub emis_us: Option<i64>,
 }
 
 impl SessionClaims {
-    fn new(issuer: &str, user_id: Uuid, cabinet_id: Uuid, poste_id: Uuid, ttl_secs: u64) -> Self {
+    pub fn emission(&self) -> OffsetDateTime {
+        emission(self.emis_us, self.iat)
+    }
+
+    fn new(issuer: &str, porteur: &Porteur, ttl_secs: u64) -> Self {
         let now = now_secs();
         Self {
-            sub: user_id,
-            cabinet_id,
-            poste_id,
+            sub: porteur.utilisateur_id,
+            cabinet_id: porteur.cabinet_id,
+            poste_id: porteur.poste_id,
             iss: issuer.into(),
             iat: now,
             exp: now + ttl_secs,
             token_type: "totp_pending".into(),
+            emis_us: Some(microsecondes(porteur.emis_le)),
         }
     }
 }
@@ -234,21 +244,39 @@ pub struct RefreshClaims {
     pub iat: u64,
     #[serde(rename = "typ")]
     pub token_type: String,
+    #[serde(default)]
+    pub emis_us: Option<i64>,
 }
 
 impl RefreshClaims {
-    fn new(issuer: &str, user_id: Uuid, cabinet_id: Uuid, poste_id: Uuid, ttl_secs: u64) -> Self {
+    pub fn emission(&self) -> OffsetDateTime {
+        emission(self.emis_us, self.iat)
+    }
+
+    fn new(issuer: &str, porteur: &Porteur, ttl_secs: u64) -> Self {
         let now = now_secs();
         Self {
-            sub: user_id,
-            cabinet_id,
-            poste_id,
+            sub: porteur.utilisateur_id,
+            cabinet_id: porteur.cabinet_id,
+            poste_id: porteur.poste_id,
             iss: issuer.into(),
             iat: now,
             exp: now + ttl_secs,
             token_type: "refresh".into(),
+            emis_us: Some(microsecondes(porteur.emis_le)),
         }
     }
+}
+
+fn microsecondes(instant: OffsetDateTime) -> i64 {
+    i64::try_from(instant.unix_timestamp_nanos() / 1_000).unwrap_or(0)
+}
+
+/// Instant d'émission, à comparer à `utilisateurs.sessions_valides_depuis`. `iat` est à la seconde : un jeton d'avant
+/// `emis_us` est réputé émis au début de la sienne, donc avant tout changement survenu dans celle-ci.
+fn emission(emis_us: Option<i64>, iat: u64) -> OffsetDateTime {
+    let us = emis_us.map_or_else(|| i128::from(iat) * 1_000_000, i128::from);
+    OffsetDateTime::from_unix_timestamp_nanos(us * 1_000).unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
 fn now_secs() -> u64 {
@@ -356,14 +384,21 @@ mod tests {
     fn un_jeton_signe_se_relit_et_une_autre_cle_le_refuse() {
         let (cle, _) = JwtKeys::generer().expect("clé");
         let (autre, _) = JwtKeys::generer().expect("autre clé");
-        let (u, c, p) = (Uuid::nil(), Uuid::nil(), Uuid::nil());
+        let porteur = Porteur {
+            utilisateur_id: Uuid::from_u128(1),
+            cabinet_id: Uuid::nil(),
+            poste_id: Uuid::nil(),
+            emis_le: OffsetDateTime::from_unix_timestamp_nanos(1_798_000_000_123_456_000)
+                .expect("instant"),
+        };
         let jeton = cle
-            .sign_access("emetteur", "public", u, c, p, 60)
+            .sign_access("emetteur", "public", &porteur, 60)
             .expect("signature");
         let claims = cle
             .decode_access("emetteur", "public", &jeton)
             .expect("lecture");
-        assert_eq!(claims.sub, u);
+        assert_eq!(claims.sub, porteur.utilisateur_id);
+        assert_eq!(claims.emission(), porteur.emis_le);
         assert!(autre.decode_access("emetteur", "public", &jeton).is_err());
     }
 }

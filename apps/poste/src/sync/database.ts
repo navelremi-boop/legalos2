@@ -44,7 +44,15 @@ async function ouvrirBase(): Promise<PowerSyncTauriDatabase> {
   });
   traceBase.ouverte();
   await database.init();
+  // Ce que la synchronisation retire (dossier fermé à cet utilisateur) ne reste pas lisible dans le fichier.
+  await database.execute("PRAGMA secure_delete = ON");
+  await compacterJournal(database);
   return database;
+}
+
+/** Reporte le journal de SQLite dans la base et le vide : il garde sinon les pages d'avant une suppression. */
+export async function compacterJournal(database: PowerSyncTauriDatabase): Promise<void> {
+  await database.execute("PRAGMA wal_checkpoint(TRUNCATE)");
 }
 
 async function fermerBase(database: PowerSyncTauriDatabase): Promise<void> {

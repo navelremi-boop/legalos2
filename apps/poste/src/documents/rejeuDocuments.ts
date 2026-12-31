@@ -23,6 +23,8 @@ const DEPENDANCES: DependancesRejeu = {
   importEnCours: () => operationsEnCours().some((genre) => genre !== "mail"),
   nonRenvoyes: documentsNonRenvoyes,
   renvoyer: renvoyerModification,
+  // Chargé à l'emploi : il ouvre la base, que ce module n'a pas à connaître.
+  retirerSiFerme: async (id) => (await import("@/documents/retraitDocuments")).retirerDocumentSiFerme(id),
 };
 
 /** Annonce les refus nouveaux : l'utilisateur n'a rien demandé à cet instant, aucun écran ne les attend. */

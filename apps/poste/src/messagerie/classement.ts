@@ -9,6 +9,10 @@ export type EtatClassement = "classe" | "suggestion" | "a_classer";
 /** Condition SQL (base locale) des mails à classer, partagée avec le badge de la navigation. */
 export const CONDITION_SQL_A_CLASSER = "etat_classement IN ('a_classer', 'suggestion')";
 
+/** Dossier suggéré : `messages` le tait quand il est restreint, ses membres le reçoivent à part. */
+export const SUGGESTION_SQL =
+  "COALESCE(suggestion_dossier_id, (SELECT s.dossier_id FROM suggestions_restreintes s WHERE s.id = messages.id)) AS suggestion_dossier_id";
+
 export type MailClassable = {
   etat_classement: string | null;
   lu?: number | boolean | null;

@@ -89,6 +89,8 @@ pub fn run() {
             document_cache::noter_envoi_document,
             document_cache::documents_non_renvoyes,
             document_cache::fichiers_annexes,
+            document_cache::documents_recus,
+            document_cache::retirer_document_cache,
             document_cache::chemin_cache_document,
             document_cache::ouvrir_document_cache,
             document_cache::lire_octets_cache,

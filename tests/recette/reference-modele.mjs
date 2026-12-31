@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -482,24 +483,7 @@ async function executer() {
   await restaurerDefaut();
 
   // (l) responsable ≠ créateur, initiales figées ; défaut = créateur
-  const collab = {
-    email: `bernard.dupont.${randomUUID().slice(0, 8)}@cabinet-fictif.example`,
-    password: "MotDePasseCollab123!",
-    totp_secret_base32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-  };
-  const creationB = await fetch(`${api}/collaborateurs`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: collab.email,
-      password: collab.password,
-      totp_secret_base32: collab.totp_secret_base32,
-    }),
-  });
-  if (!creationB.ok) fail(`collaborateur B → ${creationB.status}`);
-  const corpsB = await creationB.json();
-  const utilisateurB = corpsB.id;
-  if (!utilisateurB) fail("collaborateur B sans id");
+  const { id: utilisateurB } = await creerCollaborateur(api, jeton);
   const setIniA = await sqlServeur(
     `UPDATE utilisateurs SET initiales = 'AA' WHERE id = '${utilisateurA}'`,
   );

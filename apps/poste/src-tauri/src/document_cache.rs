@@ -641,6 +641,34 @@ pub async fn fichiers_annexes(app: AppHandle) -> Result<Vec<FichierAnnexe>, Stri
 }
 
 #[tauri::command]
+pub async fn documents_recus(app: AppHandle) -> Result<Vec<String>, String> {
+    hors_effacement(move || references::recus(&LieuxPoste::depuis_app(&app)?))
+        .await
+        .map_err(|_| "lecture du cache interrompue".to_owned())?
+}
+
+/// Le dossier du document n'est plus ouvert à l'utilisateur : voir `references::retirer`.
+#[tauri::command]
+pub async fn retirer_document_cache(
+    app: AppHandle,
+    document_id: String,
+) -> Result<Option<String>, String> {
+    hors_effacement(move || {
+        let state = app.state::<SurveillanceDocuments>();
+        let _garde = state.ecriture()?;
+        let nom = references::retirer(&LieuxPoste::depuis_app(&app)?, &document_id)?;
+        state
+            .watchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&uuid_document(&document_id)?);
+        Ok(nom)
+    })
+    .await
+    .map_err(|_| "retrait du cache interrompu".to_owned())?
+}
+
+#[tauri::command]
 pub fn chemin_cache_document(
     app: AppHandle,
     document_id: String,
@@ -877,7 +905,7 @@ mod tests {
     use crate::jeton::essais::Instance;
     use crate::lieux::essais::{ecrire, Dossier};
     use crate::non_envoyees::essais::base_du_sdk;
-    use crate::references::{empreinte, non_renvoye, non_renvoyes};
+    use crate::references::{empreinte, non_renvoye, non_renvoyes, recus, retirer};
     use std::fs;
 
     const UUID_OK: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -1206,6 +1234,54 @@ mod tests {
         assert_eq!(contenu(&renomme), b"v2");
         assert_eq!(nombre_non_renvoyes(&lieux), 0);
         assert_eq!(fichier_existant_du_document(&lieux, UUID_OK), Ok(renomme));
+    }
+
+    #[test]
+    fn un_document_ferme_quitte_le_cache_avec_ses_annexes_et_sa_reference() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Poste);
+        assert_eq!(recus(&lieux), Ok(vec![]), "jamais reçu par l'instance");
+        ranger(&lieux, b"v1", Provenance::Instance);
+        assert_eq!(recus(&lieux), Ok(vec![UUID_OK.to_owned()]));
+        let repertoire = chemin.parent().expect("répertoire").to_path_buf();
+        ecrire(&repertoire.join("export.pdf"), b"annexe");
+        assert_eq!(
+            retirer(&lieux, UUID_OK),
+            Ok(None),
+            "tout l'essentiel est sur l'instance"
+        );
+        assert!(!repertoire.exists());
+        assert_eq!(recus(&lieux), Ok(vec![]));
+
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        ecrire(&chemin, b"v1 et ma modification");
+        assert_eq!(retirer(&lieux, UUID_OK), Ok(Some("note.docx".to_owned())));
+        assert_eq!(nombre_non_renvoyes(&lieux), 0);
+        assert!(!crate::lieux::contient_un_fichier(&lieux.references()));
+        assert_eq!(retirer(&lieux, UUID_OK), Ok(None), "déjà parti");
+        assert!(retirer(&lieux, "../ailleurs").is_err());
+    }
+
+    /// Un éditeur qui tient le fichier empêche sa suppression sous Windows : la référence reste, la passe suivante aboutit.
+    #[cfg(windows)]
+    #[test]
+    fn un_document_tenu_par_un_programme_part_une_fois_libere() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        let chemin = ranger(&lieux, b"v1", Provenance::Instance);
+        ecrire(&chemin, b"v1 et ma modification");
+        let tenu = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&chemin)
+            .expect("ouverture");
+        assert!(retirer(&lieux, UUID_OK).is_err());
+        assert_eq!(recus(&lieux), Ok(vec![UUID_OK.to_owned()]));
+        drop(tenu);
+        assert_eq!(retirer(&lieux, UUID_OK), Ok(Some("note.docx".to_owned())));
+        assert!(!chemin.exists());
     }
 
     #[test]

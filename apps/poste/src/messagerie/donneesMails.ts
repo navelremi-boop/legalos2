@@ -1,6 +1,7 @@
 import type { CommonPowerSyncDatabase } from "@powersync/common";
 import { lireInvitations } from "@/agenda/donneesInvitations";
 import { listerBrouillons } from "@/messagerie/brouillons";
+import { SUGGESTION_SQL } from "@/messagerie/classement";
 import type { LigneBrouillon } from "@/messagerie/etatRedaction";
 import type { CompteLocal, DossierLocal, InvitationLocale, MailLocal } from "@/messagerie/typesMails";
 
@@ -26,7 +27,7 @@ export async function lireDonneesMails(database: CommonPowerSyncDatabase): Promi
     database.getAll<MailLocal>(
       `SELECT id, message_id, objet, expediteur, destinataires_texte, pieces_texte, extrait_texte,
               substr(texte_brut, 1, 240) AS debut_texte, etat_classement, dossier_id,
-              suggestion_dossier_id, titulaire_id, lu, dossier_imap, date_entete, cree_le
+              ${SUGGESTION_SQL}, titulaire_id, lu, dossier_imap, date_entete, cree_le
        FROM messages ORDER BY COALESCE(date_entete, cree_le) DESC`,
     ),
     database.getAll<DossierLocal>("SELECT id, nom, chemise, reference FROM dossiers"),

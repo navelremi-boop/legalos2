@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { FormulaireProfil } from "@/identite/FormulaireProfil";
 import { inviterACompleter, libelleMembre } from "@/identite/libelleMembre";
 import { enregistrerProfil, listerUtilisateurs } from "@/identite/profilApi";
-import { libelleQualite, libelleRole, type ProfilMembre } from "@/identite/profilMembre";
+import { libelleEtat, libelleQualite, libelleRole, type ProfilMembre } from "@/identite/profilMembre";
 import { fr } from "@/lib/fr";
 
 type PanneauUtilisateursProps = {
@@ -76,7 +76,7 @@ export function PanneauUtilisateurs({ instanceUrl, horsLigne, membresFixes }: Pa
                   <b data-testid="utilisateur-libelle">{fr(libelleMembre(membre))}</b>
                   <small>
                     {inviterACompleter(membre) ? fr("Identité à compléter") : fr(membre.email)}
-                    {membre.actif ? "" : fr(" — Désactivé")}
+                    {libelleEtat(membre.etat) === "" ? "" : fr(` — ${libelleEtat(membre.etat)}`)}
                   </small>
                 </span>
                 <span>{fr(libelleQualite(membre.qualite))}</span>

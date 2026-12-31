@@ -416,6 +416,28 @@ fn documents_du_cache(lieux: &LieuxPoste) -> Result<Vec<String>, String> {
     Ok(documents)
 }
 
+/// Documents du cache dont l'instance a eu le contenu. Sans référence (cache d'avant elles), le doute les compte.
+pub fn recus(lieux: &LieuxPoste) -> Result<Vec<String>, String> {
+    let mut documents = documents_du_cache(lieux)?;
+    documents.retain(|id| lire(lieux, id).is_none_or(|r| !r.scellees.is_empty()));
+    Ok(documents)
+}
+
+/// Efface le document du cache, avec ses fichiers annexes et sa référence. Rend son nom s'il portait une modification
+/// pas encore renvoyée. Un fichier tenu par un autre programme est une erreur : la référence reste, pour y revenir.
+pub fn retirer(lieux: &LieuxPoste, document_id: &str) -> Result<Option<String>, String> {
+    let id = uuid_document(document_id)?;
+    let nom = non_renvoye(lieux, &id)?.map(|document| document.nom);
+    match std::fs::remove_dir_all(lieux.cache_documents().join(&id)) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.to_string()),
+        _ => {}
+    }
+    match std::fs::remove_file(chemin_reference(lieux, &id)?) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.to_string()),
+        _ => Ok(nom),
+    }
+}
+
 /// Documents du cache dont l'instance n'a pas le contenu : modifiés, ou jamais scellés. Le nom est celui du fichier
 /// que `fichier_courant` rend.
 pub fn non_renvoyes(lieux: &LieuxPoste) -> Result<Vec<DocumentNonRenvoye>, String> {

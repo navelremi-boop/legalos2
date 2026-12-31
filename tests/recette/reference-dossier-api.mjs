@@ -11,6 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -232,22 +233,8 @@ async function envoyer(jetonAppel, corps) {
 
 // Dossier restreint : le rejeu par un collaborateur hors dossier_acces ne renvoie rien (§ 3.1).
 {
-  const collab = {
-    email: "collab-reference@cabinet-fictif.example",
-    password: "MotDePasseCollab123!",
-    totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-  };
-  const creation = await fetch(`${api}/collaborateurs`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${jeton}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: collab.email,
-      password: collab.password,
-      totp_secret_base32: collab.totpSecret,
-    }),
-  });
-  if (!creation.ok && creation.status !== 409) fail(`collaborateur → ${creation.status}`);
-  const jetonCollab = await accessToken(api, { ...collab, nomAppareil: "reference-dossier-collab" });
+  const collab = await creerCollaborateur(api, jeton);
+  const jetonCollab = await accessToken(api, { ...collab, totpSecret: collab.secret, nomAppareil: "reference-dossier-collab" });
   const id = randomUUID();
   const corps = {
     id,

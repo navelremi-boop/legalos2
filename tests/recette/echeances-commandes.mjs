@@ -15,7 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calculerDelaiComplet, ecrireDate, joursFeriesMetropole } from "../../apps/poste/src/delais/moteur.ts";
 import { eprouverCliquer, presser } from "./lib/cliquer.mjs";
-import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { demoEmail, demoPassword } from "./lib/demo-auth.mjs";
 import { effacerPosteLocal, empreintePosteDeveloppement } from "./lib/effacer-poste.mjs";
 import { creerPosteEssai, norme } from "./lib/poste-essai.mjs";
 import { retirerBoitesDuCabinet } from "./lib/retirer-boites.mjs";
@@ -26,11 +26,6 @@ const { ok, marque, apiJson } = session;
 const choix = process.argv.find((a) => a.startsWith("--essais="))?.slice("--essais=".length).split(",") ?? null;
 const captures = process.argv.includes("--captures");
 
-const COLLAB = {
-  email: "collab-j5@cabinet-fictif.example",
-  password: "MotDePasseCollab123!",
-  secret: "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA",
-};
 const lit = (texte) => `'${String(texte).replaceAll("'", "''")}'`;
 
 function verifier(description, condition, detail) {
@@ -87,10 +82,7 @@ const civils = (jour) => Math.round((date(jour) - date(AUJOURDHUI)) / 86_400_000
 const ctx = { cabinet: randomUUID(), titulaire: "", collab: "", jeton: "", postes: [] };
 
 async function creerCabinet() {
-  // Le compte de recette partagé donne le mot de passe haché ; rien d'autre ne vient de son cabinet.
-  const jetonDemo = await demoAccessToken(session.api, `echeances-${marque}`);
-  const b = await apiJson(jetonDemo, "POST", "/collaborateurs", { email: COLLAB.email, password: COLLAB.password, totp_secret_base32: COLLAB.secret });
-  verifier("compte de référence", b.status === 200, String(b.status));
+  // Le compte de démonstration donne le mot de passe haché ; rien d'autre ne vient de son cabinet.
   ctx.titulaire = `titulaire-${marque}@cabinet-fictif.example`;
   ctx.collab = `associe-${marque}@cabinet-fictif.example`;
   await sqlServeur(
@@ -99,7 +91,7 @@ async function creerCabinet() {
      SELECT v.id::uuid, c.id, v.email, u.password_hash, v.role
      FROM c, utilisateurs u,
           (VALUES ('${randomUUID()}', ${lit(ctx.titulaire)}, 'administrateur'), ('${randomUUID()}', ${lit(ctx.collab)}, 'collaborateur')) AS v (id, email, role)
-     WHERE u.id = '${b.json.id}'`,
+     WHERE u.email = '${demoEmail}'`,
   );
   // Cabinet d'essai : l'instance ne va pas lui chercher le référentiel des juridictions chaque mois.
   await sqlServeur(`INSERT INTO cabinet_referentiel_prefs (cabinet_id, maj_le) VALUES ('${ctx.cabinet}', '2999-01-01')`);
@@ -107,7 +99,7 @@ async function creerCabinet() {
 
 /** Le jeton expire au bout de 15 minutes : chaque groupe en demande un neuf. */
 async function rafraichirJeton() {
-  const r = await apiJson("", "POST", "/auth/connexion", { email: ctx.titulaire, password: COLLAB.password, nom_appareil: `Recette échéances ${marque}` });
+  const r = await apiJson("", "POST", "/auth/connexion", { email: ctx.titulaire, password: demoPassword, nom_appareil: `Recette échéances ${marque}` });
   verifier("jeton de la recette", r.status === 200 && typeof r.json?.access_token === "string", String(r.status));
   ctx.jeton = r.json.access_token;
 }
@@ -268,9 +260,9 @@ function nouveauPoste(prefixe, port) {
 async function ouvrirCoque(poste, email) {
   if (!poste.enMarche()) await poste.demarrer();
   const ecran = await poste.attendreEcran(["login", "creds", "verrou", "local"], 60_000, "aucun écran au démarrage");
-  if (ecran === "verrou") verifier("déverrouillage", (await poste.essayerMotDePasse(COLLAB.password)).ecran === "local");
+  if (ecran === "verrou") verifier("déverrouillage", (await poste.essayerMotDePasse(demoPassword)).ecran === "local");
   if (ecran === "login" || ecran === "creds") {
-    const refus = await poste.connecter({ email, password: COLLAB.password, nomAppareil: `Échéances ${marque}` });
+    const refus = await poste.connecter({ email, password: demoPassword, nomAppareil: `Échéances ${marque}` });
     verifier("connexion au cabinet d'essai", refus === null, refus);
   }
   await poste.attendreCoque();
@@ -1427,7 +1419,7 @@ async function confirmerDeconnexion(poste) {
   await poste.attendreEcran(["login", "creds"], 30_000, "pas d'écran de connexion après la déconnexion");
 }
 const motDePasseAccepte = async (poste) => {
-  verifier("déverrouillage", (await poste.essayerMotDePasse(COLLAB.password)).ecran === "local");
+  verifier("déverrouillage", (await poste.essayerMotDePasse(demoPassword)).ecran === "local");
   await poste.attendreCoque();
 };
 
@@ -1631,7 +1623,7 @@ async function essaiB12Force(poste) {
   // Session neuve, sous un nom d'appareil à elle : le poste à révoquer doit être connu.
   await poste.deconnecter();
   const appareil = `Révoqué ${marque}`;
-  verifier("connexion", (await poste.connecter({ email: ctx.titulaire, password: COLLAB.password, nomAppareil: appareil })) === null);
+  verifier("connexion", (await poste.connecter({ email: ctx.titulaire, password: demoPassword, nomAppareil: appareil })) === null);
   await demarrerChronometre(poste, dossier);
   await laisserCourir(poste);
   // Une saisie en cours ne retient pas une fermeture forcée.
@@ -1668,7 +1660,7 @@ async function essaiB12Compte(poste) {
   await poste.js(`localStorage.setItem("legalos.redaction.essai", "reste")`);
 
   // Tout est envoyé : la base est refaite pour le second compte. Le temps du premier n'y passe pas.
-  verifier("second compte accepté", (await poste.connecter({ email: ctx.collab, password: COLLAB.password, nomAppareil: `Autre ${marque}` })) === null);
+  verifier("second compte accepté", (await poste.connecter({ email: ctx.collab, password: demoPassword, nomAppareil: `Autre ${marque}` })) === null);
   await poste.attendreCoque();
   await ouvrirChronometre(poste);
   verifier("le second compte n'a pas de chronomètre", (await phaseChrono(poste)) === "arrete" && (await dureeChrono(poste)) === "0 h", await dureeChrono(poste));
@@ -1682,7 +1674,7 @@ async function essaiB12Compte(poste) {
   await demanderDeconnexion(poste);
   await confirmerDeconnexion(poste);
 
-  verifier("retour du premier compte", (await poste.connecter({ email: ctx.titulaire, password: COLLAB.password, nomAppareil: `Échéances ${marque}` })) === null);
+  verifier("retour du premier compte", (await poste.connecter({ email: ctx.titulaire, password: demoPassword, nomAppareil: `Échéances ${marque}` })) === null);
   await poste.attendreCoque();
   await ouvrirChronometre(poste);
   verifier("le premier compte retrouve le sien, en pause", (await phaseChrono(poste)) === "pause", await phaseChrono(poste));

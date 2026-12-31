@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { cliquer } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { lieuxPoste } from "./lib/effacer-poste.mjs";
 import { creerSession, racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
@@ -20,9 +21,6 @@ const EST_REFERENCE = new RegExp(`^${REFERENCE}$`, "u");
 const CONTIENT_REFERENCE = new RegExp(REFERENCE, "u");
 const rgPublic = `RG${marque}A`;
 const rgRestreint = `RG${marque}R`;
-const collabEmail = "collab-j5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 const lancerPoste = (id) => session.startApp(id, id === "a" ? "9222" : "9232");
 
@@ -202,16 +200,7 @@ const sante = await fetch(`${instanceUrl}/health`).catch(() => null);
 if (!sante?.ok) fail("instance injoignable");
 
 const jeton = await demoAccessToken(`${instanceUrl}/api`, "j5-creation-collab");
-const creation = await fetch(`${instanceUrl}/api/collaborateurs`, {
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: `Bearer ${jeton}` },
-  body: JSON.stringify({
-    email: collabEmail,
-    password: collabPassword,
-    totp_secret_base32: collabTotp,
-  }),
-});
-if (!creation.ok) fail(`collaborateur ${creation.status}`);
+const collab = await creerCollaborateur(api, jeton);
 console.log("j5-poste: collaborateur fictif prêt");
 
 session.resetPostes(["a", "b"]);
@@ -411,7 +400,7 @@ try {
   );
   if (partiesRestreintes !== "1") fail(`parties restreintes serveur (${partiesRestreintes})`);
   const accesEtranger = await sqlServeur(
-    `SELECT COUNT(*) FROM dossier_acces a JOIN utilisateurs u ON u.id = a.utilisateur_id WHERE a.dossier_id = '${idRestreint}' AND u.email = '${collabEmail}'`,
+    `SELECT COUNT(*) FROM dossier_acces a JOIN utilisateurs u ON u.id = a.utilisateur_id WHERE a.dossier_id = '${idRestreint}' AND u.email = '${collab.email}'`,
   );
   if (accesEtranger !== "0") fail(`accès collab sur restreint (${accesEtranger})`);
   console.log("j5-poste: deux dossiers sur le serveur (chemise + cloisonnement)");
@@ -442,7 +431,7 @@ try {
   try {
     await waitCdp(posteB);
     const sessionB = await connectCdp(posteB.port);
-    await login(sessionB.send, collabEmail, collabPassword, collabTotp, "Poste B J5");
+    await login(sessionB.send, collab.email, collab.password, collab.secret, "Poste B J5");
     const debutB = Date.now();
     let local = "";
     while (Date.now() - debutB < 90_000) {

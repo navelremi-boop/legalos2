@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken } from "./lib/demo-auth.mjs";
 import { racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
 import { conteneur, connecterAuReseauApi, MOT_IMAP_TEST } from "./lib/moteur-mail.mjs";
@@ -993,23 +994,8 @@ async function main() {
   // --- Deux collaborateurs du même cabinet -------------------------------------------------
   const jetonA = await demoAccessToken(api, `j11-redaction-a-${marque}`);
   const emailB = `j11-redaction-${marque}@cabinet-fictif.example`;
-  const collabB = {
-    email: emailB,
-    password: "MotDePasseCollab123!",
-    totpSecret: "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA",
-  };
-  await exiger(
-    "/collaborateurs",
-    jetonA,
-    "POST",
-    {
-      email: collabB.email,
-      password: collabB.password,
-      totp_secret_base32: collabB.totpSecret,
-    },
-    "création du collaborateur B",
-  );
-  const jetonB = await accessToken(api, { ...collabB, nomAppareil: `j11-redaction-b-${marque}` });
+  const collabB = await creerCollaborateur(api, jetonA, { email: emailB });
+  const jetonB = await accessToken(api, { ...collabB, totpSecret: collabB.secret, nomAppareil: `j11-redaction-b-${marque}` });
 
   // --- Message reçu à répondre / transférer ------------------------------------------------
   const idOrigine = `<orig-${marque}@example.com>`;

@@ -400,7 +400,7 @@ streams:
   messages_publics:
     auto_subscribe: true
     query: |
-      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, messages.suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
+      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
       FROM messages
       WHERE messages.visibilite = 'public'
         AND messages.dossier_id IS NOT NULL
@@ -409,7 +409,7 @@ streams:
   messages_restreints:
     auto_subscribe: true
     query: |
-      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, messages.suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
+      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
       FROM messages
       INNER JOIN groupe_acces_membres ON messages.groupe_acces = groupe_acces_membres.groupe_id
       WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
@@ -417,7 +417,7 @@ streams:
   messages_a_classer:
     auto_subscribe: true
     query: |
-      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, messages.suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
+      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
       FROM messages
       WHERE messages.dossier_id IS NULL
         AND messages.titulaire_id IS NULL
@@ -428,7 +428,7 @@ streams:
   messages_nominatifs:
     auto_subscribe: true
     query: |
-      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, messages.suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
+      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
       FROM messages
       WHERE messages.titulaire_id::text = auth.user_id()
         AND messages.cabinet_id::text = auth.parameter('cabinet_id')
@@ -436,12 +436,23 @@ streams:
   messages_boites_partagees:
     auto_subscribe: true
     query: |
-      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, messages.suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
+      SELECT messages.id, messages.cabinet_id, messages.dossier_id, messages.message_id, messages.objet, messages.expediteur, messages.destinataires_texte, messages.pieces_texte, messages.extrait_texte, messages.etat_classement, CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id, messages.visibilite, messages.restreint, messages.revision, messages.texte_brut, messages.titulaire_id, messages.lu, messages.dossier_imap, messages.drapeaux_texte, messages.arrivee_seq, messages.arrivee_notifiable, messages.date_entete::text AS date_entete, messages.cree_le::text AS cree_le
       FROM messages
       INNER JOIN membres_boite_partagee ON messages.compte_id = membres_boite_partagee.compte_id
       WHERE membres_boite_partagee.utilisateur_texte = auth.user_id()
         AND messages.visibilite = 'public'
         AND messages.cabinet_id::text = auth.parameter('cabinet_id')
+
+  # Dossier suggéré à la boîte de classement quand il est restreint : à ses seuls membres. Les flux messages_* le taisent.
+  suggestions_restreintes:
+    auto_subscribe: true
+    query: |
+      SELECT suggestions_restreintes.id, suggestions_restreintes.suggestion_dossier_id AS dossier_id
+      FROM messages AS "suggestions_restreintes"
+      INNER JOIN groupe_acces_membres ON suggestions_restreintes.suggestion_groupe = groupe_acces_membres.groupe_id
+      WHERE groupe_acces_membres.utilisateur_texte = auth.user_id()
+        AND suggestions_restreintes.titulaire_id IS NULL
+        AND suggestions_restreintes.boite_partagee = false
 
   comptes_nominatifs:
     auto_subscribe: true

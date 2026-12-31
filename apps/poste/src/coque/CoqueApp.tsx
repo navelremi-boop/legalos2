@@ -42,6 +42,7 @@ import { libelleReferenceDossier } from "@/lib/referenceDossier";
 import { DossierOuvert, type DossierVue, type OuvertureDossier } from "@/screens/DossierOuvert";
 import { Dossiers } from "@/screens/Dossiers";
 import { Contacts } from "@/screens/Contacts";
+import { annoncesDuPoste } from "@/session/annonces";
 import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
 import { EcranMails, type OuvertureMails } from "@/messagerie/EcranMails";
 import { redactionVierge, type DemandeRedaction } from "@/messagerie/redactionDemandee";
@@ -250,7 +251,10 @@ export function CoqueApp({
     };
   }, []);
 
-  /** Met à jour les références serveur dès qu’elles descendent en SQLite (§ 3.4). */
+  /**
+   * Met à jour les références serveur dès qu’elles descendent en SQLite (§ 3.4), et ferme l'onglet d'un dossier qui a
+   * quitté la base : il n'est plus ouvert à l'utilisateur.
+   */
   const ongletsIds = onglets.map((o) => o.id).join("|");
   useEffect(() => {
     const ids = ongletsIds.split("|").filter((id) => id.length > 0);
@@ -267,6 +271,18 @@ export function CoqueApp({
         )
         .then((rows) => {
           if (stop) return;
+          const presents = new Set(rows.map((row) => row.id));
+          if (ids.some((id) => !presents.has(id))) {
+            for (const { id, nom } of onglets) {
+              if (!presents.has(id)) annoncesDuPoste.ajouter(`« ${nom} » n'est plus accessible sur ce poste.`);
+            }
+            setOnglets((prev) => prev.filter((onglet) => presents.has(onglet.id)));
+            if (ongletActifId !== null && !presents.has(ongletActifId)) {
+              setOngletActifId(null);
+              if (nav === "dossier") aller("journee");
+            }
+            return;
+          }
           setOnglets((prev) => {
             const next = prev.map((onglet) => {
               const row = rows.find((r) => r.id === onglet.id);
@@ -291,7 +307,7 @@ export function CoqueApp({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [ongletsIds]);
+  }, [ongletsIds, onglets, ongletActifId, nav, aller]);
 
   /** Charge les infos réelles du dossier actif (pas le jeu DOSSIERS_DEMO). */
   useEffect(() => {

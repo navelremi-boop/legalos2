@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   appliquerSaisie,
   corpsModificationProfil,
+  libelleEtat,
   messageErreurProfil,
   profilDepuisJson,
   profilsDepuisJson,
@@ -17,7 +18,7 @@ const PROFIL: ProfilMembre = {
   id: "u1",
   email: "demo@cabinet.example",
   role: "administrateur",
-  actif: true,
+  etat: "actif",
   civilite: null,
   prenom: null,
   nom: null,
@@ -47,7 +48,7 @@ describe("profil d'un membre : lecture de l'API", () => {
       id: "u1",
       email: "a@c.example",
       role: "collaborateur",
-      actif: true,
+      etat: "actif",
       civilite: "madame",
       prenom: "Claire",
       nom: "Roux",
@@ -56,6 +57,16 @@ describe("profil d'un membre : lecture de l'API", () => {
       toque: null,
       revision: 2,
     });
+  });
+
+  it("dit l'état du compte : un invité n'est pas désactivé", () => {
+    const etat = (reponse: object) =>
+      libelleEtat(profilDepuisJson({ id: "u1", email: "a@c.example", revision: 1, ...reponse })?.etat ?? "");
+    assert.equal(etat({ actif: true, etat: "actif" }), "");
+    assert.equal(etat({ actif: false, etat: "invite" }), "Invité");
+    assert.equal(etat({ actif: true, etat: "reinitialisation" }), "Réinitialisation en attente");
+    assert.equal(etat({ actif: false, etat: "desactive" }), "Désactivé");
+    assert.equal(etat({ actif: false }), "Désactivé");
   });
 
   it("refuse une réponse sans identifiant, sans e-mail ou sans version", () => {

@@ -4,7 +4,7 @@
  * Invariant : un dossier restreint et ses enfants ne descendent que via dossier_acces + auth.user_id().
  * Usage : node tests/recette/s5-sync-streams.mjs
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -89,6 +89,7 @@ const fluxAttendus = [
   "messages_a_classer",
   "messages_nominatifs",
   "messages_boites_partagees",
+  "suggestions_restreintes",
   "comptes_nominatifs",
   "comptes_partages",
   "invitations_titulaire",
@@ -96,9 +97,9 @@ const fluxAttendus = [
 ];
 
 /** Extrait le bloc YAML d'un flux nommé (clés de flux : exactement 2 espaces). */
-function blocFlux(nom) {
+function blocFlux(nom, config = yaml) {
   const re = new RegExp(`^  ${nom}:[ \\t]*\\r?\\n([\\s\\S]*?)(?=^  [a-z_]+:|(?![\\s\\S]))`, "m");
-  const m = yaml.match(re);
+  const m = config.match(re);
   if (!m) fail(`flux ${nom} absent`);
   return m[1];
 }
@@ -720,6 +721,49 @@ for (const nom of ["factures_publics", "factures_restreints"]) {
   const bloc = blocFlux(nom);
   for (const colonne of ["objet", "date_emission", "date_echeance"]) {
     if (!new RegExp(`\\b${colonne}\\b`).test(bloc)) fail(`${nom} : colonne ${colonne} requise (date et objet vers le poste)`);
+  }
+}
+
+/** Boîte à classer, lue par tout le cabinet : l'identifiant d'un dossier restreint ne va qu'à ses membres. */
+const SUGGESTION_TUE =
+  "CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id";
+function manquementsSuggestion(config) {
+  const manques = [];
+  for (const nom of ["messages_publics", "messages_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
+    const reste = blocFlux(nom, config).replace(SUGGESTION_TUE, "");
+    if (reste === blocFlux(nom, config) || /suggestion/.test(reste)) manques.push(`${nom} : dossier restreint suggéré envoyé en clair`);
+  }
+  const suggestions = blocFlux("suggestions_restreintes", config);
+  for (const [requis, cause] of [
+    [/INNER JOIN groupe_acces_membres ON suggestions_restreintes\.suggestion_groupe = groupe_acces_membres\.groupe_id/, "groupe du dossier suggéré"],
+    [/groupe_acces_membres\.utilisateur_texte = auth\.user_id\(\)/, "membre du groupe"],
+    [/titulaire_id IS NULL/, "boîte de classement seulement, jamais une boîte nominative"],
+    [/boite_partagee = false/, "boîte de classement seulement, jamais une boîte partagée"],
+  ]) {
+    if (!requis.test(suggestions)) manques.push(`suggestions_restreintes : ${cause}`);
+  }
+  return manques;
+}
+{
+  const reel = manquementsSuggestion(yaml);
+  if (reel.length > 0) fail(reel.join(" ; "));
+  const derives = {
+    "suggestion en clair": yaml.replace(SUGGESTION_TUE, "messages.suggestion_dossier_id"),
+    "sans membre": yaml.replace(/(suggestions_restreintes:[\s\S]*?)WHERE groupe_acces_membres\.utilisateur_texte = auth\.user_id\(\)/, "$1WHERE TRUE"),
+    "boîte nominative": yaml.replace("        AND suggestions_restreintes.titulaire_id IS NULL\n", ""),
+  };
+  for (const [nom, config] of Object.entries(derives)) {
+    if (config === yaml) fail(`essai négatif suggestion (${nom}) : dérive non appliquée`);
+    if (manquementsSuggestion(config).length === 0) fail(`essai négatif suggestion (${nom}) : le contrôle n'a pas refusé la dérive`);
+  }
+}
+
+/** Les membres d'un dossier se tiennent par l'API : une recette qui les insère en base n'éprouve pas les droits. */
+const INSERTION_DIRECTE = /INSERT\s+INTO\s+dossier_acces/iu;
+if (!INSERTION_DIRECTE.test("INSERT\n  INTO dossier_acces (dossier_id)")) fail("contrôle des insertions directes : motif sans effet");
+for (const nom of readdirSync(join(root, "tests/recette"), { recursive: true })) {
+  if (/\.(?:mjs|js|ts|sql|py)$/u.test(nom) && INSERTION_DIRECTE.test(readFileSync(join(root, "tests/recette", nom), "utf8"))) {
+    fail(`tests/recette/${nom} insère dans dossier_acces : passer par PUT /dossiers/{id}/membres/{utilisateur_id}`);
   }
 }
 

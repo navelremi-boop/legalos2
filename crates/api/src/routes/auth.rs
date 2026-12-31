@@ -4,6 +4,9 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::auth::access::AuthAccess;
+use crate::auth::comptes::{self, Facteur};
+use crate::auth::essais::Adresse;
 use crate::auth::service;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -53,7 +56,7 @@ pub struct TotpVerifyResponse {
     tag = "auth",
     request_body = ConnexionRequest,
     responses(
-        (status = 401, description = "Identifiants invalides", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Identifiants invalides ou compte désactivé, sans dire lequel", body = crate::error::ApiErrorBody),
         (status = 200, description = "Connexion réussie ou TOTP requis", body = ConnexionResponse)
     )
 )]
@@ -139,10 +142,145 @@ pub async fn totp_secours(
 )]
 pub async fn regenerer_codes_secours(
     State(state): State<Arc<AppState>>,
-    crate::auth::access::AuthAccess(claims): crate::auth::access::AuthAccess,
+    AuthAccess(claims): AuthAccess,
 ) -> Result<Json<CodesSecoursResponse>, ApiError> {
-    let codes = service::regenerer_codes_secours(&state, claims.sub).await?;
+    let codes = service::regenerer_codes_secours(&state, &claims).await?;
     Ok(Json(CodesSecoursResponse { codes }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ActivationRequest {
+    /// Code remis par l'administrateur (invitation ou réinitialisation). Casse, espaces et tirets indifférents.
+    pub code: String,
+    /// Douze caractères au moins.
+    pub mot_de_passe: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ActivationResponse {
+    /// Secret du second facteur, à enregistrer dans l'application d'authentification.
+    pub secret_totp_base32: String,
+    /// Le même, pour un QR code.
+    pub uri_otpauth: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/auth/activation",
+    tag = "auth",
+    request_body = ActivationRequest,
+    responses(
+        (status = 200, description = "Mot de passe retenu et second facteur généré ; le compte reste fermé jusqu'à la confirmation. Recommencer remplace les deux", body = ActivationResponse),
+        (status = 400, description = "Mot de passe trop court", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Code inconnu, déjà utilisé ou échu", body = crate::error::ApiErrorBody),
+        (status = 429, description = "Trop d'essais", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn activation(
+    State(state): State<Arc<AppState>>,
+    adresse: Adresse,
+    Json(body): Json<ActivationRequest>,
+) -> Result<Json<ActivationResponse>, ApiError> {
+    let facteur =
+        comptes::choisir_mot_de_passe(&state, &adresse, &body.code, &body.mot_de_passe).await?;
+    Ok(Json(ActivationResponse {
+        secret_totp_base32: facteur.secret_base32,
+        uri_otpauth: facteur.uri,
+    }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ConfirmerActivationRequest {
+    /// Le même code d'activation.
+    pub code: String,
+    /// Premier code du second facteur.
+    pub code_totp: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ConfirmerActivationResponse {
+    /// Identifiant de connexion.
+    pub email: String,
+    /// Dix codes, affichés une seule fois.
+    pub codes_secours: Vec<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/auth/activation/confirmer",
+    tag = "auth",
+    request_body = ConfirmerActivationRequest,
+    responses(
+        (status = 200, description = "Compte actif, code d'activation consommé ; la connexion se fait ensuite normalement", body = ConfirmerActivationResponse),
+        (status = 400, description = "Aucun mot de passe choisi avec ce code", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Code d'activation inconnu, déjà utilisé ou échu, ou code du second facteur faux", body = crate::error::ApiErrorBody),
+        (status = 429, description = "Trop d'essais", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn confirmer_activation(
+    State(state): State<Arc<AppState>>,
+    adresse: Adresse,
+    Json(body): Json<ConfirmerActivationRequest>,
+) -> Result<Json<ConfirmerActivationResponse>, ApiError> {
+    let active =
+        comptes::confirmer_activation(&state, &adresse, &body.code, &body.code_totp).await?;
+    Ok(Json(ConfirmerActivationResponse {
+        email: active.email,
+        codes_secours: active.codes_secours,
+    }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ChangerMotDePasseRequest {
+    pub ancien_mot_de_passe: String,
+    /// Douze caractères au moins.
+    pub nouveau_mot_de_passe: String,
+    /// Code du second facteur, ou bien `code_secours` : l'un des deux, dès que le compte a un second facteur.
+    pub code_totp: Option<String>,
+    pub code_secours: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/auth/mot-de-passe",
+    tag = "auth",
+    security(("bearer_auth" = [])),
+    request_body = ChangerMotDePasseRequest,
+    responses(
+        (status = 200, description = "Mot de passe changé, toutes les sessions fermées ; jetons neufs pour ce poste", body = TotpVerifyResponse),
+        (status = 400, description = "Nouveau mot de passe trop court, second facteur absent ou en double", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié, session fermée ou poste révoqué", body = crate::error::ApiErrorBody),
+        (status = 403, description = "Ancien mot de passe ou second facteur faux, sans dire lequel", body = crate::error::ApiErrorBody),
+        (status = 429, description = "Trop d'essais", body = crate::error::ApiErrorBody),
+    )
+)]
+pub async fn changer_mot_de_passe(
+    State(state): State<Arc<AppState>>,
+    AuthAccess(claims): AuthAccess,
+    adresse: Adresse,
+    Json(body): Json<ChangerMotDePasseRequest>,
+) -> Result<Json<TotpVerifyResponse>, ApiError> {
+    let facteur = match (body.code_totp, body.code_secours) {
+        (Some(code), None) => Some(Facteur::Totp(code)),
+        (None, Some(code)) => Some(Facteur::Secours(code)),
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(ApiError::bad_request("Un seul second facteur attendu"));
+        }
+    };
+    let jetons = comptes::changer_mot_de_passe(
+        &state,
+        &adresse,
+        &claims,
+        &body.ancien_mot_de_passe,
+        &body.nouveau_mot_de_passe,
+        facteur.as_ref(),
+    )
+    .await?;
+    Ok(Json(TotpVerifyResponse {
+        access_token: jetons.access_token,
+        refresh_token: jetons.refresh_token,
+    }))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -179,7 +317,7 @@ pub struct RafraichirResponse {
     tag = "auth",
     request_body = RafraichirRequest,
     responses(
-        (status = 401, description = "Jeton refusé ou poste révoqué", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Jeton refusé, poste révoqué, compte désactivé ou session fermée", body = crate::error::ApiErrorBody),
         (status = 200, description = "Nouveau jeton d'accès", body = RafraichirResponse)
     )
 )]

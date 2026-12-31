@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { agirImap, connecterAuReseauApi, conteneur } from "./lib/moteur-mail.mjs";
 import { racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
@@ -196,14 +197,11 @@ async function main() {
 
     const jetonA = await demoAccessToken(api, `${PREFIXE}-a-${marque}`);
     const emailB = `${PREFIXE}-b-${marque}@cabinet-fictif.example`;
-    const motB = "MotDePasseCollab123!";
-    const totpB = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
-    const creation = await requete("/collaborateurs", jetonA, "POST", { email: emailB, password: motB, totp_secret_base32: totpB });
-    verifier(`création du collaborateur B → ${creation.statut}`, creation.statut >= 200 && creation.statut < 300);
+    const collabB = await creerCollaborateur(api, jetonA, { email: emailB });
     let jetonB = null;
     for (let essai = 0; essai < 3 && !jetonB; essai += 1) {
       try {
-        jetonB = await accessToken(api, { email: emailB, password: motB, totpSecret: totpB, nomAppareil: `${PREFIXE}-b-${marque}-${Date.now()}` });
+        jetonB = await accessToken(api, { email: emailB, password: collabB.password, totpSecret: collabB.secret, nomAppareil: `${PREFIXE}-b-${marque}-${Date.now()}` });
       } catch {
         await sleep(31_000);
       }

@@ -9,14 +9,12 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
 const api = `${instance}/api`;
-const collabEmail = "collab-s9-s5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 function fail(message) {
   console.error(`s9-s5-temps: FAIL — ${message}`);
@@ -112,18 +110,7 @@ const sante = await fetch(`${instance}/health`).catch(() => null);
 if (!sante?.ok) fail("instance injoignable");
 
 const jeton = await demoAccessToken(api, "s9-s5-temps");
-const creation = await fetch(`${api}/collaborateurs`, {
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: `Bearer ${jeton}` },
-  body: JSON.stringify({
-    email: collabEmail,
-    password: collabPassword,
-    totp_secret_base32: collabTotp,
-  }),
-});
-if (!creation.ok && creation.status !== 409) {
-  fail(`collaborateur ${creation.status}`);
-}
+const collab = await creerCollaborateur(api, jeton);
 
 const dossierId = randomUUID();
 await json("/dossiers", jeton, "POST", {
@@ -176,7 +163,7 @@ const demoUserId = await sqlServeur(
   `SELECT id FROM utilisateurs WHERE email = 'demo@cabinet-fictif.example' LIMIT 1`,
 );
 const collabUserId = await sqlServeur(
-  `SELECT id FROM utilisateurs WHERE email = '${collabEmail}' LIMIT 1`,
+  `SELECT id FROM utilisateurs WHERE email = '${collab.email}' LIMIT 1`,
 );
 if (!demoUserId || !collabUserId) fail("identifiants utilisateurs absents");
 

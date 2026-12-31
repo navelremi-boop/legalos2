@@ -35,9 +35,12 @@ const HORS_DOSSIER: &[(&str, &str)] = &[
     ("GET", "/health"),
     ("GET", "/annuaire/{siren}"),
     // Session et comptes.
+    ("POST", "/auth/activation"),
+    ("POST", "/auth/activation/confirmer"),
     ("POST", "/auth/codes-secours"),
     ("POST", "/auth/connexion"),
     ("GET", "/auth/jwks"),
+    ("POST", "/auth/mot-de-passe"),
     ("POST", "/auth/rafraichir"),
     ("POST", "/auth/totp/secours"),
     ("POST", "/auth/totp/verifier"),
@@ -46,7 +49,12 @@ const HORS_DOSSIER: &[(&str, &str)] = &[
     ("GET", "/moi/profil"),
     ("PATCH", "/moi/profil"),
     ("GET", "/utilisateurs"),
+    ("POST", "/utilisateurs/{utilisateur_id}/desactiver"),
     ("PATCH", "/utilisateurs/{utilisateur_id}/profil"),
+    ("POST", "/utilisateurs/{utilisateur_id}/reactiver"),
+    ("POST", "/utilisateurs/{utilisateur_id}/reinitialiser"),
+    ("POST", "/utilisateurs/{utilisateur_id}/reinviter"),
+    ("PATCH", "/utilisateurs/{utilisateur_id}/role"),
     // Réglages du cabinet.
     ("GET", "/cabinet/identite"),
     ("PATCH", "/cabinet/identite"),
@@ -447,6 +455,11 @@ async fn appel(
         .await
         .unwrap();
     let statut = reponse.status();
+    assert_eq!(
+        reponse.headers()["cache-control"],
+        "no-store",
+        "{methode} {uri} : la WebView en garderait une copie"
+    );
     let octets = reponse.into_body().collect().await.unwrap().to_bytes();
     (
         statut,
@@ -462,6 +475,8 @@ struct Cas {
     cible: Uuid,
     /// Premier paramètre du chemin quand ce n'est pas la cible.
     chemin: Option<Uuid>,
+    /// `{utilisateur_id}` du chemin.
+    personne: Uuid,
     corps: Box<dyn Fn(Uuid) -> Value>,
 }
 
@@ -472,9 +487,13 @@ impl Cas {
         let mut reste = self.route;
         let mut rang = 0;
         while let Some((avant, apres)) = reste.split_once('{') {
-            let (_, suite) = apres.split_once('}').expect("chemin");
+            let (nom, suite) = apres.split_once('}').expect("chemin");
             uri.push_str(avant);
-            uri.push_str(if rang == 0 { &premier } else { "1" });
+            uri.push_str(&match (rang, nom) {
+                (0, _) => premier.clone(),
+                (_, "utilisateur_id") => self.personne.to_string(),
+                _ => "1".to_owned(),
+            });
             rang += 1;
             reste = suite;
         }
@@ -505,6 +524,7 @@ fn sur(
         quoi: "",
         cible,
         chemin: None,
+        personne: Uuid::nil(),
         corps: Box::new(corps),
     }
 }
@@ -524,6 +544,7 @@ fn vers(
         quoi,
         cible,
         chemin: chemin.or(Some(Uuid::nil())),
+        personne: Uuid::nil(),
         corps: Box::new(corps),
     }
 }
@@ -779,6 +800,31 @@ impl Lignes {
                 dossier,
                 cle_seule,
             ),
+            sur("GET", "/dossiers/{dossier_id}/membres", dossier, sans_corps),
+            sur(
+                "POST",
+                "/dossiers/{dossier_id}/restreindre",
+                dossier,
+                |_| json!({}),
+            ),
+            Cas {
+                personne: banc.ecarte.id,
+                ..sur(
+                    "PUT",
+                    "/dossiers/{dossier_id}/membres/{utilisateur_id}",
+                    dossier,
+                    sans_corps,
+                )
+            },
+            Cas {
+                personne: banc.ecarte.id,
+                ..sur(
+                    "DELETE",
+                    "/dossiers/{dossier_id}/membres/{utilisateur_id}",
+                    dossier,
+                    sans_corps,
+                )
+            },
             sur(
                 "GET",
                 "/dossiers/{dossier_id}/chrono-mails",
@@ -1175,6 +1221,12 @@ impl Lignes {
                 self.agenda,
                 |_| json!({ "confirmer": true, "idempotence_cle": "" }),
             ),
+            sur(
+                "POST",
+                "/dossiers/{dossier_id}/rouvrir",
+                dossier,
+                sans_corps,
+            ),
         ]
     }
 
@@ -1189,6 +1241,7 @@ impl Lignes {
             quoi: "identifiant pris",
             cible,
             chemin: Some(chemin),
+            personne: Uuid::nil(),
             corps,
         };
         vec![
@@ -1735,4 +1788,594 @@ async fn les_listes_taisent_un_dossier_restreint_sans_requete_par_ligne() {
         "compteur muet : {courtes:?}"
     );
     assert_eq!(courtes, longues, "requêtes par ligne");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Membres d'un dossier restreint (consigne du 27/12/2026, E)
+// ---------------------------------------------------------------------------------------------
+
+impl Banc {
+    async fn demander(
+        &self,
+        acteur: &Acteur,
+        methode: &str,
+        uri: &str,
+        corps: Value,
+    ) -> (StatusCode, Value) {
+        appel(&self.app, methode, uri, &acteur.jeton, corps).await
+    }
+
+    /// Réduit une réponse à ses membres, triés.
+    async fn membres_vus(&self, acteur: &Acteur, dossier: Uuid) -> Option<Vec<Uuid>> {
+        let uri = format!("/dossiers/{dossier}/membres");
+        let (statut, vu) = self.demander(acteur, "GET", &uri, Value::Null).await;
+        if statut == StatusCode::NOT_FOUND {
+            return None;
+        }
+        assert_eq!(statut, StatusCode::OK, "{vu}");
+        Some(identifiants(&vu))
+    }
+
+    async fn membres_actifs(&self, dossier: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM dossier_acces a JOIN utilisateurs u ON u.id = a.utilisateur_id \
+             WHERE a.dossier_id = $1 AND u.actif",
+        )
+        .bind(dossier)
+        .fetch_one(&self.pool)
+        .await
+        .expect("membres actifs")
+    }
+
+    /// Lignes que la synchronisation filtre : toutes portent la visibilité et le groupe du dossier. Une table vide ici ne
+    /// prouverait rien : chaque table qui a un groupe doit avoir sa ligne dans `Lignes` ou dans `completer`.
+    async fn ecarts_des_filles(&self, dossier: Uuid) -> Vec<String> {
+        let tables = sqlx::query_as::<_, (String, bool, bool)>(
+            r#"
+            SELECT table_name::text, bool_or(column_name = 'facture_id') AND NOT bool_or(column_name = 'dossier_id'),
+                   bool_or(column_name = 'restreint')
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name <> 'dossiers'
+            GROUP BY 1 HAVING bool_or(column_name = 'groupe_acces') ORDER BY 1
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .expect("tables filles");
+        assert!(tables.len() > 18, "tables filles : {tables:?}");
+        let mut ecarts = Vec::new();
+        for (table, par_facture, a_restreint) in tables {
+            let siennes = match table.as_str() {
+                "dossier_liens" => "x.dossier_id = d.id OR x.lie_a_id = d.id",
+                _ if par_facture => {
+                    "x.facture_id IN (SELECT id FROM factures WHERE dossier_id = d.id)"
+                }
+                _ => "x.dossier_id = d.id",
+            };
+            let restreint = if a_restreint {
+                "x.restreint = d.restreint"
+            } else {
+                "TRUE"
+            };
+            let (lignes, justes): (i64, i64) = sqlx::query_as(&format!(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE x.visibilite = d.visibilite \
+                 AND x.groupe_acces IS NOT DISTINCT FROM d.groupe_acces AND {restreint}) \
+                 FROM dossiers d JOIN {table} x ON {siennes} WHERE d.id = $1"
+            ))
+            .bind(dossier)
+            .fetch_one(&self.pool)
+            .await
+            .expect("lignes filles");
+            if lignes == 0 || lignes != justes {
+                ecarts.push(format!("{table} : {justes} justes sur {lignes}"));
+            }
+        }
+        ecarts
+    }
+
+    async fn membres_du_groupe(&self, dossier: Uuid) -> Vec<Uuid> {
+        let mut membres: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT m.utilisateur_texte::uuid FROM groupe_acces_membres m JOIN dossiers d ON d.groupe_acces = m.groupe_id WHERE d.id = $1",
+        )
+        .bind(dossier)
+        .fetch_all(&self.pool)
+        .await
+        .expect("groupe");
+        membres.sort();
+        membres
+    }
+}
+
+fn identifiants(reponse: &Value) -> Vec<Uuid> {
+    let mut membres: Vec<Uuid> = reponse["membres"]
+        .as_array()
+        .expect("membres")
+        .iter()
+        .map(|m| {
+            m["utilisateur_id"]
+                .as_str()
+                .expect("membre")
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    membres.sort();
+    membres
+}
+
+fn tries(mut membres: Vec<Uuid>) -> Vec<Uuid> {
+    membres.sort();
+    membres
+}
+
+/// Ce que `Lignes` ne crée pas : diligence facturée, encaissement, dépôt, journal et liens avec un dossier ouvert.
+async fn completer(banc: &Banc, lignes: &Lignes) {
+    banc.sql(
+        "UPDATE diligences SET etat = 'facturee', facture_id = $2, brouillon_id = NULL WHERE id = $1",
+        &[lignes.diligence_reservee, lignes.facture],
+    )
+    .await;
+    banc.sql("INSERT INTO facture_encaissements (id, facture_id, montant_centimes, cle_idempotence) VALUES (gen_random_uuid(), $1, 100, $1::text)", &[lignes.facture]).await;
+    banc.sql(
+        "INSERT INTO envois_plateforme (cle_idempotence, facture_id, identifiant_pa) VALUES ($1::text, $1, 'PA-1')",
+        &[lignes.facture],
+    )
+    .await;
+    banc.par_membre(
+        "PATCH",
+        &format!("/parties/{}", lignes.partie),
+        json!({ "base_revision": 1, "idempotence_cle": "journal", "nom": "Autre partie" }),
+    )
+    .await;
+    banc.creer(
+        &format!("/dossiers/{}/liens", banc.restreint),
+        json!({ "lie_a_id": banc.membre.dossier }),
+    )
+    .await;
+}
+
+/// Le mécanisme de la base, sans la route : ajout d'un membre, réouverture, restriction.
+#[tokio::test]
+async fn toutes_les_lignes_d_un_dossier_suivent_ses_droits() {
+    let banc = Banc::nouveau().await;
+    let lignes = Lignes::creer(&banc).await;
+    completer(&banc, &lignes).await;
+    let restreint = banc.restreint;
+    let ecarts = banc.ecarts_des_filles(restreint).await;
+    assert!(ecarts.is_empty(), "à la création : {ecarts:#?}");
+
+    banc.sql(
+        "INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte) VALUES ($1, $2, $1::text, $2::text)",
+        &[restreint, banc.ecarte.id],
+    )
+    .await;
+    assert_eq!(
+        banc.membres_du_groupe(restreint).await,
+        tries(vec![banc.membre.id, banc.ecarte.id])
+    );
+    let ecarts = banc.ecarts_des_filles(restreint).await;
+    assert!(ecarts.is_empty(), "membre ajouté : {ecarts:#?}");
+
+    for (etat, requete) in [
+        (
+            "rouvert",
+            "UPDATE dossiers SET restreint = FALSE, visibilite = 'public' WHERE id = $1",
+        ),
+        (
+            "restreint",
+            "UPDATE dossiers SET restreint = TRUE, visibilite = 'restreint' WHERE id = $1",
+        ),
+    ] {
+        banc.sql(requete, &[restreint]).await;
+        let ecarts = banc.ecarts_des_filles(restreint).await;
+        assert!(ecarts.is_empty(), "{etat} : {ecarts:#?}");
+    }
+}
+
+/// Une ligne écrite pendant que le dossier se ferme ne reste pas ouverte à tout le cabinet, dans les deux ordres.
+#[tokio::test]
+async fn une_ligne_ecrite_pendant_la_restriction_est_restreinte() {
+    let banc = Banc::nouveau().await;
+    let dossier = banc.membre.dossier;
+    let facture = Uuid::now_v7();
+    banc.par_membre("POST", "/factures", facture_fictive(facture, dossier))
+        .await;
+    let fermer =
+        "UPDATE dossiers SET restreint = TRUE, visibilite = 'restreint' WHERE id = $1 AND $2::uuid IS NOT NULL";
+    let mut ouvertes = Vec::new();
+    for (table, inserer, parent) in [
+        (
+            "repertoires",
+            "INSERT INTO repertoires (id, cabinet_id, dossier_id, nom, ordre) SELECT $2, cabinet_id, id, 'Concurrente', 9 FROM dossiers WHERE id = $1",
+            dossier,
+        ),
+        (
+            "facture_encaissements",
+            "INSERT INTO facture_encaissements (id, facture_id, montant_centimes, cle_idempotence) VALUES ($2, $1, 1, $2::text)",
+            facture,
+        ),
+        (
+            "envois_plateforme",
+            "INSERT INTO envois_plateforme (cle_idempotence, facture_id, identifiant_pa) VALUES ($2::text, $1, 'PA-1')",
+            facture,
+        ),
+    ] {
+        for ligne_d_abord in [true, false] {
+            banc.sql(
+                "UPDATE dossiers SET restreint = FALSE, visibilite = 'public' WHERE id = $1",
+                &[dossier],
+            )
+            .await;
+            let id = Uuid::now_v7();
+            let demande = |ligne: bool| {
+                let (requete, premier) = if ligne { (inserer, parent) } else { (fermer, dossier) };
+                sqlx::query(requete).bind(premier).bind(id)
+            };
+            let mut premiere = banc.pool.begin().await.unwrap();
+            demande(ligne_d_abord).execute(&mut *premiere).await.unwrap();
+            let suite = demande(!ligne_d_abord).execute(&banc.pool);
+            let (fait, ()) = tokio::join!(suite, async {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                premiere.commit().await.unwrap();
+            });
+            fait.unwrap();
+            let cle = if table == "envois_plateforme" { "cle_idempotence" } else { "id::text" };
+            let juste: bool = sqlx::query_scalar(&format!(
+                "SELECT x.visibilite = 'restreint' AND x.groupe_acces = d.groupe_acces FROM {table} x, dossiers d WHERE x.{cle} = $1::text AND d.id = $2"
+            ))
+            .bind(id.to_string())
+            .bind(dossier)
+            .fetch_one(&banc.pool)
+            .await
+            .unwrap();
+            if !juste {
+                ouvertes.push((table, ligne_d_abord));
+            }
+        }
+    }
+    assert!(
+        ouvertes.is_empty(),
+        "restées ouvertes (table, écrite d'abord) : {ouvertes:?}"
+    );
+}
+
+/// Deux dossiers aux mêmes membres partagent leur groupe, même créés au même instant.
+#[tokio::test]
+async fn deux_dossiers_restreints_simultanement_partagent_leur_groupe() {
+    let banc = Banc::nouveau().await;
+    let ouvrir_dossier = || dossier(&banc.app, &banc.membre.jeton, true);
+    let (un, deux) = (ouvrir_dossier().await, ouvrir_dossier().await);
+    let ajouter = |dossier: Uuid| {
+        sqlx::query("INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte) VALUES ($1, $2, $1::text, $2::text)")
+            .bind(dossier).bind(banc.ecarte.id)
+    };
+    let mut premiere = banc.pool.begin().await.unwrap();
+    ajouter(un).execute(&mut *premiere).await.unwrap();
+    let (seconde, ()) = tokio::join!(ajouter(deux).execute(&banc.pool), async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        premiere.commit().await.unwrap();
+    });
+    seconde.expect("second dossier");
+    assert_eq!(
+        banc.membres_du_groupe(un).await,
+        banc.membres_du_groupe(deux).await
+    );
+    let groupes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT groupe_acces) FROM dossiers WHERE id IN ($1, $2)",
+    )
+    .bind(un)
+    .bind(deux)
+    .fetch_one(&banc.pool)
+    .await
+    .unwrap();
+    assert_eq!(groupes, 1);
+}
+
+/// La boîte à classer descend chez tout le cabinet : le dossier suggéré n'y figure que s'il est ouvert.
+#[tokio::test]
+async fn la_suggestion_vers_un_dossier_ferme_est_marquee() {
+    let banc = Banc::nouveau().await;
+    let lignes = Lignes::creer(&banc).await;
+    let etat = || async {
+        sqlx::query_as::<_, (bool, bool)>(
+            "SELECT m.suggestion_restreinte, m.suggestion_groupe IS NOT DISTINCT FROM d.groupe_acces \
+             FROM messages m JOIN dossiers d ON d.id = m.suggestion_dossier_id WHERE m.id = $1",
+        )
+        .bind(lignes.message_suggere)
+        .fetch_one(&banc.pool)
+        .await
+        .expect("suggestion")
+    };
+    assert_eq!(etat().await, (true, true), "à la création");
+    banc.sql(
+        "INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte) VALUES ($1, $2, $1::text, $2::text)",
+        &[banc.restreint, banc.ecarte.id],
+    )
+    .await;
+    assert_eq!(etat().await, (true, true), "membre ajouté");
+    banc.sql(
+        "UPDATE dossiers SET restreint = FALSE, visibilite = 'public' WHERE id = $1",
+        &[banc.restreint],
+    )
+    .await;
+    assert_eq!(etat().await, (false, true), "dossier rouvert");
+}
+
+#[tokio::test]
+async fn les_membres_d_un_dossier_se_gerent_par_l_api() {
+    let banc = Banc::nouveau().await;
+    let lignes = Lignes::creer(&banc).await;
+    completer(&banc, &lignes).await;
+    let (membre, ecarte) = (&banc.membre, &banc.ecarte);
+    let restreint = banc.restreint;
+    let sur_membre = |qui: Uuid| format!("/dossiers/{restreint}/membres/{qui}");
+    let route = |suite: &str| format!("/dossiers/{restreint}/{suite}");
+
+    assert_eq!(
+        banc.membres_vus(membre, restreint).await,
+        Some(vec![membre.id])
+    );
+    assert_eq!(banc.membres_vus(ecarte, restreint).await, None);
+
+    // Ajout, puis rejeu.
+    for _ in 0..2 {
+        let (statut, r) = banc
+            .demander(membre, "PUT", &sur_membre(ecarte.id), Value::Null)
+            .await;
+        assert_eq!(statut, StatusCode::OK, "{r}");
+        assert_eq!(identifiants(&r), tries(vec![membre.id, ecarte.id]));
+    }
+    let (statut, r) = banc
+        .demander(
+            ecarte,
+            "PATCH",
+            &format!("/dossiers/{restreint}"),
+            json!({ "base_revision": 1, "idempotence_cle": "membre", "nom": "Renommé par le nouveau membre" }),
+        )
+        .await;
+    assert_eq!(statut, StatusCode::OK, "{r}");
+    let ecarts = banc.ecarts_des_filles(restreint).await;
+    assert!(ecarts.is_empty(), "{ecarts:#?}");
+
+    // Seul un utilisateur actif du cabinet devient membre ; le refus ne dit pas pourquoi.
+    let inactif = acteur(&banc.app, &banc.pool, banc.cabinet, "désactivé").await;
+    banc.sql(
+        "UPDATE utilisateurs SET actif = FALSE WHERE id = $1",
+        &[inactif.id],
+    )
+    .await;
+    let mut refus = Vec::new();
+    for intrus in [inactif.id, banc.externe.id, Uuid::now_v7()] {
+        let reponse = banc
+            .demander(membre, "PUT", &sur_membre(intrus), Value::Null)
+            .await;
+        assert_eq!(reponse.0, StatusCode::BAD_REQUEST, "{reponse:?}");
+        refus.push(reponse);
+        let (statut, _) = banc
+            .demander(
+                membre,
+                "POST",
+                &format!("/dossiers/{}/restreindre", membre.dossier),
+                json!({ "membres": [ecarte.id, intrus] }),
+            )
+            .await;
+        assert_eq!(statut, StatusCode::BAD_REQUEST);
+    }
+    assert!(refus.iter().all(|r| *r == refus[0]), "{refus:?}");
+    assert_eq!(
+        banc.membres_vus(ecarte, membre.dossier).await,
+        Some(vec![]),
+        "un refus ne ferme pas le dossier"
+    );
+
+    // Retrait, puis rejeu ; le dernier membre actif reste.
+    for _ in 0..2 {
+        let (statut, r) = banc
+            .demander(membre, "DELETE", &sur_membre(ecarte.id), Value::Null)
+            .await;
+        assert_eq!((statut, r), (StatusCode::NO_CONTENT, Value::Null));
+    }
+    assert_eq!(banc.membres_vus(ecarte, restreint).await, None);
+    assert_eq!(banc.membres_du_groupe(restreint).await, vec![membre.id]);
+    let ecarts = banc.ecarts_des_filles(restreint).await;
+    assert!(ecarts.is_empty(), "{ecarts:#?}");
+    banc.sql(
+        "INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte) VALUES ($1, $2, $1::text, $2::text)",
+        &[restreint, inactif.id],
+    )
+    .await;
+    let (statut, r) = banc
+        .demander(membre, "DELETE", &sur_membre(membre.id), Value::Null)
+        .await;
+    assert_eq!(
+        statut,
+        StatusCode::CONFLICT,
+        "un membre désactivé ne garde pas le dossier : {r}"
+    );
+    let (statut, r) = banc
+        .demander(membre, "DELETE", &sur_membre(inactif.id), Value::Null)
+        .await;
+    assert_eq!(statut, StatusCode::NO_CONTENT, "{r}");
+
+    // Rouvrir, puis rejeu : la liste ne survit pas.
+    for _ in 0..2 {
+        let (statut, r) = banc
+            .demander(membre, "POST", &route("rouvrir"), Value::Null)
+            .await;
+        assert_eq!(statut, StatusCode::OK, "{r}");
+        assert_eq!(
+            (r["restreint"].clone(), identifiants(&r)),
+            (json!(false), vec![])
+        );
+    }
+    assert_eq!(banc.membres_vus(ecarte, restreint).await, Some(vec![]));
+    let ecarts = banc.ecarts_des_filles(restreint).await;
+    assert!(ecarts.is_empty(), "{ecarts:#?}");
+    for methode in ["PUT", "DELETE"] {
+        let (statut, r) = banc
+            .demander(membre, methode, &sur_membre(ecarte.id), Value::Null)
+            .await;
+        assert_eq!(statut, StatusCode::CONFLICT, "dossier ouvert : {r}");
+    }
+
+    // Restreindre : l'auteur et la liste. Le rejeu rend le même état ; une autre liste est refusée.
+    let (statut, _) = banc
+        .demander(&banc.externe, "POST", &route("restreindre"), json!({}))
+        .await;
+    assert_eq!(statut, StatusCode::NOT_FOUND);
+    for _ in 0..2 {
+        let (statut, r) = banc
+            .demander(
+                ecarte,
+                "POST",
+                &route("restreindre"),
+                json!({ "membres": [membre.id] }),
+            )
+            .await;
+        assert_eq!(statut, StatusCode::OK, "{r}");
+        assert_eq!(
+            (r["restreint"].clone(), identifiants(&r)),
+            (json!(true), tries(vec![membre.id, ecarte.id]))
+        );
+    }
+    let ecarts = banc.ecarts_des_filles(restreint).await;
+    assert!(ecarts.is_empty(), "{ecarts:#?}");
+    let troisieme = acteur(&banc.app, &banc.pool, banc.cabinet, "troisième").await;
+    let (statut, r) = banc
+        .demander(
+            ecarte,
+            "POST",
+            &route("restreindre"),
+            json!({ "membres": [troisieme.id] }),
+        )
+        .await;
+    assert_eq!(statut, StatusCode::CONFLICT, "{r}");
+    assert_eq!(banc.membres_vus(&troisieme, restreint).await, None);
+
+    // Sans liste, l'auteur est seul.
+    let (statut, _) = banc
+        .demander(ecarte, "POST", &route("rouvrir"), Value::Null)
+        .await;
+    assert_eq!(statut, StatusCode::OK);
+    let (statut, r) = banc
+        .demander(ecarte, "POST", &route("restreindre"), json!({}))
+        .await;
+    assert_eq!(statut, StatusCode::OK, "{r}");
+    assert_eq!(identifiants(&r), vec![ecarte.id]);
+    assert_eq!(banc.membres_vus(membre, restreint).await, None);
+
+    let operations: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT operation, auteur_id FROM journal_acces_dossiers WHERE dossier_id = $1 ORDER BY cree_le",
+    )
+    .bind(restreint)
+    .fetch_all(&banc.pool)
+    .await
+    .expect("journal");
+    assert_eq!(
+        operations,
+        [
+            ("ajout", membre.id),
+            ("retrait", membre.id),
+            ("retrait", membre.id),
+            ("ouverture", membre.id),
+            ("restriction", ecarte.id),
+            ("ajout", ecarte.id),
+            ("ouverture", ecarte.id),
+            ("restriction", ecarte.id),
+        ]
+        .map(|(operation, auteur)| (operation.to_owned(), auteur)),
+        "une ligne par changement, aucune au rejeu"
+    );
+    let inutiles: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM groupe_acces_membres m JOIN groupes_acces g ON g.id = m.groupe_id WHERE g.cabinet_id = $1 \
+         AND NOT EXISTS (SELECT 1 FROM dossiers WHERE groupe_acces = g.id) \
+         AND NOT EXISTS (SELECT 1 FROM dossier_liens WHERE groupe_acces = g.id)",
+    )
+    .bind(banc.cabinet)
+    .fetch_one(&banc.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        inutiles, 0,
+        "un groupe qui ne sert plus n'a plus de membres"
+    );
+}
+
+/// Chacun retire l'autre, ou se retire, au même instant : le dossier garde toujours un membre actif.
+#[tokio::test]
+async fn deux_retraits_simultanes_laissent_un_membre_actif() {
+    let banc = Banc::nouveau().await;
+    let (membre, ecarte) = (&banc.membre, &banc.ecarte);
+    for tour in 0..12 {
+        let dossier = dossier(&banc.app, &membre.jeton, true).await;
+        let uri = |qui: Uuid| format!("/dossiers/{dossier}/membres/{qui}");
+        let (statut, r) = banc
+            .demander(membre, "PUT", &uri(ecarte.id), Value::Null)
+            .await;
+        assert_eq!(statut, StatusCode::OK, "{r}");
+        let croises = tour % 2 == 0;
+        let (du_membre, de_l_ecarte) = if croises {
+            (ecarte.id, membre.id)
+        } else {
+            (membre.id, ecarte.id)
+        };
+        let (uri_membre, uri_ecarte) = (uri(du_membre), uri(de_l_ecarte));
+        let (a, b) = tokio::join!(
+            banc.demander(membre, "DELETE", &uri_membre, Value::Null),
+            banc.demander(ecarte, "DELETE", &uri_ecarte, Value::Null),
+        );
+        assert_eq!(banc.membres_actifs(dossier).await, 1, "{a:?} {b:?}");
+        let refuse = if croises {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::CONFLICT
+        };
+        assert_eq!(
+            tries_statuts([a.0, b.0]),
+            tries_statuts([StatusCode::NO_CONTENT, refuse])
+        );
+    }
+}
+
+fn tries_statuts(mut statuts: [StatusCode; 2]) -> [StatusCode; 2] {
+    statuts.sort();
+    statuts
+}
+
+/// Un accès encore valide après la désactivation ne ferme aucun dossier sur un compte qui ne peut plus l'ouvrir.
+#[tokio::test]
+async fn un_compte_desactive_ne_restreint_aucun_dossier() {
+    let banc = Banc::nouveau().await;
+    let ecarte = &banc.ecarte;
+    banc.sql(
+        "UPDATE utilisateurs SET actif = FALSE WHERE id = $1",
+        &[ecarte.id],
+    )
+    .await;
+    let id = Uuid::now_v7();
+    for (uri, corps) in [
+        (
+            format!("/dossiers/{}/restreindre", ecarte.dossier),
+            json!({ "membres": [banc.membre.id] }),
+        ),
+        (
+            "/dossiers".to_owned(),
+            json!({
+                "id": id, "idempotence_cle": "desactive", "nom": "Dossier fictif", "chemise": "kraft",
+                "juridiction": "TJ fictif", "numero_rg": "26/00001", "restreint": true
+            }),
+        ),
+    ] {
+        let (statut, r) = banc.demander(ecarte, "POST", &uri, corps).await;
+        assert_eq!(statut, StatusCode::UNAUTHORIZED, "{uri} : {r}");
+    }
+    let restes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dossiers WHERE (id = $1 AND restreint) OR id = $2",
+    )
+    .bind(ecarte.dossier)
+    .bind(id)
+    .fetch_one(&banc.pool)
+    .await
+    .unwrap();
+    assert_eq!(restes, 0);
 }

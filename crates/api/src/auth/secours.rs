@@ -2,7 +2,7 @@
 //! Le clair n'est renvoyé qu'au moment de la génération.
 
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -12,18 +12,25 @@ const LONGUEUR: usize = 8;
 /// Sans caractères ambigus (0/O, 1/I).
 const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/// Dix codes affichés `XXXX-XXXX`, tous différents.
-pub fn generer_codes() -> Vec<String> {
+/// `groupes` groupes de `taille` caractères tirés de l'aléa du système (5 bits par caractère), séparés par un tiret.
+pub(crate) fn tirer_code(groupes: usize, taille: usize) -> String {
     use rand::RngCore;
     let mut rng = rand::rngs::OsRng;
+    let mut code = String::with_capacity(groupes * (taille + 1));
+    for rang in 0..groupes * taille {
+        if rang > 0 && rang % taille == 0 {
+            code.push('-');
+        }
+        code.push(ALPHABET[(rng.next_u32() as usize) % ALPHABET.len()] as char);
+    }
+    code
+}
+
+/// Dix codes affichés `XXXX-XXXX`, tous différents.
+pub fn generer_codes() -> Vec<String> {
     let mut codes = Vec::with_capacity(NOMBRE);
     while codes.len() < NOMBRE {
-        let mut brut = String::with_capacity(LONGUEUR);
-        for _ in 0..LONGUEUR {
-            let indice = (rng.next_u32() as usize) % ALPHABET.len();
-            brut.push(ALPHABET[indice] as char);
-        }
-        let affiche = format!("{}-{}", &brut[..4], &brut[4..]);
+        let affiche = tirer_code(2, LONGUEUR / 2);
         if !codes.contains(&affiche) {
             codes.push(affiche);
         }
@@ -33,12 +40,16 @@ pub fn generer_codes() -> Vec<String> {
 
 /// Forme canonique, sans tiret ni espace. `None` si le code n'a pas la forme attendue.
 pub fn normaliser(saisie: &str) -> Option<String> {
+    normaliser_longueur(saisie, LONGUEUR)
+}
+
+pub(crate) fn normaliser_longueur(saisie: &str, longueur: usize) -> Option<String> {
     let brut: String = saisie
         .chars()
         .filter(|caractere| !caractere.is_whitespace() && *caractere != '-')
         .flat_map(|caractere| caractere.to_uppercase())
         .collect();
-    if brut.len() != LONGUEUR {
+    if brut.len() != longueur {
         return None;
     }
     if !brut.bytes().all(|octet| ALPHABET.contains(&octet)) {
@@ -47,7 +58,7 @@ pub fn normaliser(saisie: &str) -> Option<String> {
     Some(brut)
 }
 
-fn empreinte(clef: &[u8; 32], canonique: &str) -> String {
+pub(crate) fn empreinte(clef: &[u8; 32], canonique: &str) -> String {
     hex::encode(hmac_sha256(clef, canonique.as_bytes()))
 }
 
@@ -74,20 +85,12 @@ fn hmac_sha256(clef: &[u8; 32], message: &[u8]) -> [u8; 32] {
 /// Remplace les codes de l'utilisateur. L'ancien stock, utilisé ou non, disparaît.
 /// Les codes en clair ne sont que dans la valeur de retour.
 pub async fn remplacer(
-    pool: &PgPool,
+    transaction: &mut PgConnection,
     utilisateur_id: Uuid,
     clef: &[u8; 32],
 ) -> Result<Vec<String>, ApiError> {
     let codes = generer_codes();
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|_| ApiError::internal("Codes de secours"))?;
-    sqlx::query("DELETE FROM codes_secours WHERE utilisateur_id = $1")
-        .bind(utilisateur_id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| ApiError::internal("Codes de secours"))?;
+    retirer(transaction, utilisateur_id).await?;
     for code in &codes {
         let canonique = normaliser(code).ok_or_else(|| ApiError::internal("Codes de secours"))?;
         sqlx::query(
@@ -100,16 +103,21 @@ pub async fn remplacer(
         .await
         .map_err(|_| ApiError::internal("Codes de secours"))?;
     }
-    transaction
-        .commit()
+    Ok(codes)
+}
+
+pub async fn retirer(transaction: &mut PgConnection, utilisateur_id: Uuid) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM codes_secours WHERE utilisateur_id = $1")
+        .bind(utilisateur_id)
+        .execute(transaction)
         .await
         .map_err(|_| ApiError::internal("Codes de secours"))?;
-    Ok(codes)
+    Ok(())
 }
 
 /// Consomme un code encore inutilisé. Faux si la forme est mauvaise, inconnue ou déjà utilisée.
 pub async fn consommer(
-    pool: &PgPool,
+    transaction: &mut PgConnection,
     utilisateur_id: Uuid,
     saisie: &str,
     clef: &[u8; 32],
@@ -127,7 +135,7 @@ pub async fn consommer(
     )
     .bind(utilisateur_id)
     .bind(empreinte(clef, &canonique))
-    .fetch_optional(pool)
+    .fetch_optional(transaction)
     .await
     .map_err(|_| ApiError::internal("Codes de secours"))?;
     Ok(ligne.is_some())

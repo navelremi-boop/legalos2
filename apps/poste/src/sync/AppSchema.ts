@@ -807,6 +807,9 @@ const messages = new Table(
   { indexes: { dossier: ["dossier_id"], etat: ["etat_classement"], titulaire: ["titulaire_id"] } },
 );
 
+/** Dossier restreint suggéré pour un message à classer (même `id`) : seuls ses membres le reçoivent. */
+const suggestionsRestreintes = new Table({ dossier_id: column.text });
+
 /**
  * Brouillon de message (J11), propre à son auteur : flux `brouillons_titulaire`. Écrit sur le poste, envoyé à
  * l'API par la file d'upload (dernière écriture gagnante, docs/conflits.md). Les listes d'adresses sont une
@@ -882,6 +885,7 @@ export const AppSchema = new Schema({
   agenda_elements: agendaElements,
   invitations_agenda: invitationsAgenda,
   messages,
+  suggestions_restreintes: suggestionsRestreintes,
   comptes_mail: comptesMail,
   brouillons_message: brouillonsMessage,
 });

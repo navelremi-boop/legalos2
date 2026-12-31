@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { MOT_IMAP_TEST, connecterAuReseauApi, conteneur } from "./lib/moteur-mail.mjs";
 import { racineInstance, sleep, sqlServeur } from "./lib/poste-session.mjs";
@@ -331,15 +332,8 @@ async function main() {
 
   const jetonA = await demoAccessToken(api, `j11-invitation-a-${marque}`);
   const emailB = `j11-invitation-${marque}@cabinet-fictif.example`;
-  const collabB = { email: emailB, password: "MotDePasseCollab123!", totpSecret: "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA" };
-  await exiger(
-    "/collaborateurs",
-    jetonA,
-    "POST",
-    { email: collabB.email, password: collabB.password, totp_secret_base32: collabB.totpSecret },
-    "création du collaborateur B",
-  );
-  const jetonB = await accessToken(api, { ...collabB, nomAppareil: `j11-invitation-b-${marque}` });
+  const collabB = await creerCollaborateur(api, jetonA, { email: emailB });
+  const jetonB = await accessToken(api, { ...collabB, totpSecret: collabB.secret, nomAppareil: `j11-invitation-b-${marque}` });
   const idA = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = '${demoEmail}'`);
   const idB = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = '${emailB}'`);
   const cabinet = await sqlServeur(`SELECT cabinet_id FROM utilisateurs WHERE id = '${idA}'`);

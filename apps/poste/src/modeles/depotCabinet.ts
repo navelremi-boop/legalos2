@@ -8,7 +8,7 @@ import { messageErreurHttp } from "@/messagerie/erreursHttp";
 import type { GenreModele } from "@/modeles/fusionDocx";
 
 /** Identifiants UUID du cache local des modèles (le cache n'accepte qu'un UUID). */
-const ID_CACHE_MODELE: Record<GenreModele, string> = {
+export const ID_CACHE_MODELE: Record<GenreModele, string> = {
   courrier: "00000000-0000-4000-8000-000000000001",
   convention: "00000000-0000-4000-8000-000000000002",
   acte: "00000000-0000-4000-8000-000000000003",

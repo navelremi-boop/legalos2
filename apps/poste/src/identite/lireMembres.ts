@@ -38,7 +38,7 @@ export async function lireProfilLocal(id: string): Promise<ProfilMembre | null> 
     id: ligne.id,
     email: net(ligne.email) ?? "",
     role: "collaborateur",
-    actif: ligne.actif !== 0,
+    etat: ligne.actif !== 0 ? "actif" : "desactive",
     civilite: net(ligne.civilite),
     prenom: net(ligne.prenom),
     nom: net(ligne.nom),

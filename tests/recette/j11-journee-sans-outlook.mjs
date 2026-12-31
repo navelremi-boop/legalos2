@@ -39,6 +39,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerClientImap, corpsDe, piecesDe, valeurEnTete } from "./lib/imap-controle.mjs";
 import { MOT_IMAP_TEST, conteneur, connecterAuReseauApi } from "./lib/moteur-mail.mjs";
@@ -288,19 +289,17 @@ async function main() {
   const cabinetId = await sqlServeur(`SELECT cabinet_id FROM utilisateurs WHERE id = '${demoId}'`);
 
   // ----- Un second collaborateur du cabinet (C) : ni sa boîte ni ses invitations ne sont celles de l'avocat -----
-  const collab = {
-    email: `journee-c-${marque}@cabinet-fictif.example`,
-    password: "MotDePasseCollab123!",
-    totp: "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPI",
-  };
-  await json("/collaborateurs", jeton, "POST", { email: collab.email, password: collab.password, totp_secret_base32: collab.totp });
-  const collabId = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = ${lit(collab.email)}`);
+  const collab = await creerCollaborateur(api, jeton, { email: `journee-c-${marque}@cabinet-fictif.example` });
+  const collabId = collab.id;
   verifier("le collaborateur C existe et n'est pas l'avocat", /^[0-9a-f-]{36}$/u.test(collabId) && collabId !== demoId);
 
   // ----- Décor (hors app) : repartir propre, dossier, vieux mails, boîte nominative -----
   console.log("j11-journee: décor : nettoyage des boîtes de test, dossier, deux vieux mails, boîte nominative");
   await retirerComptes();
   capa.purger("INBOX");
+  // Rendez-vous laissés au même jour et à la même heure par les passes précédentes : ils recouvriraient l'invitation.
+  const restes = await sqlServeur(`SELECT string_agg(id::text, ',') FROM agenda_elements WHERE cabinet_id = '${cabinetId}' AND titre ~ '^Même heure [0-9]+$'`);
+  for (const id of restes.split(",").filter(Boolean)) await json(`/agenda/${id}`, jeton, "DELETE", { confirmer: true, idempotence_cle: `jso-reste-${id}` });
 
   const nomDossier = `Journée Alpha ${marque}`;
   const dossierId = randomUUID();
@@ -588,7 +587,7 @@ async function main() {
     // Un mail arrivé dans la boîte nominative d'un AUTRE collaborateur, puis classé dans un dossier du cabinet, descend sur
     // le poste de l'avocat (flux des messages publics) avec son marquage « notifiable » et un rang d'arrivée plus grand que
     // le curseur : le poste ne doit rien signaler.
-    const jetonC = await accessToken(api, { email: collab.email, password: collab.password, totpSecret: collab.totp, nomAppareil: `Journée C API ${marque}` });
+    const jetonC = await accessToken(api, { email: collab.email, password: collab.password, totpSecret: collab.secret, nomAppareil: `Journée C API ${marque}` });
     const compteCId = randomUUID();
     await json("/messagerie/comptes", jetonC, "POST", {
       id: compteCId,
@@ -1027,7 +1026,7 @@ async function main() {
     posteC = await ouvrirPoste("jsoc", 9363, {
       email: collab.email,
       password: collab.password,
-      secret: collab.totp,
+      secret: collab.secret,
       nomAppareil: `Journée C ${marque}`,
     });
     const sendC = posteC.page.send;

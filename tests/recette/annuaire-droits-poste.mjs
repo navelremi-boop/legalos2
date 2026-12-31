@@ -8,12 +8,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { cliquer } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken, demoEmail, demoPassword, totpSecretB32 } from "./lib/demo-auth.mjs";
 import { creerSession, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
-
-const collabEmail = "collab-j5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 const ui = creerSession("annuaire-droits");
 const { api, fail, ok, resetPostes, startApp, stopApp, waitCdp, connectCdp, login, evaluate, fermer } = ui;
@@ -54,15 +51,7 @@ try {
   const marque = ui.marque;
   const jeton = await demoAccessToken(api, `droits-${marque}`);
 
-  const existe = (await sqlServeur(`SELECT COUNT(*) FROM utilisateurs WHERE email = '${collabEmail}'`)).trim();
-  if (existe === "0") {
-    const creation = await fetch(`${api}/collaborateurs`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${jeton}` },
-      body: JSON.stringify({ email: collabEmail, password: collabPassword, totp_secret_base32: collabTotp }),
-    });
-    if (!creation.ok) fail(`collaborateur ${creation.status}`);
-  }
+  const collab = await creerCollaborateur(api, jeton);
 
   const contactId = randomUUID();
   const contact = await ui.apiJson(jeton, "POST", "/contacts", {
@@ -179,7 +168,7 @@ try {
   }
 
   // Poste du collaborateur sans accès (B).
-  await poste("droitsb", 9371, collabEmail, collabPassword, collabTotp, async (send, id) => {
+  await poste("droitsb", 9371, collab.email, collab.password, collab.secret, async (send, id) => {
     await attendreSqlite(id, `SELECT COUNT(*) FROM contacts WHERE id = '${contactId}'`, (v) => v === "1");
     await attendreSqlite(id, `SELECT COUNT(*) FROM dossiers WHERE id = '${publicId}'`, (v) => v === "1");
     await attendreSqlite(id, `SELECT COUNT(*) FROM dossier_intervenants WHERE id = '${ids.intPublic}'`, (v) => v === "1");

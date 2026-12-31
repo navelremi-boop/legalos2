@@ -237,6 +237,126 @@
         ]
       }
     },
+    "/auth/activation": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "activation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Mot de passe retenu et second facteur généré ; le compte reste fermé jusqu'à la confirmation. Recommencer remplace les deux",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Mot de passe trop court",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Code inconnu, déjà utilisé ou échu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop d'essais",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/activation/confirmer": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "confirmer_activation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmerActivationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Compte actif, code d'activation consommé ; la connexion se fait ensuite normalement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmerActivationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Aucun mot de passe choisi avec ce code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Code d'activation inconnu, déjà utilisé ou échu, ou code du second facteur faux",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop d'essais",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/codes-secours": {
       "post": {
         "tags": [
@@ -300,7 +420,7 @@
             }
           },
           "401": {
-            "description": "Identifiants invalides",
+            "description": "Identifiants invalides ou compte désactivé, sans dire lequel",
             "content": {
               "application/json": {
                 "schema": {
@@ -332,6 +452,81 @@
         }
       }
     },
+    "/auth/mot-de-passe": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "changer_mot_de_passe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangerMotDePasseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Mot de passe changé, toutes les sessions fermées ; jetons neufs pour ce poste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpVerifyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nouveau mot de passe trop court, second facteur absent ou en double",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié, session fermée ou poste révoqué",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Ancien mot de passe ou second facteur faux, sans dire lequel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop d'essais",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/auth/rafraichir": {
       "post": {
         "tags": [
@@ -360,7 +555,7 @@
             }
           },
           "401": {
-            "description": "Jeton refusé ou poste révoqué",
+            "description": "Jeton refusé, poste révoqué, compte désactivé ou session fermée",
             "content": {
               "application/json": {
                 "schema": {
@@ -1170,14 +1365,14 @@
       },
       "post": {
         "tags": [
-          "dossiers"
+          "comptes"
         ],
-        "operationId": "creer_collaborateur",
+        "operationId": "inviter_collaborateur",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreerCollaborateurRequest"
+                "$ref": "#/components/schemas/InviterCollaborateurRequest"
               }
             }
           },
@@ -1185,11 +1380,21 @@
         },
         "responses": {
           "200": {
-            "description": "Collaborateur du cabinet (rôle collaborateur) et ses codes de secours, affichés une seule fois",
+            "description": "Invité créé, inactif, et son code d'activation, affiché une seule fois",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CollaborateurCreeResponse"
+                  "$ref": "#/components/schemas/CodeActivationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "E-mail, rôle ou identité refusés",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
                 }
               }
             }
@@ -1206,6 +1411,16 @@
           },
           "403": {
             "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "E-mail déjà connu ; rien n'est modifié",
             "content": {
               "application/json": {
                 "schema": {
@@ -4193,6 +4408,218 @@
         ]
       }
     },
+    "/dossiers/{dossier_id}/membres": {
+      "get": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "lire_membres",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "description": "Dossier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Membres du dossier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembresDossierResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable, ou dont vous n'êtes pas membre",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/dossiers/{dossier_id}/membres/{utilisateur_id}": {
+      "put": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "ajouter_membre",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "description": "Dossier restreint",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Utilisateur actif du cabinet",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Membre ajouté, ou déjà membre",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembresDossierResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Utilisateur inconnu, désactivé ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable, ou dont vous n'êtes pas membre",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dossier ouvert à tout le cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "retirer_membre",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "description": "Dossier restreint",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Membre à retirer, soi-même compris",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Membre retiré, ou déjà absent"
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable, ou dont vous n'êtes pas membre",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dernier membre actif, ou dossier ouvert à tout le cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/dossiers/{dossier_id}/parties": {
       "post": {
         "tags": [
@@ -4233,6 +4660,150 @@
           },
           "401": {
             "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/dossiers/{dossier_id}/restreindre": {
+      "post": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "restreindre_dossier",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "description": "Dossier ouvert",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestreindreDossierRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dossier restreint à ses membres, ou déjà restreint avec tous ceux de la liste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembresDossierResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Utilisateur inconnu, désactivé ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable, ou dont vous n'êtes pas membre",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dossier déjà restreint, avec d'autres membres",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/dossiers/{dossier_id}/rouvrir": {
+      "post": {
+        "tags": [
+          "dossiers"
+        ],
+        "operationId": "rouvrir_dossier",
+        "parameters": [
+          {
+            "name": "dossier_id",
+            "in": "path",
+            "description": "Dossier restreint",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dossier ouvert à tout le cabinet, ou déjà ouvert ; sa liste de membres est oubliée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembresDossierResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dossier introuvable, ou dont vous n'êtes pas membre",
             "content": {
               "application/json": {
                 "schema": {
@@ -9401,7 +9972,7 @@
         "operationId": "lister_utilisateurs",
         "responses": {
           "200": {
-            "description": "Membres du cabinet (actifs ou non) avec leur identité",
+            "description": "Membres du cabinet, invités et désactivés compris, avec leur identité et leur état",
             "content": {
               "application/json": {
                 "schema": {
@@ -9425,6 +9996,109 @@
           },
           "403": {
             "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/utilisateurs/{utilisateur_id}/desactiver": {
+      "post": {
+        "tags": [
+          "comptes"
+        ],
+        "operationId": "desactiver_utilisateur",
+        "parameters": [
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Membre du cabinet",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DesactiverUtilisateurRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Compte désactivé, sessions fermées, code en attente éteint ; ou déjà dans cet état",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfilMembreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Le successeur n'est pas un autre utilisateur actif du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Utilisateur introuvable ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dernier administrateur actif ; ou `successeur_requis` : seul membre actif de dossiers restreints, dont le message donne le nombre",
             "content": {
               "application/json": {
                 "schema": {
@@ -9527,6 +10201,334 @@
           }
         ]
       }
+    },
+    "/utilisateurs/{utilisateur_id}/reactiver": {
+      "post": {
+        "tags": [
+          "comptes"
+        ],
+        "operationId": "reactiver_utilisateur",
+        "parameters": [
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Membre du cabinet",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compte actif ; les sessions d'avant la désactivation restent fermées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfilMembreResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Utilisateur introuvable ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Compte jamais activé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/utilisateurs/{utilisateur_id}/reinitialiser": {
+      "post": {
+        "tags": [
+          "comptes"
+        ],
+        "operationId": "reinitialiser_utilisateur",
+        "parameters": [
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Membre actif dont le mot de passe et le second facteur tombent",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Code d'activation, affiché une seule fois ; mot de passe, second facteur, codes de secours et sessions ne valent plus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeActivationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Utilisateur introuvable ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Compte jamais activé ou désactivé, ou dernier administrateur actif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/utilisateurs/{utilisateur_id}/reinviter": {
+      "post": {
+        "tags": [
+          "comptes"
+        ],
+        "operationId": "reinviter_utilisateur",
+        "parameters": [
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Membre invité, jamais activé",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nouveau code d'activation, affiché une seule fois ; l'ancien ne vaut plus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeActivationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Utilisateur introuvable ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Compte déjà activé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/utilisateurs/{utilisateur_id}/role": {
+      "patch": {
+        "tags": [
+          "comptes"
+        ],
+        "operationId": "changer_role_utilisateur",
+        "parameters": [
+          {
+            "name": "utilisateur_id",
+            "in": "path",
+            "description": "Membre du cabinet",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangerRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Rôle changé, ou déjà celui-là",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfilMembreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rôle inconnu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Utilisateur introuvable ou d'un autre cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dernier administrateur actif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -9600,6 +10602,40 @@
           "tentatives": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "ActivationRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "mot_de_passe"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Code remis par l'administrateur (invitation ou réinitialisation). Casse, espaces et tirets indifférents."
+          },
+          "mot_de_passe": {
+            "type": "string",
+            "description": "Douze caractères au moins."
+          }
+        }
+      },
+      "ActivationResponse": {
+        "type": "object",
+        "required": [
+          "secret_totp_base32",
+          "uri_otpauth"
+        ],
+        "properties": {
+          "secret_totp_base32": {
+            "type": "string",
+            "description": "Secret du second facteur, à enregistrer dans l'application d'authentification."
+          },
+          "uri_otpauth": {
+            "type": "string",
+            "description": "Le même, pour un QR code."
           }
         }
       },
@@ -10091,6 +11127,47 @@
           }
         }
       },
+      "ChangerMotDePasseRequest": {
+        "type": "object",
+        "required": [
+          "ancien_mot_de_passe",
+          "nouveau_mot_de_passe"
+        ],
+        "properties": {
+          "ancien_mot_de_passe": {
+            "type": "string"
+          },
+          "code_secours": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_totp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Code du second facteur, ou bien `code_secours` : l'un des deux, dès que le compte a un second facteur."
+          },
+          "nouveau_mot_de_passe": {
+            "type": "string",
+            "description": "Douze caractères au moins."
+          }
+        }
+      },
+      "ChangerRoleRequest": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "`administrateur` ou `collaborateur`."
+          }
+        }
+      },
       "ChronoMailResponse": {
         "type": "object",
         "required": [
@@ -10131,6 +11208,36 @@
           }
         }
       },
+      "CodeActivationResponse": {
+        "type": "object",
+        "required": [
+          "utilisateur_id",
+          "email",
+          "role",
+          "code",
+          "expire_le"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "À remettre à l'intéressé, affiché une seule fois. À usage unique."
+          },
+          "email": {
+            "type": "string"
+          },
+          "expire_le": {
+            "type": "string",
+            "description": "Instant UTC, 72 heures après l'émission."
+          },
+          "role": {
+            "type": "string"
+          },
+          "utilisateur_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CodeSecoursRequest": {
         "type": "object",
         "required": [
@@ -10160,34 +11267,6 @@
               "type": "string"
             },
             "description": "Dix codes, affichés une seule fois. Les précédents ne valent plus."
-          }
-        }
-      },
-      "CollaborateurCreeResponse": {
-        "type": "object",
-        "required": [
-          "id",
-          "email",
-          "role",
-          "codes_secours"
-        ],
-        "properties": {
-          "codes_secours": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Dix codes, affichés une seule fois. Absents de la liste."
-          },
-          "email": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "role": {
-            "type": "string"
           }
         }
       },
@@ -10442,6 +11521,43 @@
           },
           "type_compte": {
             "type": "string"
+          }
+        }
+      },
+      "ConfirmerActivationRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "code_totp"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Le même code d'activation."
+          },
+          "code_totp": {
+            "type": "string",
+            "description": "Premier code du second facteur."
+          }
+        }
+      },
+      "ConfirmerActivationResponse": {
+        "type": "object",
+        "required": [
+          "email",
+          "codes_secours"
+        ],
+        "properties": {
+          "codes_secours": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Dix codes, affichés une seule fois."
+          },
+          "email": {
+            "type": "string",
+            "description": "Identifiant de connexion."
           }
         }
       },
@@ -11041,25 +12157,6 @@
               "string",
               "null"
             ]
-          }
-        }
-      },
-      "CreerCollaborateurRequest": {
-        "type": "object",
-        "required": [
-          "email",
-          "password",
-          "totp_secret_base32"
-        ],
-        "properties": {
-          "email": {
-            "type": "string"
-          },
-          "password": {
-            "type": "string"
-          },
-          "totp_secret_base32": {
-            "type": "string"
           }
         }
       },
@@ -12389,6 +13486,19 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "DesactiverUtilisateurRequest": {
+        "type": "object",
+        "properties": {
+          "successeur_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Utilisateur actif qui reçoit les dossiers restreints dont le compte est le seul membre actif."
           }
         }
       },
@@ -13848,6 +14958,58 @@
           }
         }
       },
+      "InviterCollaborateurRequest": {
+        "type": "object",
+        "description": "L'invité choisit lui-même son mot de passe ; le serveur génère son second facteur.",
+        "required": [
+          "email",
+          "role",
+          "prenom",
+          "nom"
+        ],
+        "properties": {
+          "barreau": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "civilite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`madame` ou `monsieur`."
+          },
+          "email": {
+            "type": "string",
+            "description": "Enregistré sans espaces autour, en minuscules."
+          },
+          "nom": {
+            "type": "string"
+          },
+          "prenom": {
+            "type": "string"
+          },
+          "qualite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`avocat`, `avocat_collaborateur`, `juriste`, `assistant` ou `autre`."
+          },
+          "role": {
+            "type": "string",
+            "description": "`administrateur` ou `collaborateur`."
+          },
+          "toque": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "IrrecouvrableRequest": {
         "type": "object",
         "required": [
@@ -14017,6 +15179,63 @@
           "utilisateur_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "MembreDossier": {
+        "type": "object",
+        "required": [
+          "utilisateur_id",
+          "email",
+          "actif"
+        ],
+        "properties": {
+          "actif": {
+            "type": "boolean",
+            "description": "Faux : compte désactivé, qui ne peut plus ouvrir le dossier."
+          },
+          "email": {
+            "type": "string"
+          },
+          "nom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prenom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "utilisateur_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "MembresDossierResponse": {
+        "type": "object",
+        "required": [
+          "dossier_id",
+          "restreint",
+          "membres"
+        ],
+        "properties": {
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "membres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembreDossier"
+            },
+            "description": "Vide pour un dossier ouvert : tout le cabinet y a accès."
+          },
+          "restreint": {
+            "type": "boolean"
           }
         }
       },
@@ -15819,6 +17038,7 @@
           "email",
           "role",
           "actif",
+          "etat",
           "revision"
         ],
         "properties": {
@@ -15840,6 +17060,10 @@
           },
           "email": {
             "type": "string"
+          },
+          "etat": {
+            "type": "string",
+            "description": "`actif`, `reinitialisation` (compte en service qui attend son code), `invite` (jamais activé, un code est en\nattente ou échu) ou `desactive`."
           },
           "id": {
             "type": "string",
@@ -15876,7 +17100,7 @@
           },
           "role": {
             "type": "string",
-            "description": "`administrateur` ou `collaborateur` ; ne se modifie pas par ces routes."
+            "description": "`administrateur` ou `collaborateur` ; se change par `PATCH /utilisateurs/{id}/role`."
           },
           "toque": {
             "type": [
@@ -16311,6 +17535,19 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "RestreindreDossierRequest": {
+        "type": "object",
+        "properties": {
+          "membres": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Autres membres ; l'auteur de la demande l'est toujours."
           }
         }
       },
@@ -16831,6 +18068,10 @@
     {
       "name": "auth",
       "description": "Connexion, TOTP, jetons PowerSync"
+    },
+    {
+      "name": "comptes",
+      "description": "Invitation, réinitialisation, désactivation et rôle des membres du cabinet"
     },
     {
       "name": "cabinets",

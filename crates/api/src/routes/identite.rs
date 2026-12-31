@@ -39,9 +39,12 @@ const LONGUEUR_TOQUE_MAX: usize = 20;
 pub struct ProfilMembreResponse {
     pub id: Uuid,
     pub email: String,
-    /// `administrateur` ou `collaborateur` ; ne se modifie pas par ces routes.
+    /// `administrateur` ou `collaborateur` ; se change par `PATCH /utilisateurs/{id}/role`.
     pub role: String,
     pub actif: bool,
+    /// `actif`, `reinitialisation` (compte en service qui attend son code), `invite` (jamais activé, un code est en
+    /// attente ou échu) ou `desactive`.
+    pub etat: String,
     /// `madame` ou `monsieur`, nul tant que non saisi.
     pub civilite: Option<String>,
     pub prenom: Option<String>,
@@ -82,22 +85,22 @@ pub struct ModifierProfilRequest {
 }
 
 /// Texte rogné ; une chaîne vide devient `None`.
-fn net(valeur: &str) -> Option<String> {
+pub(crate) fn net(valeur: &str) -> Option<String> {
     let rogne = valeur.trim();
     (!rogne.is_empty()).then(|| rogne.to_string())
 }
 
-struct Identite {
-    civilite: Option<String>,
-    prenom: Option<String>,
-    nom: Option<String>,
-    qualite: Option<String>,
-    barreau: Option<String>,
-    toque: Option<String>,
+pub(crate) struct Identite {
+    pub civilite: Option<String>,
+    pub prenom: Option<String>,
+    pub nom: Option<String>,
+    pub qualite: Option<String>,
+    pub barreau: Option<String>,
+    pub toque: Option<String>,
 }
 
 /// Contrôles de l'identité telle qu'elle sera enregistrée (valeurs déjà rognées).
-fn valider_identite(identite: &Identite) -> Result<(), ApiError> {
+pub(crate) fn valider_identite(identite: &Identite) -> Result<(), ApiError> {
     if let Some(civilite) = identite.civilite.as_deref() {
         if !CIVILITES.contains(&civilite) {
             return Err(ApiError::bad_request("Civilité inconnue"));
@@ -139,6 +142,7 @@ struct LigneProfil {
     email: String,
     role: String,
     actif: bool,
+    etat: String,
     civilite: Option<String>,
     prenom: Option<String>,
     nom: Option<String>,
@@ -156,6 +160,7 @@ impl From<LigneProfil> for ProfilMembreResponse {
             email: l.email,
             role: l.role,
             actif: l.actif,
+            etat: l.etat,
             civilite: l.civilite,
             prenom: l.prenom,
             nom: l.nom,
@@ -168,24 +173,33 @@ impl From<LigneProfil> for ProfilMembreResponse {
     }
 }
 
-async fn lire_profil(
+/// Lecture d'un profil, suivie de sa condition.
+macro_rules! profil {
+    ($condition:literal) => {
+        concat!(
+            "SELECT id, email, role, actif, \
+             CASE WHEN EXISTS (SELECT 1 FROM codes_activation c WHERE c.utilisateur_id = utilisateurs.id) \
+                  THEN CASE WHEN actif THEN 'reinitialisation' ELSE 'invite' END \
+                  WHEN actif THEN 'actif' ELSE 'desactive' END AS etat, \
+             civilite, prenom, nom, qualite, barreau, toque, initiales, revision FROM utilisateurs ",
+            $condition
+        )
+    };
+}
+
+pub(crate) async fn lire_profil(
     pool: &PgPool,
     cabinet_id: Uuid,
     utilisateur_id: Uuid,
 ) -> Result<ProfilMembreResponse, ApiError> {
-    sqlx::query_as::<_, LigneProfil>(
-        r#"
-        SELECT id, email, role, actif, civilite, prenom, nom, qualite, barreau, toque, initiales, revision
-        FROM utilisateurs WHERE id = $1 AND cabinet_id = $2
-        "#,
-    )
-    .bind(utilisateur_id)
-    .bind(cabinet_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| ApiError::internal("lecture du profil"))?
-    .map(ProfilMembreResponse::from)
-    .ok_or_else(|| ApiError::not_found("Utilisateur introuvable"))
+    sqlx::query_as::<_, LigneProfil>(profil!("WHERE id = $1 AND cabinet_id = $2"))
+        .bind(utilisateur_id)
+        .bind(cabinet_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| ApiError::internal("lecture du profil"))?
+        .map(ProfilMembreResponse::from)
+        .ok_or_else(|| ApiError::not_found("Utilisateur introuvable"))
 }
 
 #[utoipa::path(
@@ -237,7 +251,7 @@ pub async fn modifier_mon_profil(
     tag = "identite",
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Membres du cabinet (actifs ou non) avec leur identité", body = Vec<ProfilMembreResponse>),
+        (status = 200, description = "Membres du cabinet, invités et désactivés compris, avec leur identité et leur état", body = Vec<ProfilMembreResponse>),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 403, description = "Réservé aux administrateurs du cabinet", body = crate::error::ApiErrorBody),
     )
@@ -247,16 +261,11 @@ pub async fn lister_utilisateurs(
     AuthAccess(claims): AuthAccess,
 ) -> Result<Json<Vec<ProfilMembreResponse>>, ApiError> {
     exiger_administrateur(&state.pool, &claims).await?;
-    let lignes = sqlx::query_as::<_, LigneProfil>(
-        r#"
-        SELECT id, email, role, actif, civilite, prenom, nom, qualite, barreau, toque, initiales, revision
-        FROM utilisateurs WHERE cabinet_id = $1 ORDER BY email
-        "#,
-    )
-    .bind(claims.cabinet_id)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("lecture des utilisateurs"))?;
+    let lignes = sqlx::query_as::<_, LigneProfil>(profil!("WHERE cabinet_id = $1 ORDER BY email"))
+        .bind(claims.cabinet_id)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|_| ApiError::internal("lecture des utilisateurs"))?;
     Ok(Json(lignes.into_iter().map(Into::into).collect()))
 }
 

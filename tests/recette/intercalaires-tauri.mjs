@@ -16,15 +16,12 @@ import {
   totpSecretB32,
 } from "./lib/demo-auth.mjs";
 import { cliquer, presser, taperDans } from "./lib/cliquer.mjs";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { creerSession, racineInstance, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
 
 const session = creerSession("intercalaires-tauri");
 const { fail, ok, instanceUrl, api, stopApp, waitCdp, connectCdp, evaluate, setField, login } = session;
 const marque = String(Date.now()).slice(-6);
-
-const collabEmail = "collab-j5@cabinet-fictif.example";
-const collabPassword = "MotDePasseCollab123!";
-const collabTotp = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
 
 async function ensureInstance() {
   const sante = await fetch(`${instanceUrl}/health`).catch(() => null);
@@ -234,20 +231,7 @@ async function attendreSql(requete, predicat, ms = 90_000) {
 async function main() {
   await ensureInstance();
 
-  // S'assurer que le collab de démo existe (idempotent).
-  const jetonSeed = await demoAccessToken(api, `inter-collab-seed-${marque}`);
-  await fetch(`${api}/collaborateurs`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${jetonSeed}`,
-    },
-    body: JSON.stringify({
-      email: collabEmail,
-      password: collabPassword,
-      totp_secret_base32: collabTotp,
-    }),
-  }).catch(() => null);
+  const collab = await creerCollaborateur(api, await demoAccessToken(api, `inter-collab-seed-${marque}`));
 
   session.resetPostes(["ia", "ib", "ic"]);
   const jeton = await demoAccessToken(api, `intercalaires-api-${marque}`);
@@ -586,13 +570,13 @@ async function main() {
 
     const c = await lancer("ic");
     const jetonCollab = await accessToken(api, {
-      email: collabEmail,
-      password: collabPassword,
-      totpSecret: collabTotp,
+      email: collab.email,
+      password: collab.password,
+      totpSecret: collab.secret,
       nomAppareil: `Inter collab ${marque}`,
     });
     if (!jetonCollab) fail("jeton collab absent");
-    await login(c.send, collabEmail, collabPassword, collabTotp, `Inter collab ${marque}`);
+    await login(c.send, collab.email, collab.password, collab.secret, `Inter collab ${marque}`);
     await sleep(14_000);
 
     const interditDossier = await evaluate(

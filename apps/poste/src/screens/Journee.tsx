@@ -13,7 +13,7 @@ import { ChoixDossier } from "@/dossiers/ChoixDossier";
 import { BarreActions } from "@/coque/BarreActions";
 import { aujourdhuiParis, minutesMaintenantParis } from "@/lib/jourParis";
 import { classerMessage } from "@/messagerie/apiMessagerie";
-import { CONDITION_SQL_A_CLASSER } from "@/messagerie/classement";
+import { CONDITION_SQL_A_CLASSER, SUGGESTION_SQL } from "@/messagerie/classement";
 import { propositionTemps } from "@/messagerie/tempsMail";
 import { isChemiseId, type ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
@@ -355,7 +355,7 @@ async function lireReste(): Promise<Reste> {
         extrait_texte: string | null;
         suggestion_dossier_id: string | null;
       }>(
-        `SELECT id, objet, expediteur, extrait_texte, suggestion_dossier_id FROM messages
+        `SELECT id, objet, expediteur, extrait_texte, ${SUGGESTION_SQL} FROM messages
          WHERE ${CONDITION_SQL_A_CLASSER} ORDER BY cree_le DESC, id LIMIT 8`,
       ),
     ),

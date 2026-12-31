@@ -5,6 +5,7 @@
  * Le SQLite du poste est couvert par s7-poste-tauri.mjs.
  */
 import { randomUUID } from "node:crypto";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken } from "./lib/demo-auth.mjs";
 import { sqlServeur } from "./lib/poste-session.mjs";
 
@@ -37,27 +38,11 @@ async function main() {
   if (!sante?.ok) fail("instance injoignable");
   const marque = randomUUID().slice(0, 8);
   const jetonDemo = await demoAccessToken(api, `s7-compte-${marque}`);
-  const emailCollab = `s7-compte-${marque}@cabinet-fictif.example`;
-  const motCollab = "MotDePasseCollab123!";
-  const totpCollab = "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA";
-  const creation = await fetch(`${api}/collaborateurs`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${jetonDemo}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      email: emailCollab,
-      password: motCollab,
-      totp_secret_base32: totpCollab,
-    }),
-  });
-  if (!creation.ok) fail(`collaborateur → ${creation.status}`);
-  const collab = await creation.json();
+  const collab = await creerCollaborateur(api, jetonDemo, { email: `s7-compte-${marque}@cabinet-fictif.example` });
   const jetonCollab = await accessToken(api, {
-    email: emailCollab,
-    password: motCollab,
-    totpSecret: totpCollab,
+    email: collab.email,
+    password: collab.password,
+    totpSecret: collab.secret,
     nomAppareil: `s7-compte-b-${marque}`,
   });
   const motDemo = `SentinelleDemo${marque}`;
@@ -96,9 +81,9 @@ async function main() {
   );
   if (titulaires !== "2") fail(`titulaires ${titulaires}`);
   const titulaireDemo = await sqlServeur(`SELECT titulaire_id FROM comptes_mail WHERE id = '${idDemo}'`);
-  const idCollab = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = '${emailCollab}'`);
+  const idCollab = await sqlServeur(`SELECT id FROM utilisateurs WHERE email = '${collab.email}'`);
   if (titulaireDemo === idCollab) fail("le compte démo appartient au collaborateur");
-  if (collab.id && collab.id !== idCollab) fail("identifiant collaborateur incohérent");
+  if (collab.id !== idCollab) fail("identifiant collaborateur incohérent");
   console.log("s7-compte-nominatif: OK deux titulaires, secret chiffré, absent de la réponse");
 }
 

@@ -15,7 +15,7 @@ const document = (id: string, base: number | null): DocumentNonRenvoye => ({
 
 function banc(documents: DocumentNonRenvoye[], attente: string[] = [], echecs: Record<string, Error> = {}) {
   const journal: string[] = [];
-  const etat = { importEnCours: false, documents, attente };
+  const etat = { importEnCours: false, documents, attente, fermes: [] as string[], retraits: [] as string[] };
   const deps: DependancesRejeu = {
     reprendreDepots: () => {
       journal.push("dépôts");
@@ -28,6 +28,10 @@ function banc(documents: DocumentNonRenvoye[], attente: string[] = [], echecs: R
       journal.push(id);
       const echec = echecs[id];
       return echec === undefined ? Promise.resolve() : Promise.reject(echec);
+    },
+    retirerSiFerme: (id) => {
+      etat.retraits.push(id);
+      return Promise.resolve(etat.fermes.includes(id));
     },
   };
   return { deps, journal, etat, refus: creerRegistreRefus() };
@@ -47,6 +51,20 @@ describe("rejeu des documents non renvoyés", () => {
     );
     assert.equal(await rejouerDocuments(deps, refus), true, "la création reste à reprendre");
     assert.deepEqual(journal, ["dépôts"]);
+  });
+
+  it("un document dont le dossier est fermé quitte le poste : ni refus gardé, ni nouvel essai", async () => {
+    const refuse = new VersionRefusee("préparation version", 404, "Document introuvable");
+    const { deps, journal, refus, etat } = banc([document("ferme", 2), document("tenu", 1), document("plein", 1)], [], {
+      ferme: refuse,
+      tenu: refuse,
+      plein: new VersionRefusee("dépôt", 413, "Trop gros"),
+    });
+    etat.fermes = ["ferme"];
+    assert.equal(await rejouerDocuments(deps, refus), false);
+    assert.deepEqual(journal, ["dépôts", "ferme", "tenu", "plein"]);
+    assert.deepEqual(etat.retraits, ["ferme", "tenu"]);
+    assert.deepEqual(refus.lire().map(({ documentId }) => documentId), ["tenu", "plein"]);
   });
 
   it("une panne laisse le document à reprendre, sans arrêter les suivants", async () => {

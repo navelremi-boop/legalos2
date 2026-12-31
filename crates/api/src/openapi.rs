@@ -3,8 +3,9 @@ use utoipa::OpenApi;
 use crate::error::ApiErrorBody;
 use crate::routes::actions_messages::{ActionMessageResponse, CreerActionRequest};
 use crate::routes::auth::{
-    CodeSecoursRequest, CodesSecoursResponse, ConnexionRequest, ConnexionResponse,
-    TotpVerifyRequest, TotpVerifyResponse,
+    ActivationRequest, ActivationResponse, ChangerMotDePasseRequest, CodeSecoursRequest,
+    CodesSecoursResponse, ConfirmerActivationRequest, ConfirmerActivationResponse,
+    ConnexionRequest, ConnexionResponse, TotpVerifyRequest, TotpVerifyResponse,
 };
 use crate::routes::brouillons::{BrouillonResponse, EcrireBrouillonRequest, PieceBrouillon};
 use crate::routes::cabinets::{
@@ -12,7 +13,8 @@ use crate::routes::cabinets::{
     RemiseAZeroApi,
 };
 use crate::routes::collaborateurs::{
-    CollaborateurCreeResponse, CollaborateurResponse, CreerCollaborateurRequest,
+    ChangerRoleRequest, CodeActivationResponse, CollaborateurResponse,
+    DesactiverUtilisateurRequest, InviterCollaborateurRequest,
 };
 use crate::routes::destinataires::DestinataireSuggere;
 use crate::routes::documents::{
@@ -31,6 +33,9 @@ use crate::routes::intercalaires::{
     RetirerIntercalaireRequest, RetirerIntercalaireResponse,
 };
 use crate::routes::invitations::{InvitationResponse, ReponseInvitationRequest};
+use crate::routes::membres_dossier::{
+    MembreDossier, MembresDossierResponse, RestreindreDossierRequest,
+};
 use crate::routes::modeles_arborescence::{
     AppliquerModeleArborescenceRequest, AppliquerModeleArborescenceResponse,
     ModeleArborescenceResponse, OperationSousChemiseModele, PatchModeleArborescenceRequest,
@@ -59,6 +64,9 @@ use crate::routes::redaction::{
         crate::routes::auth::totp_secours,
         crate::routes::auth::regenerer_codes_secours,
         crate::routes::auth::rafraichir,
+        crate::routes::auth::activation,
+        crate::routes::auth::confirmer_activation,
+        crate::routes::auth::changer_mot_de_passe,
         crate::routes::auth::jwks,
         crate::routes::cabinets::cabinet_me,
         crate::routes::cabinets::patch_cabinet,
@@ -66,12 +74,22 @@ use crate::routes::redaction::{
         crate::routes::cabinets::ecrire_reference,
         crate::routes::dossiers::creer_dossier,
         crate::routes::dossiers::creer_partie,
+        crate::routes::membres_dossier::lire_membres,
+        crate::routes::membres_dossier::ajouter_membre,
+        crate::routes::membres_dossier::retirer_membre,
+        crate::routes::membres_dossier::restreindre_dossier,
+        crate::routes::membres_dossier::rouvrir_dossier,
         crate::routes::intercalaires::creer_intercalaire,
         crate::routes::intercalaires::patch_intercalaire,
         crate::routes::intercalaires::retirer_intercalaire,
         crate::routes::intercalaires::rattacher_element,
         crate::routes::intercalaires::detacher_element,
-        crate::routes::collaborateurs::creer_collaborateur,
+        crate::routes::collaborateurs::inviter_collaborateur,
+        crate::routes::collaborateurs::reinviter_utilisateur,
+        crate::routes::collaborateurs::reinitialiser_utilisateur,
+        crate::routes::collaborateurs::desactiver_utilisateur,
+        crate::routes::collaborateurs::reactiver_utilisateur,
+        crate::routes::collaborateurs::changer_role_utilisateur,
         crate::routes::collaborateurs::lister_collaborateurs,
         crate::routes::documents::creer_repertoire,
         crate::routes::documents::patch_repertoire,
@@ -220,6 +238,11 @@ use crate::routes::redaction::{
         TotpVerifyResponse,
         CodeSecoursRequest,
         CodesSecoursResponse,
+        ActivationRequest,
+        ActivationResponse,
+        ConfirmerActivationRequest,
+        ConfirmerActivationResponse,
+        ChangerMotDePasseRequest,
         CabinetResponse,
         PatchCabinetRequest,
         ReferenceCabinetResponse,
@@ -237,9 +260,14 @@ use crate::routes::redaction::{
         RattacherElementRequest,
         ElementIntercalaireResponse,
         DetacherElementRequest,
-        CreerCollaborateurRequest,
+        InviterCollaborateurRequest,
+        CodeActivationResponse,
+        ChangerRoleRequest,
+        DesactiverUtilisateurRequest,
         CollaborateurResponse,
-        CollaborateurCreeResponse,
+        RestreindreDossierRequest,
+        MembresDossierResponse,
+        MembreDossier,
         CreerRepertoireRequest,
         PatchRepertoireRequest,
         RepertoireResponse,
@@ -411,6 +439,7 @@ use crate::routes::redaction::{
     tags(
         (name = "systeme", description = "Santé et métadonnées"),
         (name = "auth", description = "Connexion, TOTP, jetons PowerSync"),
+        (name = "comptes", description = "Invitation, réinitialisation, désactivation et rôle des membres du cabinet"),
         (name = "cabinets", description = "Cabinet courant (sync PowerSync)"),
         (name = "messagerie", description = "Rédaction, signatures, modèles, actions sur les messages et recherche")
     )

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { CoqueApp } from "@/coque/CoqueApp";
 import { demarrerRejeu } from "@/documents/rejeuDocuments";
+import { demarrerRetrait } from "@/documents/retraitDocuments";
 import { chronometreDuPoste } from "@/facturation/chronometre";
 import { repondreInterruption } from "@/facturation/chronoTemps";
 import { compterTempsGardes } from "@/facturation/tempsGardes";
@@ -43,7 +44,11 @@ function App() {
   // Joué après le démontage de l'écran précédent : la base peut alors se fermer.
   useEffect(() => {
     sessionDuPoste.ecranAffiche(ecran);
-    return ecran === "coque" ? demarrerRejeu() : undefined;
+    if (ecran !== "coque") return undefined;
+    const arrets = [demarrerRejeu(), demarrerRetrait()];
+    return () => {
+      for (const arreter of arrets) arreter();
+    };
   }, [ecran]);
 
   let contenu: ReactNode;

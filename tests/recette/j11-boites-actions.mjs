@@ -26,6 +26,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { accessToken, demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { MOT_IMAP_TEST, connecterAuReseauApi, conteneur } from "./lib/moteur-mail.mjs";
 import { sleep, sqlServeur } from "./lib/poste-session.mjs";
@@ -416,16 +417,14 @@ async function main() {
     return fail(`connexion de ${lettre} impossible`);
   };
   const jetonA = suivre(await demoAccessToken(api, `${PREFIXE}-a-${marque}`), () => demoAccessToken(api, `${PREFIXE}-a-${marque}-${Date.now()}`));
-  const creerCollaborateur = async (lettre, totpSecret) => {
+  const ajouterCollaborateur = async (lettre) => {
     const email = `${PREFIXE}-${lettre}-${marque}@cabinet-fictif.example`;
-    const mot = "MotDePasseCollab123!";
-    await exiger("/collaborateurs", jetonA, "POST", { email, password: mot, totp_secret_base32: totpSecret }, `création du collaborateur ${lettre}`);
-    const jeton = suivre(await connecter(lettre, email, mot, totpSecret), () => connecter(lettre, email, mot, totpSecret));
-    const id = await sql(`SELECT id FROM utilisateurs WHERE email = '${email}'`);
+    const { id, password, secret } = await creerCollaborateur(api, jetonA, { email });
+    const jeton = suivre(await connecter(lettre, email, password, secret), () => connecter(lettre, email, password, secret));
     return { jeton, id };
   };
-  const b = await creerCollaborateur("b", "NB2W45DFOJXXE4ZAMFXGI2LTORUGS4ZA");
-  const c = await creerCollaborateur("c", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPI");
+  const b = await ajouterCollaborateur("b");
+  const c = await ajouterCollaborateur("c");
   const idA = await sql(`SELECT id FROM utilisateurs WHERE email = '${demoEmail}'`);
   idDemo = idA;
   seauDemoAvant = operationsSeau(idA);
@@ -649,10 +648,10 @@ async function main() {
   verifier("restreint : A, qui a accès au dossier, agit (contrôle positif)", restreintA.statut === 200 && restreintA.json.etat === "appliquee");
   essaiNegatif("restreint : un membre sans accès au dossier agit", "A a accès au dossier", () => restreintB.some((s) => s === 200));
   // Ouvrir le dossier à B suffit à lui rendre le message.
-  await sql(`INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte) VALUES ('${dossierRestreint}', '${b.id}', '${dossierRestreint}', '${b.id}') ON CONFLICT DO NOTHING`);
+  await exiger(`/dossiers/${dossierRestreint}/membres/${b.id}`, jetonA, "PUT", undefined, "ajout d'un membre au dossier restreint");
   const restreintBOuvert = await action(b.jeton, p["partage-restreint"], "non_lu", `p-r-b2-${marque}`);
   verifier("restreint : l'accès au dossier donné, B agit", restreintBOuvert.statut === 200);
-  await sql(`DELETE FROM dossier_acces WHERE dossier_id = '${dossierRestreint}' AND utilisateur_id = '${b.id}'`);
+  await exiger(`/dossiers/${dossierRestreint}/membres/${b.id}`, jetonA, "DELETE", undefined, "retrait d'un membre du dossier restreint");
   verifier("restreint : l'accès retiré, B est de nouveau refusé", (await action(b.jeton, p["partage-restreint"], "lu", `p-r-b3-${marque}`)).statut === 404);
 
   // Membre retiré : B perd la boîte, et avec elle le droit d'agir.
@@ -864,9 +863,9 @@ async function main() {
   const restreintC = await ids(jetonC2, termePartage);
   verifier("restreint : C, membre de la boîte sans accès au dossier, ne le trouve pas, même avec le mot exact", !restreintC.has(p["partage-restreint"]) && restreintC.has(p["partage-lu"]));
   essaiNegatif("restreint : un membre sans accès trouve le message du dossier restreint", "A, avec accès, le trouve", () => restreintC.has(p["partage-restreint"]));
-  await sql(`INSERT INTO dossier_acces (dossier_id, utilisateur_id, dossier_texte, utilisateur_texte) VALUES ('${dossierRestreint}', '${c.id}', '${dossierRestreint}', '${c.id}') ON CONFLICT DO NOTHING`);
+  await exiger(`/dossiers/${dossierRestreint}/membres/${c.id}`, jetonA2, "PUT", undefined, "ajout d'un membre au dossier restreint");
   verifier("restreint : l'accès au dossier donné, C le trouve", (await ids(jetonC2, termePartage)).has(p["partage-restreint"]));
-  await sql(`DELETE FROM dossier_acces WHERE dossier_id = '${dossierRestreint}' AND utilisateur_id = '${c.id}'`);
+  await exiger(`/dossiers/${dossierRestreint}/membres/${c.id}`, jetonA2, "DELETE", undefined, "retrait d'un membre du dossier restreint");
   verifier("restreint : l'accès retiré, C ne le trouve plus", !(await ids(jetonC2, termePartage)).has(p["partage-restreint"]));
   ok("recherche : boîtes d'autrui, membre retiré et dossier restreint non autorisé ne donnent rien, même avec un terme exact");
 

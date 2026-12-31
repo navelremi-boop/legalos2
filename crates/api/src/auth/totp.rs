@@ -52,6 +52,13 @@ pub fn dechiffrer_secret_totp(stored: &str, key: &[u8; 32]) -> anyhow::Result<Ve
         .map_err(|e| anyhow::anyhow!("déchiffrement TOTP: {e}"))
 }
 
+/// Secret neuf, 160 bits de l'aléa du système.
+pub fn generer_secret_base32() -> String {
+    let mut octets = [0u8; 20];
+    rand::rngs::OsRng.fill_bytes(&mut octets);
+    Secret::from(octets).to_base32()
+}
+
 pub fn verifier_code_totp(
     secret_base32: &str,
     account_name: &str,
