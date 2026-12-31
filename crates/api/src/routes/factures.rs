@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::conflits::{noter_historique, ContexteChamp};
+use crate::droits::{exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
 use crate::facturation::{cii_en16931, tva_centimes, FactureCii, LigneCii, PartieCii};
 use crate::identite_cabinet::IdentiteCabinet;
@@ -21,8 +22,6 @@ use crate::plateforme::{
     empreinte_et_base64, DepotFacture, EncaissementPa, ErreurPlateforme, HttpPlateformeAgreee,
     PartieDeclaree, PlateformeAgreee,
 };
-use crate::routes::dossiers::exiger_visible_pour;
-use crate::routes::temps::exiger_dossier_existant;
 use crate::state::AppState;
 
 fn err_pa(err: ErreurPlateforme) -> ApiError {
@@ -171,7 +170,7 @@ pub async fn creer_brouillon(
     Json(body): Json<CreerFactureRequest>,
 ) -> Result<Json<FactureResponse>, ApiError> {
     // La validation ne crée jamais de dossier : refus si absent.
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
     if let Some(type_client) = body.type_client.as_deref() {
         if !matches!(type_client, "professionnel" | "particulier" | "etranger") {
             return Err(ApiError::bad_request("type_client inconnu"));
@@ -357,7 +356,7 @@ pub async fn valider_a(
     .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
     // Facture d'un dossier restreint hors `dossier_acces` : même réponse qu'une facture absente.
     exiger_visible_pour(
-        state,
+        &mut *tx,
         cabinet_id,
         utilisateur_id,
         actuelle.2,
@@ -1023,7 +1022,7 @@ async fn facture_validee(
     .map_err(|_| ApiError::internal("lecture facture"))?
     .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
     exiger_visible_pour(
-        state,
+        &state.pool,
         cabinet_id,
         utilisateur_id,
         row.0,

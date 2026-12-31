@@ -14,8 +14,8 @@ use crate::conflits::{
     appliquer_champ_texte, cle_idempotence, reserver_idempotence, valider_base_revision,
     ContexteChamp,
 };
+use crate::droits::{dossier_visible, exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
-use crate::routes::dossiers::{dossier_visible, exiger_dossier_visible, exiger_visible_pour};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -99,7 +99,7 @@ pub async fn creer_intercalaire(
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
     let nom = texte_requis(&body.nom, "Nom d'intercalaire requis")?;
-    exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await?;
 
     sqlx::query(
         r#"
@@ -193,7 +193,7 @@ pub async fn patch_intercalaire(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Intercalaire introuvable"));
     }
-    if !dossier_visible_tx(&mut tx, claims.cabinet_id, claims.sub, courant.1).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.1).await? {
         return Err(ApiError::not_found("Intercalaire introuvable"));
     }
     valider_base_revision(body.base_revision, courant.3)?;
@@ -319,7 +319,7 @@ pub async fn retirer_intercalaire(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Intercalaire introuvable"));
     }
-    if !dossier_visible_tx(&mut tx, claims.cabinet_id, claims.sub, courant.1).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.1).await? {
         return Err(ApiError::not_found("Intercalaire introuvable"));
     }
 
@@ -385,7 +385,7 @@ pub async fn rattacher_element(
         return Err(ApiError::not_found("Intercalaire introuvable"));
     }
     exiger_visible_pour(
-        &state,
+        &state.pool,
         claims.cabinet_id,
         claims.sub,
         intercalaire.1,
@@ -519,7 +519,7 @@ pub async fn detacher_element(
     if row.1 != claims.cabinet_id {
         return Err(ApiError::not_found("Rattachement introuvable"));
     }
-    if !dossier_visible_tx(&mut tx, claims.cabinet_id, claims.sub, row.0).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, row.0).await? {
         return Err(ApiError::not_found("Rattachement introuvable"));
     }
 
@@ -587,7 +587,7 @@ async fn rejeu_retrait(
 ) -> Result<Json<RetirerIntercalaireResponse>, ApiError> {
     if let Some(dossier_id) = dossier_restant {
         exiger_visible_pour(
-            state,
+            &state.pool,
             claims.cabinet_id,
             claims.sub,
             dossier_id,
@@ -620,7 +620,7 @@ async fn charger_intercalaire(
     .await
     .map_err(|_| ApiError::internal("lecture intercalaire"))?
     .ok_or_else(|| ApiError::not_found("Intercalaire introuvable"))?;
-    if !dossier_visible(state, cabinet_id, utilisateur_id, row.0).await? {
+    if !dossier_visible(&state.pool, cabinet_id, utilisateur_id, row.0).await? {
         return Err(ApiError::not_found("Intercalaire introuvable"));
     }
     Ok(IntercalaireResponse {
@@ -629,41 +629,6 @@ async fn charger_intercalaire(
         nom: row.1,
         revision: row.2,
     })
-}
-
-async fn dossier_visible_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-) -> Result<bool, ApiError> {
-    let row = sqlx::query_as::<_, (bool,)>(
-        r#"
-        SELECT (
-            d.cabinet_id = $2
-            AND (
-                d.restreint = FALSE
-                OR EXISTS (
-                    SELECT 1 FROM dossier_acces a
-                    WHERE a.dossier_id = d.id AND a.utilisateur_id = $3
-                )
-            )
-        )
-        FROM dossiers d
-        WHERE d.id = $1
-        "#,
-    )
-    .bind(dossier_id)
-    .bind(cabinet_id)
-    .bind(utilisateur_id)
-    .fetch_optional(
-        tx.acquire()
-            .await
-            .map_err(|_| ApiError::internal("Transaction"))?,
-    )
-    .await
-    .map_err(|_| ApiError::internal("lecture droit dossier"))?;
-    Ok(row.is_some_and(|v| v.0))
 }
 
 fn champ_texte_optionnel(valeur: Option<String>) -> Result<Option<String>, ApiError> {

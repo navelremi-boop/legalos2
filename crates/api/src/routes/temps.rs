@@ -3,9 +3,10 @@ use crate::conflits::{
     appliquer_champ_i32, appliquer_champ_i64, appliquer_champ_texte, cle_idempotence,
     reserver_idempotence, valider_base_revision, ContexteChamp,
 };
+use crate::droits::{dossier_visible, exiger_dossier_visible};
 use crate::error::ApiError;
 use crate::facturation::ht_temps_centimes;
-use crate::routes::dossiers::{dossier_visible, exiger_dossier_visible};
+use crate::routes::dossiers::charger_partie;
 use crate::state::AppState;
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
@@ -115,7 +116,7 @@ pub async fn creer_temps(
     let libelle = texte_requis(&body.libelle, "Libellé requis")?;
     let ht = ht_temps_centimes(body.minutes, body.taux_centimes_heure)
         .ok_or_else(|| ApiError::bad_request("Minutes ou taux invalides"))?;
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
     let meta = meta_dossier(&state, body.dossier_id).await?;
     sqlx::query(
         r#"
@@ -140,19 +141,10 @@ pub async fn creer_temps(
     .execute(&state.pool)
     .await
     .map_err(|_| ApiError::internal("création temps"))?;
-    let revision = sqlx::query_scalar::<_, i64>("SELECT revision FROM temps_saisis WHERE id = $1")
-        .bind(body.id)
-        .fetch_one(&state.pool)
+    // Identifiant déjà pris : la ligne enregistrée, si son dossier est visible.
+    charger_temps(&state, claims.cabinet_id, claims.sub, body.id)
         .await
-        .map_err(|_| ApiError::internal("lecture temps"))?;
-    Ok(Json(TempsResponse {
-        id: body.id,
-        dossier_id: body.dossier_id,
-        minutes: body.minutes,
-        ht_centimes: ht,
-        taux_centimes_heure: body.taux_centimes_heure,
-        revision,
-    }))
+        .map(Json)
 }
 
 #[utoipa::path(
@@ -181,7 +173,9 @@ pub async fn creer_brouillon_temps(
     if body.ht_centimes <= 0 || body.taux_centimes_heure <= 0 {
         return Err(ApiError::bad_request("Montant ou taux invalides"));
     }
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    // Le montant du brouillon se recalcule sur les minutes de ce temps.
+    charger_temps(&state, claims.cabinet_id, claims.sub, body.temps_id).await?;
     let meta = meta_dossier(&state, body.dossier_id).await?;
     sqlx::query(
         r#"
@@ -206,20 +200,9 @@ pub async fn creer_brouillon_temps(
     .execute(&state.pool)
     .await
     .map_err(|_| ApiError::internal("création brouillon"))?;
-    let row = sqlx::query_as::<_, (Option<i64>, i64)>(
-        "SELECT numero, revision FROM brouillons_facture WHERE id = $1",
-    )
-    .bind(body.id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("lecture brouillon"))?;
-    Ok(Json(BrouillonTempsResponse {
-        id: body.id,
-        dossier_id: body.dossier_id,
-        numero: row.0,
-        ht_centimes: body.ht_centimes,
-        revision: row.1,
-    }))
+    charger_brouillon(&state, claims.cabinet_id, claims.sub, body.id)
+        .await
+        .map(Json)
 }
 
 #[utoipa::path(
@@ -248,12 +231,15 @@ pub async fn creer_taux(
         return Err(ApiError::bad_request("Taux invalide"));
     }
     let (visibilite, dossier_texte) = if let Some(dossier_id) = body.dossier_id {
-        exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+        exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await?;
         let meta = meta_dossier(&state, dossier_id).await?;
         (meta.0, Some(meta.1))
     } else {
         ("public".to_owned(), None)
     };
+    if let Some(partie_id) = body.client_partie_id {
+        charger_partie(&state, claims.cabinet_id, claims.sub, partie_id).await?;
+    }
     sqlx::query(
         r#"
         INSERT INTO taux_horaires (
@@ -275,16 +261,9 @@ pub async fn creer_taux(
     .execute(&state.pool)
     .await
     .map_err(|_| ApiError::internal("création taux"))?;
-    let revision = sqlx::query_scalar::<_, i64>("SELECT revision FROM taux_horaires WHERE id = $1")
-        .bind(body.id)
-        .fetch_one(&state.pool)
+    charger_taux(&state, claims.cabinet_id, claims.sub, body.id)
         .await
-        .map_err(|_| ApiError::internal("lecture taux"))?;
-    Ok(Json(TauxResponse {
-        id: body.id,
-        centimes_par_heure: body.centimes_par_heure,
-        revision,
-    }))
+        .map(Json)
 }
 
 #[utoipa::path(
@@ -362,7 +341,7 @@ pub async fn patch_temps(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Temps introuvable"));
     }
-    if !dossier_autorise_tx(&mut tx, claims.cabinet_id, claims.sub, courant.1).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.1).await? {
         return Err(ApiError::not_found("Temps introuvable"));
     }
 
@@ -543,7 +522,7 @@ pub async fn patch_brouillon(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Brouillon introuvable"));
     }
-    if !dossier_autorise_tx(&mut tx, claims.cabinet_id, claims.sub, courant.1).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.1).await? {
         return Err(ApiError::not_found("Brouillon introuvable"));
     }
     if courant.3.is_some() {
@@ -704,7 +683,7 @@ pub async fn patch_taux(
         return Err(ApiError::not_found("Taux introuvable"));
     }
     if let Some(dossier_id) = courant.1 {
-        if !dossier_autorise_tx(&mut tx, claims.cabinet_id, claims.sub, dossier_id).await? {
+        if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, dossier_id).await? {
             return Err(ApiError::not_found("Taux introuvable"));
         }
     }
@@ -775,7 +754,7 @@ async fn charger_temps(
     .await
     .map_err(|_| ApiError::internal("lecture temps"))?
     .ok_or_else(|| ApiError::not_found("Temps introuvable"))?;
-    if !dossier_visible(state, cabinet_id, utilisateur_id, row.0).await? {
+    if !dossier_visible(&state.pool, cabinet_id, utilisateur_id, row.0).await? {
         return Err(ApiError::not_found("Temps introuvable"));
     }
     Ok(TempsResponse {
@@ -806,7 +785,7 @@ async fn charger_brouillon(
     .await
     .map_err(|_| ApiError::internal("lecture brouillon"))?
     .ok_or_else(|| ApiError::not_found("Brouillon introuvable"))?;
-    if !dossier_visible(state, cabinet_id, utilisateur_id, row.0).await? {
+    if !dossier_visible(&state.pool, cabinet_id, utilisateur_id, row.0).await? {
         return Err(ApiError::not_found("Brouillon introuvable"));
     }
     Ok(BrouillonTempsResponse {
@@ -837,7 +816,7 @@ async fn charger_taux(
     .map_err(|_| ApiError::internal("lecture taux"))?
     .ok_or_else(|| ApiError::not_found("Taux introuvable"))?;
     if let Some(dossier_id) = row.0 {
-        if !dossier_visible(state, cabinet_id, utilisateur_id, dossier_id).await? {
+        if !dossier_visible(&state.pool, cabinet_id, utilisateur_id, dossier_id).await? {
             return Err(ApiError::not_found("Taux introuvable"));
         }
     }
@@ -848,15 +827,6 @@ async fn charger_taux(
     })
 }
 
-pub(crate) async fn exiger_dossier_existant(
-    state: &AppState,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-) -> Result<(), ApiError> {
-    exiger_dossier_visible(state, cabinet_id, utilisateur_id, dossier_id).await
-}
-
 async fn meta_dossier(state: &AppState, dossier_id: Uuid) -> Result<(String, String), ApiError> {
     sqlx::query_as::<_, (String,)>("SELECT visibilite FROM dossiers WHERE id = $1")
         .bind(dossier_id)
@@ -865,41 +835,6 @@ async fn meta_dossier(state: &AppState, dossier_id: Uuid) -> Result<(String, Str
         .map_err(|_| ApiError::internal("visibilité dossier"))?
         .map(|row| (row.0, dossier_id.to_string()))
         .ok_or_else(|| ApiError::not_found("Dossier introuvable"))
-}
-
-async fn dossier_autorise_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-) -> Result<bool, ApiError> {
-    let row = sqlx::query_as::<_, (bool,)>(
-        r#"
-        SELECT (
-            d.cabinet_id = $2
-            AND (
-                d.restreint = FALSE
-                OR EXISTS (
-                    SELECT 1 FROM dossier_acces a
-                    WHERE a.dossier_id = d.id AND a.utilisateur_id = $3
-                )
-            )
-        )
-        FROM dossiers d
-        WHERE d.id = $1
-        "#,
-    )
-    .bind(dossier_id)
-    .bind(cabinet_id)
-    .bind(utilisateur_id)
-    .fetch_optional(
-        tx.acquire()
-            .await
-            .map_err(|_| ApiError::internal("Transaction"))?,
-    )
-    .await
-    .map_err(|_| ApiError::internal("lecture droit dossier"))?;
-    Ok(row.is_some_and(|v| v.0))
 }
 
 fn texte_requis(valeur: &str, message: &str) -> Result<String, ApiError> {

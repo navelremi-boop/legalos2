@@ -8,8 +8,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::droits::{dossier_ouvert, exiger_visible_pour};
 use crate::error::ApiError;
-use crate::routes::dossiers::exiger_visible_pour;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -92,7 +92,7 @@ async fn facture_pour_relance(
     .map_err(|_| ApiError::internal("lecture facture"))?
     .ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
     exiger_visible_pour(
-        state,
+        &state.pool,
         cabinet_id,
         utilisateur_id,
         row.0,
@@ -342,16 +342,21 @@ pub async fn enregistrer_relance(
     if cle.len() < 8 {
         return Err(ApiError::bad_request("Clé d'idempotence trop courte"));
     }
-    let deja = sqlx::query_as::<_, (Uuid, i32, String, String, Uuid, String)>(
+    // La clé est commune au cabinet : elle ne rend que la relance de cette facture, dans un dossier visible.
+    let deja = sqlx::query_as::<_, (Uuid, i32, String, String, Uuid, String)>(concat!(
         r#"
         SELECT r.id, r.niveau, r.destinataire, r.objet, r.envoi_id, e.etat
         FROM facture_relances r
         JOIN file_envoi e ON e.id = r.envoi_id
-        WHERE r.cabinet_id = $1 AND r.idempotence_cle = $2
-        "#,
-    )
+        JOIN factures f ON f.id = r.facture_id
+        WHERE r.cabinet_id = $1 AND r.idempotence_cle = $2 AND r.facture_id = $3
+          AND "#,
+        dossier_ouvert!("f.dossier_id", "$1", "$4")
+    ))
     .bind(claims.cabinet_id)
     .bind(cle)
+    .bind(id)
+    .bind(claims.sub)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal("idempotence relance"))?;

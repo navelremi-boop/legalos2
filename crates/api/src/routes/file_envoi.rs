@@ -16,9 +16,9 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::auth::jwt::AccessClaims;
+use crate::droits::{dossier_ouvert, dossier_visible};
 use crate::error::ApiError;
 use crate::identite_envoi::{identite_pour_utilisateur, IdentiteEnvoi};
-use crate::routes::dossiers::dossier_visible;
 use crate::routes::messagerie::assurer_compte_classement;
 use crate::routes::redaction::{
     charger_message, genre_depuis_texte, genre_vers_texte, lire_origine, liste_depuis_texte,
@@ -109,6 +109,33 @@ type LigneEnvoi = (
     String,
 );
 
+/// Envoi de l'utilisateur ; sans auteur (avant la migration 038), seulement si son dossier lui est ouvert.
+macro_rules! envoi_lisible {
+    ($cabinet:literal, $utilisateur:literal) => {
+        concat!(
+            "cabinet_id = ",
+            $cabinet,
+            " AND (auteur_id = ",
+            $utilisateur,
+            " OR (auteur_id IS NULL AND (dossier_id IS NULL OR ",
+            dossier_ouvert!("file_envoi.dossier_id", $cabinet, $utilisateur),
+            ")))"
+        )
+    };
+}
+
+/// Un envoi n'avance que si son dossier est encore ouvert à l'utilisateur : sa copie y sera classée.
+macro_rules! envoi_actionnable {
+    () => {
+        concat!(
+            envoi_lisible!("$2", "$3"),
+            " AND (dossier_id IS NULL OR ",
+            dossier_ouvert!("file_envoi.dossier_id", "$2", "$3"),
+            ")"
+        )
+    };
+}
+
 fn repond(genre: GenreRedaction) -> bool {
     matches!(
         genre,
@@ -173,7 +200,7 @@ pub async fn creer_envoi(
         return Err(ApiError::bad_request("Message d'origine requis"));
     }
     if let Some(dossier_id) = body.dossier_id {
-        if !dossier_visible(&state, claims.cabinet_id, claims.sub, dossier_id).await? {
+        if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
             return Err(ApiError::not_found("Dossier introuvable"));
         }
     }
@@ -433,12 +460,10 @@ pub(crate) async fn traiter(
     couper_smtp: bool,
     forcer_echec: bool,
 ) -> Result<Json<FileEnvoiResponse>, ApiError> {
-    let compte_id = sqlx::query_scalar::<_, Uuid>(
-        r#"
-        SELECT compte_id FROM file_envoi
-        WHERE id = $1 AND cabinet_id = $2 AND (auteur_id IS NULL OR auteur_id = $3)
-        "#,
-    )
+    let compte_id = sqlx::query_scalar::<_, Uuid>(concat!(
+        "SELECT compte_id FROM file_envoi WHERE id = $1 AND ",
+        envoi_actionnable!()
+    ))
     .bind(id)
     .bind(claims.cabinet_id)
     .bind(claims.sub)
@@ -532,16 +557,16 @@ pub async fn lister_file_envoi(
     AuthAccess(claims): AuthAccess,
 ) -> Result<Json<Vec<FileEnvoiResponse>>, ApiError> {
     // Chaque collaborateur ne voit que ses propres envois et brouillons ; les lignes
-    // antérieures à la migration 038 n'ont pas d'auteur et restent visibles du cabinet.
-    let rows = sqlx::query_as::<_, LigneEnvoi>(
+    // antérieures à la migration 038 n'ont pas d'auteur et suivent les droits de leur dossier.
+    let rows = sqlx::query_as::<_, LigneEnvoi>(concat!(
         r#"
         SELECT id, dossier_id, message_id, destinataire, objet, etat, tentatives,
                cc, cci, genre, en_reponse_a, references_texte
         FROM file_envoi
-        WHERE cabinet_id = $1 AND (auteur_id IS NULL OR auteur_id = $2)
-        ORDER BY cree_le ASC
-        "#,
-    )
+        WHERE "#,
+        envoi_lisible!("$1", "$2"),
+        " ORDER BY cree_le ASC"
+    ))
     .bind(claims.cabinet_id)
     .bind(claims.sub)
     .fetch_all(&state.pool)
@@ -588,14 +613,14 @@ pub(crate) async fn charger_reponse(
     claims: &AccessClaims,
     id: Uuid,
 ) -> Result<Json<FileEnvoiResponse>, ApiError> {
-    let row = sqlx::query_as::<_, LigneEnvoi>(
+    let row = sqlx::query_as::<_, LigneEnvoi>(concat!(
         r#"
         SELECT id, dossier_id, message_id, destinataire, objet, etat, tentatives,
                cc, cci, genre, en_reponse_a, references_texte
         FROM file_envoi
-        WHERE id = $1 AND cabinet_id = $2 AND (auteur_id IS NULL OR auteur_id = $3)
-        "#,
-    )
+        WHERE id = $1 AND "#,
+        envoi_lisible!("$2", "$3")
+    ))
     .bind(id)
     .bind(claims.cabinet_id)
     .bind(claims.sub)
@@ -611,12 +636,10 @@ async fn charger_entree(
     claims: &AccessClaims,
     id: Uuid,
 ) -> Result<EntreeFileEnvoi, ApiError> {
-    let row = sqlx::query_as::<_, (String, String, i32)>(
-        r#"
-        SELECT message_id, etat, tentatives FROM file_envoi
-        WHERE id = $1 AND cabinet_id = $2 AND (auteur_id IS NULL OR auteur_id = $3)
-        "#,
-    )
+    let row = sqlx::query_as::<_, (String, String, i32)>(concat!(
+        "SELECT message_id, etat, tentatives FROM file_envoi WHERE id = $1 AND ",
+        envoi_actionnable!()
+    ))
     .bind(id)
     .bind(claims.cabinet_id)
     .bind(claims.sub)
@@ -652,14 +675,14 @@ async fn charger_contenu(
             Option<String>,
             String,
         ),
-    >(
+    >(concat!(
         r#"
         SELECT message_id, destinataire, cc, cci, objet, corps, corps_html,
                en_reponse_a, references_texte
         FROM file_envoi
-        WHERE id = $1 AND cabinet_id = $2 AND (auteur_id IS NULL OR auteur_id = $3)
-        "#,
-    )
+        WHERE id = $1 AND "#,
+        envoi_actionnable!()
+    ))
     .bind(id)
     .bind(claims.cabinet_id)
     .bind(claims.sub)

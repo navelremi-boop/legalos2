@@ -28,9 +28,9 @@ use uuid::Uuid;
 use crate::auth::access::AuthAccess;
 use crate::auth::jwt::AccessClaims;
 use crate::depot_brouillons::DepotBrouillons;
+use crate::droits::dossier_visible;
 use crate::error::ApiError;
 use crate::identite_envoi::{expediteur_pour_utilisateur, identite_pour_utilisateur};
-use crate::routes::dossiers::dossier_visible;
 use crate::routes::file_envoi::{charger_reponse, FileEnvoiResponse};
 use crate::routes::messagerie::assurer_compte_classement;
 use crate::routes::redaction::{
@@ -571,7 +571,7 @@ async fn creer(
     };
     let dossier_id = champs.dossier_id.flatten();
     if let Some(dossier_id) = dossier_id {
-        if !dossier_visible(state, claims.cabinet_id, claims.sub, dossier_id).await? {
+        if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
             return Err(ApiError::not_found("Dossier introuvable"));
         }
     }
@@ -728,7 +728,7 @@ async fn mettre_a_jour(
     let mut nouvelle = ligne.clone();
     match champs.dossier_id {
         Some(Some(dossier_id)) if Some(dossier_id) != ligne.dossier_id => {
-            if !dossier_visible(state, claims.cabinet_id, claims.sub, dossier_id).await? {
+            if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
                 return Err(ApiError::not_found("Dossier introuvable"));
             }
             nouvelle.dossier_id = Some(dossier_id);
@@ -1065,7 +1065,7 @@ pub async fn envoyer_brouillon(
             return Err(ApiError::bad_request("Réponse sans message d'origine"));
         }
         if let Some(dossier_id) = ligne.dossier_id {
-            if !dossier_visible(&state, claims.cabinet_id, claims.sub, dossier_id).await? {
+            if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
                 return Err(ApiError::not_found("Dossier introuvable"));
             }
         }

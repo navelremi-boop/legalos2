@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::access::AuthAccess;
+use crate::droits::dossier_ouvert;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -188,7 +189,7 @@ pub async fn completer_destinataires(
     // 3. Messages lisibles par l'utilisateur : mêmes règles que `lister_messages` (boîte
     //    nominative du seul titulaire, boîte partagée de ses membres) et que `charger_message`
     //    (dossier restreint réservé à ses accès).
-    let messages = sqlx::query_as::<_, (String, String)>(
+    let messages = sqlx::query_as::<_, (String, String)>(concat!(
         r#"
         SELECT m.expediteur, m.destinataires_texte
         FROM messages m
@@ -196,24 +197,15 @@ pub async fn completer_destinataires(
           AND compte_mail_lisible_par(m.compte_id, $2)
           AND (
             m.dossier_id IS NULL
-            OR EXISTS (
-                SELECT 1 FROM dossiers d
-                WHERE d.id = m.dossier_id
-                  AND d.cabinet_id = $1
-                  AND (
-                    d.restreint = FALSE
-                    OR EXISTS (
-                        SELECT 1 FROM dossier_acces a
-                        WHERE a.dossier_id = d.id AND a.utilisateur_id = $2
-                    )
-                  )
-            )
+            OR "#,
+        dossier_ouvert!("m.dossier_id", "$1", "$2"),
+        r#"
           )
           AND (m.expediteur ILIKE $3 ESCAPE '\' OR m.destinataires_texte ILIKE $3 ESCAPE '\')
         ORDER BY m.cree_le DESC
         LIMIT $4
-        "#,
-    )
+        "#
+    ))
     .bind(claims.cabinet_id)
     .bind(claims.sub)
     .bind(&motif)

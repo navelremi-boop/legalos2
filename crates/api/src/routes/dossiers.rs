@@ -12,6 +12,7 @@ use crate::conflits::{
     appliquer_champ_texte, cle_idempotence, reserver_idempotence, valider_base_revision,
     ContexteChamp,
 };
+use crate::droits::{dossier_visible, exiger_dossier_visible};
 use crate::error::ApiError;
 use crate::routes::cabinets::{annee_civile_paris, initiales_utilisateur, remise_depuis_sql};
 use crate::state::AppState;
@@ -164,32 +165,17 @@ pub async fn creer_dossier(
     crate::verrous::verrouiller_uuid(&mut tx, body.id)
         .await
         .map_err(|_| ApiError::internal("verrou dossier"))?;
-    let existant = sqlx::query_as::<_, (Uuid, bool, Option<String>)>(
-        "SELECT cabinet_id, restreint, reference FROM dossiers WHERE id = $1",
+    let existant = sqlx::query_as::<_, (bool, Option<String>)>(
+        "SELECT restreint, reference FROM dossiers WHERE id = $1",
     )
     .bind(body.id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("lecture dossier"))?;
-    if let Some((cabinet_id, restreint, reference)) = existant {
-        if cabinet_id != claims.cabinet_id {
-            return Err(ApiError::not_found("Dossier introuvable"));
-        }
+    if let Some((restreint, reference)) = existant {
         // Dossier restreint : le rejeu ne renvoie rien à un collaborateur hors dossier_acces
         // (droits par dossier, § 3.1).
-        if restreint {
-            let autorise = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM dossier_acces WHERE dossier_id = $1 AND utilisateur_id = $2)",
-            )
-            .bind(body.id)
-            .bind(claims.sub)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| ApiError::internal("droit dossier"))?;
-            if !autorise {
-                return Err(ApiError::not_found("Dossier introuvable"));
-            }
-        }
+        exiger_dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, body.id).await?;
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("commit idempotent"))?;
@@ -365,7 +351,7 @@ pub async fn creer_partie(
     if !ROLES_PARTIE.contains(&body.role.as_str()) {
         return Err(ApiError::bad_request("Rôle de partie inconnu"));
     }
-    exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await?;
     if let Some(contact_id) = body.contact_id {
         let ok = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM contacts WHERE id = $1 AND cabinet_id = $2)",
@@ -427,10 +413,12 @@ pub async fn creer_partie(
             .map_err(|_| ApiError::internal("Transaction"))?;
     }
 
+    // Identifiant déjà pris : la ligne enregistrée, si son dossier est visible.
+    let partie = charger_partie(&state, claims.cabinet_id, claims.sub, body.id).await?;
     Ok(Json(PartieResponse {
-        id: body.id,
-        dossier_id,
-        nom,
+        id: partie.id,
+        dossier_id: partie.dossier_id,
+        nom: partie.nom,
     }))
 }
 
@@ -538,7 +526,7 @@ pub async fn patch_dossier(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
-    if !dossier_visible_tx(&mut tx, claims.cabinet_id, claims.sub, dossier_id).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
     valider_base_revision(body.base_revision, courant.7)?;
@@ -728,7 +716,7 @@ pub async fn patch_partie(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Partie introuvable"));
     }
-    if !dossier_visible_tx(&mut tx, claims.cabinet_id, claims.sub, courant.1).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.1).await? {
         return Err(ApiError::not_found("Partie introuvable"));
     }
     valider_base_revision(body.base_revision, courant.4)?;
@@ -799,7 +787,7 @@ async fn charger_dossier(
     utilisateur_id: Uuid,
     dossier_id: Uuid,
 ) -> Result<DossierDetailResponse, ApiError> {
-    if !dossier_visible(state, cabinet_id, utilisateur_id, dossier_id).await? {
+    if !dossier_visible(&state.pool, cabinet_id, utilisateur_id, dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
     let row = sqlx::query_as::<
@@ -842,7 +830,7 @@ async fn charger_dossier(
     })
 }
 
-async fn charger_partie(
+pub(crate) async fn charger_partie(
     state: &AppState,
     cabinet_id: Uuid,
     utilisateur_id: Uuid,
@@ -857,7 +845,7 @@ async fn charger_partie(
     .await
     .map_err(|_| ApiError::internal("lecture partie"))?
     .ok_or_else(|| ApiError::not_found("Partie introuvable"))?;
-    if !dossier_visible(state, cabinet_id, utilisateur_id, row.0).await? {
+    if !dossier_visible(&state.pool, cabinet_id, utilisateur_id, row.0).await? {
         return Err(ApiError::not_found("Partie introuvable"));
     }
     Ok(PartieDetailResponse {
@@ -869,41 +857,6 @@ async fn charger_partie(
     })
 }
 
-async fn dossier_visible_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-) -> Result<bool, ApiError> {
-    let row = sqlx::query_as::<_, (bool,)>(
-        r#"
-        SELECT (
-            d.cabinet_id = $2
-            AND (
-                d.restreint = FALSE
-                OR EXISTS (
-                    SELECT 1 FROM dossier_acces a
-                    WHERE a.dossier_id = d.id AND a.utilisateur_id = $3
-                )
-            )
-        )
-        FROM dossiers d
-        WHERE d.id = $1
-        "#,
-    )
-    .bind(dossier_id)
-    .bind(cabinet_id)
-    .bind(utilisateur_id)
-    .fetch_optional(
-        tx.acquire()
-            .await
-            .map_err(|_| ApiError::internal("Transaction"))?,
-    )
-    .await
-    .map_err(|_| ApiError::internal("lecture droit dossier"))?;
-    Ok(row.is_some_and(|v| v.0))
-}
-
 fn champ_texte_optionnel(valeur: Option<String>) -> Result<Option<String>, ApiError> {
     let Some(valeur) = valeur else {
         return Ok(None);
@@ -913,71 +866,6 @@ fn champ_texte_optionnel(valeur: Option<String>) -> Result<Option<String>, ApiEr
         return Err(ApiError::bad_request("Champ vide"));
     }
     Ok(Some(valeur))
-}
-
-/// Dossier absent, d'un autre cabinet ou restreint hors `dossier_acces` : un seul et même 404, sans rien révéler
-/// (règle de l'architecte du 20/10/2026, étendue à toute l'API le 22/10/2026).
-pub(crate) async fn exiger_dossier_visible(
-    state: &AppState,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-) -> Result<(), ApiError> {
-    exiger_visible_pour(
-        state,
-        cabinet_id,
-        utilisateur_id,
-        dossier_id,
-        "Dossier introuvable",
-    )
-    .await
-}
-
-/// Comme `exiger_dossier_visible`, pour une ressource fille (répertoire, document, intercalaire, temps…) : le message
-/// est celui de la ressource demandée, le même que si elle n'existait pas, pour ne pas révéler qu'elle existe.
-pub(crate) async fn exiger_visible_pour(
-    state: &AppState,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-    introuvable: &'static str,
-) -> Result<(), ApiError> {
-    if dossier_visible(state, cabinet_id, utilisateur_id, dossier_id).await? {
-        Ok(())
-    } else {
-        Err(ApiError::not_found(introuvable))
-    }
-}
-
-pub(crate) async fn dossier_visible(
-    state: &AppState,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-    dossier_id: Uuid,
-) -> Result<bool, ApiError> {
-    let row = sqlx::query_as::<_, (bool,)>(
-        r#"
-        SELECT (
-            d.cabinet_id = $2
-            AND (
-                d.restreint = FALSE
-                OR EXISTS (
-                    SELECT 1 FROM dossier_acces a
-                    WHERE a.dossier_id = d.id AND a.utilisateur_id = $3
-                )
-            )
-        )
-        FROM dossiers d
-        WHERE d.id = $1
-        "#,
-    )
-    .bind(dossier_id)
-    .bind(cabinet_id)
-    .bind(utilisateur_id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| ApiError::internal("lecture droit dossier"))?;
-    Ok(row.is_some_and(|v| v.0))
 }
 
 fn texte_requis(valeur: &str, message: &str) -> Result<String, ApiError> {

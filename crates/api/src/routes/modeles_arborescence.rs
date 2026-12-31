@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::conflits::{cle_idempotence, reserver_idempotence};
+use crate::droits::exiger_dossier_visible;
 use crate::error::ApiError;
 use crate::routes::collaborateurs::exiger_administrateur;
-use crate::routes::dossiers::exiger_dossier_visible;
 use crate::state::AppState;
 
 const CARACTERES_INTERDITS_NOM: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
@@ -602,7 +602,7 @@ pub async fn appliquer_modele_arborescence(
     if body.idempotence_cle.trim().is_empty() {
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
-    exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await?;
     let mut tx = state
         .pool
         .begin()

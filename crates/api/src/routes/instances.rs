@@ -12,7 +12,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::auth::jwt::AccessClaims;
 use crate::conflits::{cle_idempotence, reserver_idempotence};
+use crate::droits::{exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -431,6 +433,7 @@ pub async fn creer_instance(
     if !DEGRES.contains(&body.degre.as_str()) {
         return Err(ApiError::bad_request("Degré d'instance inconnu"));
     }
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await?;
     if let Some(jid) = body.juridiction_contact_id {
         exiger_organisme_juridiction(&state.pool, claims.cabinet_id, jid).await?;
     }
@@ -462,18 +465,14 @@ pub async fn creer_instance(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_instance(&state.pool, claims.cabinet_id, body.id)
-            .await
-            .map(Json);
+        return lire_instance(&state.pool, &claims, body.id).await.map(Json);
     }
     let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
     if !reserver_idempotence(&mut tx, &cle).await? {
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_instance(&state.pool, claims.cabinet_id, body.id)
-            .await
-            .map(Json);
+        return lire_instance(&state.pool, &claims, body.id).await.map(Json);
     }
     sqlx::query(
         r#"
@@ -516,14 +515,13 @@ pub async fn creer_instance(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_instance(&state.pool, claims.cabinet_id, body.id)
-        .await
-        .map(Json)
+    lire_instance(&state.pool, &claims, body.id).await.map(Json)
 }
 
+/// Contrôle le dossier de l'instance : un identifiant déjà pris peut être celui d'un autre dossier.
 async fn lire_instance(
     pool: &sqlx::PgPool,
-    cabinet_id: Uuid,
+    claims: &AccessClaims,
     id: Uuid,
 ) -> Result<InstanceResponse, ApiError> {
     let row = sqlx::query(
@@ -534,16 +532,25 @@ async fn lire_instance(
         "#,
     )
     .bind(id)
-    .bind(cabinet_id)
+    .bind(claims.cabinet_id)
     .fetch_optional(pool)
     .await
     .map_err(|_| ApiError::internal("lecture instance"))?
     .ok_or_else(|| ApiError::not_found("Instance introuvable"))?;
+    let dossier_id: Uuid = row
+        .try_get("dossier_id")
+        .map_err(|_| ApiError::internal("dossier"))?;
+    exiger_visible_pour(
+        pool,
+        claims.cabinet_id,
+        claims.sub,
+        dossier_id,
+        "Instance introuvable",
+    )
+    .await?;
     Ok(InstanceResponse {
         id: row.try_get("id").map_err(|_| ApiError::internal("id"))?,
-        dossier_id: row
-            .try_get("dossier_id")
-            .map_err(|_| ApiError::internal("dossier"))?,
+        dossier_id,
         ordre: row
             .try_get("ordre")
             .map_err(|_| ApiError::internal("ordre"))?,
@@ -583,11 +590,8 @@ pub async fn patch_instance(
             return Err(ApiError::bad_request("Degré d'instance inconnu"));
         }
     }
-    if let Some(Some(jid)) = body.juridiction_contact_id {
-        exiger_organisme_juridiction(&state.pool, claims.cabinet_id, jid).await?;
-    }
-    let courant = sqlx::query_scalar::<_, i64>(
-        "SELECT revision FROM dossier_instances WHERE id = $1 AND cabinet_id = $2",
+    let (courant, dossier_id) = sqlx::query_as::<_, (i64, Uuid)>(
+        "SELECT revision, dossier_id FROM dossier_instances WHERE id = $1 AND cabinet_id = $2",
     )
     .bind(instance_id)
     .bind(claims.cabinet_id)
@@ -595,6 +599,17 @@ pub async fn patch_instance(
     .await
     .map_err(|_| ApiError::internal("lecture instance"))?
     .ok_or_else(|| ApiError::not_found("Instance introuvable"))?;
+    exiger_visible_pour(
+        &state.pool,
+        claims.cabinet_id,
+        claims.sub,
+        dossier_id,
+        "Instance introuvable",
+    )
+    .await?;
+    if let Some(Some(jid)) = body.juridiction_contact_id {
+        exiger_organisme_juridiction(&state.pool, claims.cabinet_id, jid).await?;
+    }
     if courant != body.base_revision {
         return Err(ApiError::conflict("L'instance a été modifiée ailleurs"));
     }
@@ -650,7 +665,7 @@ pub async fn patch_instance(
         .await
         .map_err(|_| ApiError::internal("maj rapprochement"))?;
     }
-    lire_instance(&state.pool, claims.cabinet_id, instance_id)
+    lire_instance(&state.pool, &claims, instance_id)
         .await
         .map(Json)
 }

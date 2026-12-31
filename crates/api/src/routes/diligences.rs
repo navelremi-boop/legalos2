@@ -5,12 +5,12 @@ use crate::conflits::{
     appliquer_champ_i64, appliquer_champ_texte, cle_idempotence, reserver_idempotence,
     valider_base_revision, ContexteChamp,
 };
+use crate::droits::{exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
 use crate::facturation::{
     ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes, resoudre_taux_horaire,
     EntreeTauxHoraire,
 };
-use crate::routes::temps::exiger_dossier_existant;
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{extract::State, Json};
@@ -81,7 +81,7 @@ pub async fn creer_diligence(
     if !matches!(origine, "saisie" | "chronometre" | "mail" | "reprise") {
         return Err(ApiError::bad_request("Origine invalide"));
     }
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
 
     let type_row = sqlx::query_as::<_, (String,)>(
         r#"
@@ -169,7 +169,14 @@ async fn charger_diligence(
     .map_err(|_| ApiError::internal("lecture diligence"))?
     .ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
 
-    exiger_dossier_existant(state, cabinet_id, utilisateur_id, row.1).await?;
+    exiger_visible_pour(
+        &state.pool,
+        cabinet_id,
+        utilisateur_id,
+        row.1,
+        "Diligence introuvable",
+    )
+    .await?;
 
     Ok(DiligenceResponse {
         id: row.0,
@@ -297,7 +304,14 @@ pub async fn patch_diligence(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Diligence introuvable"));
     }
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, courant.1).await?;
+    exiger_visible_pour(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        courant.1,
+        "Diligence introuvable",
+    )
+    .await?;
     if courant.8 != "libre" {
         return Err(ApiError::conflict(
             "Cette diligence n'est plus libre et ne peut pas être modifiée.",
@@ -516,7 +530,7 @@ pub async fn preparer_facture(
     if body.idempotence_cle.trim().is_empty() {
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
 
     let taux_tva_bp = IdentiteCabinet::lire(&state.pool, claims.cabinet_id)
         .await?
@@ -527,6 +541,18 @@ pub async fn preparer_facture(
         .begin()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
+
+    // Identifiant déjà pris hors de ce dossier : ni ses montants ne sont rendus, ni des lignes ajoutées.
+    let prise = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT cabinet_id, dossier_id FROM factures WHERE id = $1",
+    )
+    .bind(body.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal("lecture facture"))?;
+    if prise.is_some_and(|facture| facture != (claims.cabinet_id, body.dossier_id)) {
+        return Err(ApiError::not_found("Facture introuvable"));
+    }
 
     let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
     if !reserver_idempotence(&mut tx, &cle).await? {
@@ -938,7 +964,14 @@ pub async fn supprimer_diligence(
     if row.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Diligence introuvable"));
     }
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, row.1).await?;
+    exiger_visible_pour(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        row.1,
+        "Diligence introuvable",
+    )
+    .await?;
     if row.2 != "libre" {
         return Err(ApiError::conflict(
             "Cette diligence n'est plus libre et ne peut pas être supprimée.",
@@ -1028,14 +1061,27 @@ pub async fn deplacer_diligence(
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Diligence introuvable"));
     }
+    exiger_visible_pour(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        courant.1,
+        "Diligence introuvable",
+    )
+    .await?;
+    exiger_dossier_visible(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        body.dossier_cible_id,
+    )
+    .await?;
     if courant.6 != "libre" {
         return Err(ApiError::conflict(
             "Cette diligence n'est plus libre et ne peut pas être déplacée.",
         ));
     }
     valider_base_revision(body.base_revision, courant.7)?;
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, courant.1).await?;
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_cible_id).await?;
     if body.dossier_cible_id == courant.1 {
         return Err(ApiError::bad_request(
             "Le dossier cible est déjà celui de la diligence.",
@@ -1165,15 +1211,23 @@ pub async fn retirer_du_brouillon(
         .begin()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    let etat: Option<String> = sqlx::query_scalar(
-        "SELECT etat FROM diligences WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
+    let ligne: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT etat, dossier_id FROM diligences WHERE id = $1 AND cabinet_id = $2 FOR UPDATE",
     )
     .bind(diligence_id)
     .bind(claims.cabinet_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal("lecture diligence"))?;
-    let etat = etat.ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
+    let (etat, dossier_id) = ligne.ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
+    exiger_visible_pour(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        dossier_id,
+        "Diligence introuvable",
+    )
+    .await?;
     if etat != "reservee" {
         return Err(ApiError::bad_request(
             "Seule une diligence réservée par un brouillon peut en être retirée",
@@ -1231,7 +1285,14 @@ pub async fn supprimer_brouillon_facture(
     .await
     .map_err(|_| ApiError::internal("lecture facture"))?;
     let (statut, dossier_id) = row.ok_or_else(|| ApiError::not_found("Facture introuvable"))?;
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+    exiger_visible_pour(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        dossier_id,
+        "Facture introuvable",
+    )
+    .await?;
     if statut != "brouillon" {
         return Err(ApiError::bad_request(
             "Seule une facture en brouillon peut être supprimée",

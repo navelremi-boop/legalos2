@@ -16,9 +16,9 @@ use crate::conflits::{
     appliquer_champ_texte, cle_idempotence, noter_historique, reserver_idempotence,
     valider_base_revision, ContexteChamp,
 };
+use crate::droits::dossier_visible;
 use crate::error::ApiError;
 use crate::routes::brouillons::double_option;
-use crate::routes::dossiers::dossier_visible;
 use crate::state::AppState;
 
 const TACHE: &str = "tache";
@@ -219,7 +219,7 @@ pub async fn creer_element(
             "Augmentation pour distance : aucune, un mois ou deux mois",
         ));
     }
-    if !dossier_visible(state.as_ref(), claims.cabinet_id, claims.sub, dossier_id).await? {
+    if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
     let mut tx = state
@@ -234,7 +234,7 @@ pub async fn creer_element(
             .map_err(|_| ApiError::internal("Transaction"))?;
         return lire(&state, &claims, body.id).await.map(Json);
     }
-    let insere = sqlx::query(
+    sqlx::query(
         r#"
         INSERT INTO agenda_elements (
             id, cabinet_id, dossier_id, type_element, titre, debut, rappel_le,
@@ -271,12 +271,10 @@ pub async fn creer_element(
     )
     .await
     .map_err(|_| ApiError::internal("création agenda"))?;
-    if insere.rows_affected() != 1 {
-        return Err(ApiError::bad_request("Élément d'agenda impossible"));
-    }
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
+    // Identifiant déjà pris : la ligne enregistrée, si son dossier est visible.
     lire(&state, &claims, body.id).await.map(Json)
 }
 
@@ -353,14 +351,7 @@ pub async fn patch_element(
     .await
     .map_err(|_| ApiError::internal("lecture agenda"))?
     .ok_or_else(|| ApiError::not_found("Élément d'agenda introuvable"))?;
-    if !dossier_visible(
-        state.as_ref(),
-        claims.cabinet_id,
-        claims.sub,
-        courant.dossier_id,
-    )
-    .await?
-    {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.dossier_id).await? {
         return Err(ApiError::not_found("Élément d'agenda introuvable"));
     }
     valider_base_revision(body.base_revision, courant.revision)?;
@@ -551,7 +542,7 @@ pub async fn retirer_element(
     .await
     .map_err(|_| ApiError::internal("lecture agenda"))?
     .ok_or_else(|| ApiError::not_found("Élément d'agenda introuvable"))?;
-    if !dossier_visible(state.as_ref(), claims.cabinet_id, claims.sub, courant.0).await? {
+    if !dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, courant.0).await? {
         return Err(ApiError::not_found("Élément d'agenda introuvable"));
     }
     noter_historique(
@@ -604,7 +595,14 @@ async fn lire(
     .await
     .map_err(|_| ApiError::internal("lecture agenda"))?
     .ok_or_else(|| ApiError::not_found("Élément d'agenda introuvable"))?;
-    if !dossier_visible(state, claims.cabinet_id, claims.sub, element.dossier_id).await? {
+    if !dossier_visible(
+        &state.pool,
+        claims.cabinet_id,
+        claims.sub,
+        element.dossier_id,
+    )
+    .await?
+    {
         return Err(ApiError::not_found("Élément d'agenda introuvable"));
     }
     Ok(element)

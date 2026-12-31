@@ -5,8 +5,8 @@ use crate::conflits::{
     appliquer_champ_texte, cle_idempotence, reserver_idempotence, valider_base_revision,
     ContexteChamp,
 };
+use crate::droits::{dossier_visible, exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
-use crate::routes::temps::exiger_dossier_existant;
 use crate::state::AppState;
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
@@ -127,7 +127,7 @@ pub async fn creer_convention(
     {
         return Err(ApiError::bad_request("Date invalide"));
     }
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
 
     let mut tx = state
         .pool
@@ -150,7 +150,12 @@ pub async fn creer_convention(
                 .await
                 .map(Json);
         }
-        Some(_) => return Err(ApiError::conflict("Identifiant déjà utilisé")),
+        Some((_, dossier))
+            if dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, dossier).await? =>
+        {
+            return Err(ApiError::conflict("Identifiant déjà utilisé"));
+        }
+        Some(_) => return Err(ApiError::not_found("Convention introuvable")),
         None => {}
     }
     let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
@@ -300,7 +305,14 @@ pub async fn patch_convention(
         date_hors,
         document_id,
     ) = ligne;
-    exiger_dossier_existant(&state, claims.cabinet_id, claims.sub, dossier_id).await?;
+    exiger_visible_pour(
+        &mut *tx,
+        claims.cabinet_id,
+        claims.sub,
+        dossier_id,
+        "Convention introuvable",
+    )
+    .await?;
 
     let cle = cle_idempotence(claims.poste_id, &body.idempotence_cle);
     if !reserver_idempotence(&mut tx, &cle).await? {

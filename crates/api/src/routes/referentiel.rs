@@ -18,6 +18,7 @@ use crate::dila::{
     self, designation_proposee, fiche_dans_departements, normaliser_nom_rapprochement,
     FicheReferentiel, TYPES_ADMIN_DEFAUT, TYPES_JURIDICTION_PIVOT,
 };
+use crate::droits::dossier_ouvert;
 use crate::error::ApiError;
 use crate::routes::collaborateurs::exiger_administrateur;
 use crate::state::AppState;
@@ -862,15 +863,16 @@ pub async fn lister_a_rapprocher(
     State(state): State<Arc<AppState>>,
     AuthAccess(claims): AuthAccess,
 ) -> Result<Json<Vec<InstanceARapprocher>>, ApiError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         r#"
         SELECT id, dossier_id, texte_origine_juridiction, numero_rg
-        FROM dossier_instances
-        WHERE cabinet_id = $1 AND a_rapprocher = TRUE
-        ORDER BY cree_le
-        "#,
-    )
+        FROM dossier_instances i
+        WHERE cabinet_id = $1 AND a_rapprocher = TRUE AND "#,
+        dossier_ouvert!("i.dossier_id", "$1", "$2"),
+        " ORDER BY cree_le"
+    ))
     .bind(claims.cabinet_id)
+    .bind(claims.sub)
     .fetch_all(&state.pool)
     .await
     .map_err(|_| ApiError::internal("a rapprocher"))?;

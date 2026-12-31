@@ -9,12 +9,13 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::auth::jwt::AccessClaims;
 use crate::conflits::{
     appliquer_champ_texte, cle_idempotence, noter_historique, reserver_idempotence,
     valider_base_revision, ContexteChamp,
 };
+use crate::droits::{dossier_ouvert, dossier_visible, exiger_dossier_visible};
 use crate::error::ApiError;
-use crate::routes::dossiers::dossier_visible;
 use crate::state::AppState;
 
 const NATURES: &[&str] = &["physique", "morale"];
@@ -780,7 +781,7 @@ pub async fn historique_contact(
     if !existe {
         return Err(ApiError::not_found("Contact introuvable"));
     }
-    let rows = sqlx::query_as::<_, (String, Option<String>, String, String)>(
+    let rows = sqlx::query_as::<_, (String, Option<String>, String, String)>(concat!(
         r#"
         SELECT champ, valeur_remplacee, valeur_appliquee, cree_le::text
         FROM journal_modifications
@@ -789,14 +790,17 @@ pub async fn historique_contact(
             (table_cible = 'contacts' AND enregistrement_id = $2)
             OR (
               table_cible = 'parties'
-              AND enregistrement_id IN (SELECT id FROM parties WHERE contact_id = $2)
+              AND enregistrement_id IN (SELECT p.id FROM parties p WHERE p.contact_id = $2 AND "#,
+        dossier_ouvert!("p.dossier_id", "$1", "$3"),
+        r#")
             )
           )
         ORDER BY cree_le ASC
-        "#,
-    )
+        "#
+    ))
     .bind(claims.cabinet_id)
     .bind(contact_id)
+    .bind(claims.sub)
     .fetch_all(&state.pool)
     .await
     .map_err(|_| ApiError::internal("historique"))?;
@@ -838,8 +842,8 @@ pub async fn lier_dossiers(
     if dossier_id == body.lie_a_id {
         return Err(ApiError::bad_request("Un dossier ne se lie pas à lui-même"));
     }
-    if !dossier_visible(state.as_ref(), claims.cabinet_id, claims.sub, dossier_id).await?
-        || !dossier_visible(state.as_ref(), claims.cabinet_id, claims.sub, body.lie_a_id).await?
+    if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await?
+        || !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.lie_a_id).await?
     {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
@@ -1835,21 +1839,7 @@ pub async fn creer_intervenant(
         .begin()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    let dossier = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM dossiers WHERE id = $1 AND cabinet_id = $2)",
-    )
-    .bind(dossier_id)
-    .bind(claims.cabinet_id)
-    .fetch_one(
-        tx.acquire()
-            .await
-            .map_err(|_| ApiError::internal("Transaction"))?,
-    )
-    .await
-    .map_err(|_| ApiError::internal("lecture dossier"))?;
-    if !dossier {
-        return Err(ApiError::not_found("Dossier introuvable"));
-    }
+    exiger_dossier_visible(&mut *tx, claims.cabinet_id, claims.sub, dossier_id).await?;
     let contact = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM contacts WHERE id = $1 AND cabinet_id = $2)",
     )
@@ -1900,16 +1890,17 @@ pub async fn creer_intervenant(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_intervenant(&state, claims.cabinet_id, body.id)
+        return lire_intervenant(&state, &claims, dossier_id, body.id)
             .await
             .map(Json);
     }
-    sqlx::query(
+    let insere = sqlx::query(
         r#"
         INSERT INTO dossier_intervenants (
             id, cabinet_id, dossier_id, contact_id, qualite_id, rattache_a, note, visibilite, revision
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, 'public', 1)
+        ON CONFLICT (id) DO NOTHING
         "#,
     )
     .bind(body.id)
@@ -1922,6 +1913,11 @@ pub async fn creer_intervenant(
     .execute(tx.acquire().await.map_err(|_| ApiError::internal("Transaction"))?)
     .await
     .map_err(|_| ApiError::internal("création intervenant"))?;
+    if insere.rows_affected() == 0 {
+        return lire_intervenant(&state, &claims, dossier_id, body.id)
+            .await
+            .map(Json);
+    }
     noter_historique(
         &mut tx,
         &ContexteChamp {
@@ -1940,24 +1936,27 @@ pub async fn creer_intervenant(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_intervenant(&state, claims.cabinet_id, body.id)
+    lire_intervenant(&state, &claims, dossier_id, body.id)
         .await
         .map(Json)
 }
 
+/// Seulement dans le dossier demandé, dont l'appelant a contrôlé le droit.
 async fn lire_intervenant(
     state: &AppState,
-    cabinet_id: Uuid,
+    claims: &AccessClaims,
+    dossier_id: Uuid,
     id: Uuid,
 ) -> Result<IntervenantResponse, ApiError> {
     let row = sqlx::query_as::<_, (Uuid, Uuid, Uuid, Option<Uuid>, i64)>(
         r#"
         SELECT dossier_id, contact_id, qualite_id, rattache_a, revision
-        FROM dossier_intervenants WHERE id = $1 AND cabinet_id = $2
+        FROM dossier_intervenants WHERE id = $1 AND cabinet_id = $2 AND dossier_id = $3
         "#,
     )
     .bind(id)
-    .bind(cabinet_id)
+    .bind(claims.cabinet_id)
+    .bind(dossier_id)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal("lecture intervenant"))?

@@ -23,9 +23,9 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::auth::jwt::AccessClaims;
+use crate::droits::dossier_visible;
 use crate::error::ApiError;
 use crate::identite_envoi::expediteur_pour_utilisateur;
-use crate::routes::dossiers::dossier_visible;
 use crate::routes::messagerie::assurer_compte_classement;
 use crate::state::AppState;
 
@@ -407,7 +407,7 @@ pub(crate) async fn charger_message(
         return Err(ApiError::not_found("Message introuvable"));
     }
     if let Some(dossier_id) = ligne.2 {
-        if !dossier_visible(state, claims.cabinet_id, claims.sub, dossier_id).await? {
+        if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
             return Err(ApiError::not_found("Message introuvable"));
         }
     }

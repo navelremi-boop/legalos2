@@ -6,6 +6,7 @@ pub mod conflits;
 pub mod db;
 pub mod depot_brouillons;
 pub mod dila;
+mod droits;
 pub mod error;
 pub mod facturation;
 pub mod fiche_contact;

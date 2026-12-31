@@ -18,12 +18,12 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::auth::jwt::AccessClaims;
+use crate::droits::{dossier_ouvert, dossier_visible};
 use crate::error::ApiError;
 use crate::identite_envoi::ReglagesEnvoi;
 use crate::routes::documents::{
     deposer_pieces_scellees, destination_pieces_jointes, PieceADeposer,
 };
-use crate::routes::dossiers::dossier_visible;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -220,14 +220,15 @@ pub async fn lister_messages(
             String,
             String,
         ),
-    >(
-        r#"
-        SELECT id, dossier_id, etat_classement, suggestion_dossier_id, objet, expediteur, message_id
-        FROM messages
+    >(concat!(
+        "SELECT id, dossier_id, etat_classement, CASE WHEN ",
+        dossier_ouvert!("m.suggestion_dossier_id", "$1", "$2"),
+        r#" THEN suggestion_dossier_id END, objet, expediteur, message_id
+        FROM messages m
         WHERE cabinet_id = $1 AND message_lisible_par(compte_id, dossier_id, $2)
         ORDER BY cree_le ASC
-        "#,
-    )
+        "#
+    ))
     .bind(claims.cabinet_id)
     .bind(claims.sub)
     .fetch_all(&state.pool)
@@ -364,16 +365,16 @@ pub async fn accepter_suggestion(
     if !message_lisible(&state.pool, claims.cabinet_id, claims.sub, message_id).await? {
         return Err(ApiError::not_found("Suggestion introuvable"));
     }
-    let suggestion = sqlx::query_scalar::<_, Uuid>(
+    let suggestion = sqlx::query_scalar::<_, Uuid>(concat!(
         r#"
         SELECT suggestion_dossier_id
-        FROM messages
-        WHERE id = $1 AND cabinet_id = $2 AND etat_classement = 'suggestion'
-          AND suggestion_dossier_id IS NOT NULL
-        "#,
-    )
+        FROM messages m
+        WHERE id = $1 AND cabinet_id = $2 AND etat_classement = 'suggestion' AND "#,
+        dossier_ouvert!("m.suggestion_dossier_id", "$2", "$3")
+    ))
     .bind(message_id)
     .bind(claims.cabinet_id)
+    .bind(claims.sub)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal("Lecture suggestion"))?
@@ -420,7 +421,7 @@ pub async fn classer_message(
     if etat != "a_classer" && etat != "suggestion" {
         return Err(ApiError::bad_request("Message déjà classé"));
     }
-    if !dossier_visible(&state, claims.cabinet_id, claims.sub, corps.dossier_id).await? {
+    if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, corps.dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
     classer_dans_dossier(&state, &claims, message_id, corps.dossier_id).await
@@ -618,7 +619,7 @@ pub async fn chrono_mails_dossier(
     AuthAccess(claims): AuthAccess,
     Path(dossier_id): Path<Uuid>,
 ) -> Result<Json<Vec<ChronoMailResponse>>, ApiError> {
-    if !dossier_visible(&state, claims.cabinet_id, claims.sub, dossier_id).await? {
+    if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
     let rows = sqlx::query_as::<_, (Uuid, String, String, String, String)>(

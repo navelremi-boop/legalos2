@@ -9,12 +9,13 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::auth::jwt::AccessClaims;
 use crate::conflits::{
     appliquer_champ_i32, appliquer_champ_texte, cle_idempotence, reserver_idempotence,
     valider_base_revision, ContexteChamp,
 };
+use crate::droits::{exiger_dossier_visible, exiger_visible_pour};
 use crate::error::ApiError;
-use crate::routes::dossiers::{exiger_dossier_visible, exiger_visible_pour};
 use crate::state::AppState;
 use crate::texte_document::extraire_texte;
 
@@ -137,7 +138,7 @@ pub async fn creer_repertoire(
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
     let nom = valider_nom_classeur(&body.nom)?;
-    exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
     let mut tx = state
         .pool
         .begin()
@@ -148,13 +149,10 @@ pub async fn creer_repertoire(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_repertoire(&state, claims.cabinet_id, body.id)
-            .await
-            .map(Json);
+        return lire_repertoire(&state, &claims, body.id).await.map(Json);
     }
     if let Some(parent_id) = body.parent_id {
-        verifier_parent_repertoire(&mut tx, claims.cabinet_id, body.dossier_id, parent_id, None)
-            .await?;
+        verifier_parent_repertoire(&mut tx, &claims, body.dossier_id, parent_id, None).await?;
     }
     verifier_nom_libre_sous_chemise(
         &mut tx,
@@ -211,9 +209,7 @@ pub async fn creer_repertoire(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_repertoire(&state, claims.cabinet_id, body.id)
-        .await
-        .map(Json)
+    lire_repertoire(&state, &claims, body.id).await.map(Json)
 }
 
 #[utoipa::path(
@@ -247,7 +243,7 @@ pub async fn patch_repertoire(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+        return lire_repertoire(&state, &claims, repertoire_id)
             .await
             .map(Json);
     }
@@ -268,7 +264,7 @@ pub async fn patch_repertoire(
     .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?
     .0;
     exiger_visible_pour(
-        &state,
+        &mut *tx,
         claims.cabinet_id,
         claims.sub,
         dossier_vu,
@@ -352,14 +348,8 @@ pub async fn patch_repertoire(
     let ordre_f = body.ordre.unwrap_or(courant.3);
     if body.parent_id.is_some() {
         if let Some(parent_id) = parent_f {
-            verifier_parent_repertoire(
-                &mut tx,
-                claims.cabinet_id,
-                courant.0,
-                parent_id,
-                Some(repertoire_id),
-            )
-            .await?;
+            verifier_parent_repertoire(&mut tx, &claims, courant.0, parent_id, Some(repertoire_id))
+                .await?;
         }
     }
     if nom_saisi.is_some() || body.parent_id.is_some() {
@@ -398,7 +388,7 @@ pub async fn patch_repertoire(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+    lire_repertoire(&state, &claims, repertoire_id)
         .await
         .map(Json)
 }
@@ -420,7 +410,7 @@ pub async fn creer_document(
         return Err(ApiError::bad_request("Clé d'idempotence requise"));
     }
     let nom = valider_nom_classeur(&body.nom)?;
-    exiger_dossier_visible(&state, claims.cabinet_id, claims.sub, body.dossier_id).await?;
+    exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
     if let Some(repertoire_id) = body.repertoire_id {
         verifier_repertoire_du_dossier(&state, claims.cabinet_id, body.dossier_id, repertoire_id)
             .await?;
@@ -435,7 +425,7 @@ pub async fn creer_document(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return depot(&state, body.id, 1).await.map(Json);
+        return depot(&state, &claims, body.id, 1).await.map(Json);
     }
     let deja =
         sqlx::query_as::<_, (Uuid,)>("SELECT id FROM documents WHERE id = $1 AND cabinet_id = $2")
@@ -452,7 +442,7 @@ pub async fn creer_document(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return depot(&state, body.id, 1).await.map(Json);
+        return depot(&state, &claims, body.id, 1).await.map(Json);
     }
     verifier_nom_libre_sous_chemise(
         &mut tx,
@@ -507,7 +497,7 @@ pub async fn creer_document(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    depot(&state, body.id, 1).await.map(Json)
+    depot(&state, &claims, body.id, 1).await.map(Json)
 }
 
 #[utoipa::path(
@@ -541,9 +531,7 @@ pub async fn patch_document(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_document(&state, claims.cabinet_id, document_id)
-            .await
-            .map(Json);
+        return lire_document(&state, &claims, document_id).await.map(Json);
     }
     let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32)>(
         r#"
@@ -564,7 +552,7 @@ pub async fn patch_document(
     .map_err(|_| ApiError::internal("lecture document"))?
     .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
     exiger_visible_pour(
-        &state,
+        &mut *tx,
         claims.cabinet_id,
         claims.sub,
         courant.0,
@@ -669,9 +657,7 @@ pub async fn patch_document(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_document(&state, claims.cabinet_id, document_id)
-        .await
-        .map(Json)
+    lire_document(&state, &claims, document_id).await.map(Json)
 }
 
 #[utoipa::path(
@@ -705,7 +691,7 @@ pub async fn corbeille_repertoire(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+        return lire_repertoire(&state, &claims, repertoire_id)
             .await
             .map(Json);
     }
@@ -728,7 +714,7 @@ pub async fn corbeille_repertoire(
     .map_err(|_| ApiError::internal("lecture répertoire"))?
     .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?;
     exiger_visible_pour(
-        &state,
+        &mut *tx,
         claims.cabinet_id,
         claims.sub,
         courant.0,
@@ -825,7 +811,7 @@ pub async fn corbeille_repertoire(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+    lire_repertoire(&state, &claims, repertoire_id)
         .await
         .map(Json)
 }
@@ -861,7 +847,7 @@ pub async fn restaurer_repertoire(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+        return lire_repertoire(&state, &claims, repertoire_id)
             .await
             .map(Json);
     }
@@ -884,7 +870,7 @@ pub async fn restaurer_repertoire(
     .map_err(|_| ApiError::internal("lecture répertoire"))?
     .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?;
     exiger_visible_pour(
-        &state,
+        &mut *tx,
         claims.cabinet_id,
         claims.sub,
         courant.0,
@@ -989,7 +975,7 @@ pub async fn restaurer_repertoire(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_repertoire(&state, claims.cabinet_id, repertoire_id)
+    lire_repertoire(&state, &claims, repertoire_id)
         .await
         .map(Json)
 }
@@ -1025,9 +1011,7 @@ pub async fn corbeille_document(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_document(&state, claims.cabinet_id, document_id)
-            .await
-            .map(Json);
+        return lire_document(&state, &claims, document_id).await.map(Json);
     }
     let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, bool)>(
         r#"
@@ -1048,7 +1032,7 @@ pub async fn corbeille_document(
     .map_err(|_| ApiError::internal("lecture document"))?
     .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
     exiger_visible_pour(
-        &state,
+        &mut *tx,
         claims.cabinet_id,
         claims.sub,
         courant.0,
@@ -1080,9 +1064,7 @@ pub async fn corbeille_document(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_document(&state, claims.cabinet_id, document_id)
-        .await
-        .map(Json)
+    lire_document(&state, &claims, document_id).await.map(Json)
 }
 
 #[utoipa::path(
@@ -1116,9 +1098,7 @@ pub async fn restaurer_document(
         tx.commit()
             .await
             .map_err(|_| ApiError::internal("Transaction"))?;
-        return lire_document(&state, claims.cabinet_id, document_id)
-            .await
-            .map(Json);
+        return lire_document(&state, &claims, document_id).await.map(Json);
     }
     let courant = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>, String, bool)>(
         r#"
@@ -1139,7 +1119,7 @@ pub async fn restaurer_document(
     .map_err(|_| ApiError::internal("lecture document"))?
     .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
     exiger_visible_pour(
-        &state,
+        &mut *tx,
         claims.cabinet_id,
         claims.sub,
         courant.0,
@@ -1184,9 +1164,7 @@ pub async fn restaurer_document(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    lire_document(&state, claims.cabinet_id, document_id)
-        .await
-        .map(Json)
+    lire_document(&state, &claims, document_id).await.map(Json)
 }
 
 #[utoipa::path(
@@ -1274,7 +1252,7 @@ pub async fn preparer_version(
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;
-    depot(&state, document_id, numero).await.map(Json)
+    depot(&state, &claims, document_id, numero).await.map(Json)
 }
 
 #[utoipa::path(
@@ -1446,11 +1424,14 @@ pub async fn lire_version(
     Ok(Json(LectureDocument { url }))
 }
 
+/// Lien d'écriture vers le stockage : jamais rendu sans le droit sur le document, au rejeu compris.
 async fn depot(
     state: &AppState,
+    claims: &AccessClaims,
     document_id: Uuid,
     numero: i32,
 ) -> Result<DepotDocument, ApiError> {
+    verifier_document(state, claims.cabinet_id, claims.sub, document_id).await?;
     let stockage = state
         .stockage
         .as_ref()
@@ -1503,7 +1484,7 @@ async fn verifier_document(
     .map_err(|_| ApiError::internal("lecture document"))?
     .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
     exiger_visible_pour(
-        state,
+        &state.pool,
         cabinet_id,
         utilisateur_id,
         dossier.0,
@@ -1540,7 +1521,7 @@ async fn verifier_repertoire_du_dossier(
 
 async fn verifier_parent_repertoire(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    cabinet_id: Uuid,
+    claims: &AccessClaims,
     dossier_id: Uuid,
     parent_id: Uuid,
     exclus: Option<Uuid>,
@@ -1553,7 +1534,7 @@ async fn verifier_parent_repertoire(
         "#,
     )
     .bind(parent_id)
-    .bind(cabinet_id)
+    .bind(claims.cabinet_id)
     .fetch_optional(
         tx.acquire()
             .await
@@ -1563,6 +1544,14 @@ async fn verifier_parent_repertoire(
     .map_err(|_| ApiError::internal("lecture parent"))?
     .ok_or_else(|| ApiError::not_found("Répertoire parent introuvable"))?;
     if parent.0 != dossier_id {
+        exiger_visible_pour(
+            &mut **tx,
+            claims.cabinet_id,
+            claims.sub,
+            parent.0,
+            "Répertoire parent introuvable",
+        )
+        .await?;
         return Err(ApiError::bad_request("Répertoire parent hors dossier"));
     }
     if parent.2 {
@@ -1749,9 +1738,10 @@ async fn calculer_divergence(
     Ok(autre)
 }
 
+/// Contrôle le dossier du répertoire : un rejeu répond sans repasser par les contrôles de la route.
 async fn lire_repertoire(
     state: &AppState,
-    cabinet_id: Uuid,
+    claims: &AccessClaims,
     repertoire_id: Uuid,
 ) -> Result<RepertoireResponse, ApiError> {
     let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32, i32)>(
@@ -1762,11 +1752,19 @@ async fn lire_repertoire(
         "#,
     )
     .bind(repertoire_id)
-    .bind(cabinet_id)
+    .bind(claims.cabinet_id)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal("lecture répertoire"))?
     .ok_or_else(|| ApiError::not_found("Répertoire introuvable"))?;
+    exiger_visible_pour(
+        &state.pool,
+        claims.cabinet_id,
+        claims.sub,
+        row.0,
+        "Répertoire introuvable",
+    )
+    .await?;
     Ok(RepertoireResponse {
         id: repertoire_id,
         dossier_id: row.0,
@@ -1777,9 +1775,10 @@ async fn lire_repertoire(
     })
 }
 
+/// Contrôle le dossier du document : un rejeu répond sans repasser par les contrôles de la route.
 async fn lire_document(
     state: &AppState,
-    cabinet_id: Uuid,
+    claims: &AccessClaims,
     document_id: Uuid,
 ) -> Result<DocumentResponse, ApiError> {
     let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, i32)>(
@@ -1790,11 +1789,19 @@ async fn lire_document(
         "#,
     )
     .bind(document_id)
-    .bind(cabinet_id)
+    .bind(claims.cabinet_id)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal("lecture document"))?
     .ok_or_else(|| ApiError::not_found("Document introuvable"))?;
+    exiger_visible_pour(
+        &state.pool,
+        claims.cabinet_id,
+        claims.sub,
+        row.0,
+        "Document introuvable",
+    )
+    .await?;
     Ok(DocumentResponse {
         id: document_id,
         dossier_id: row.0,
