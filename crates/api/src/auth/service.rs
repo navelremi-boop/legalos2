@@ -4,10 +4,11 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::auth::jwt::{AccessClaims, JwtKeys, Porteur};
+use crate::auth::jwt::{JwtKeys, Porteur};
 use crate::auth::password;
 use crate::auth::secours;
 use crate::auth::totp;
+use crate::droits::compte_ouvert;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -38,8 +39,9 @@ fn refus_connexion() -> ApiError {
     ApiError::unauthorized("Identifiants invalides")
 }
 
+/// La même forme que `lower(btrim(email))` en base, pour les seules lettres qu'un compte neuf admet.
 pub(super) fn normaliser_email(saisie: &str) -> String {
-    saisie.trim().to_lowercase()
+    saisie.trim().to_ascii_lowercase()
 }
 
 #[derive(sqlx::FromRow)]
@@ -221,23 +223,6 @@ pub async fn verifier_code_secours(
     conclure(state, tx, &user, claims.poste_id).await
 }
 
-pub async fn regenerer_codes_secours(
-    state: &AppState,
-    claims: &AccessClaims,
-) -> Result<Vec<String>, ApiError> {
-    let mut tx = state
-        .pool
-        .begin()
-        .await
-        .map_err(|_| ApiError::internal("Base de données"))?;
-    let user = session_ouverte(&mut tx, claims.sub, Some(claims.emission()))
-        .await?
-        .ok_or_else(|| ApiError::unauthorized("Session expirée ou invalide"))?;
-    let codes = secours::remplacer(&mut tx, user.id, &state.totp_cipher_key).await?;
-    valider(tx).await?;
-    Ok(codes)
-}
-
 async fn conclure(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
@@ -356,12 +341,15 @@ pub(super) async fn valider(tx: sqlx::Transaction<'_, sqlx::Postgres>) -> Result
         .map_err(|_| ApiError::internal("Base de données"))
 }
 
+/// Des comptes d'avant la migration 093 peuvent partager un e-mail (`docs/exploitation.md`) : celui que
+/// quelqu'un peut ouvrir, à défaut le plus ancien.
 async fn charger_utilisateur_par_email(
     pool: &PgPool,
     email: &str,
 ) -> Result<Option<UtilisateurRow>, ApiError> {
     let sql = format!(
-        "{UTILISATEUR_SELECT} WHERE lower(btrim(u.email)) = $1 ORDER BY u.email_en_double, u.cree_le LIMIT 1"
+        "{UTILISATEUR_SELECT} WHERE lower(btrim(u.email)) = lower($1) ORDER BY {} DESC, u.email_en_double, u.cree_le LIMIT 1",
+        compte_ouvert!("u")
     );
     sqlx::query_as::<_, UtilisateurRow>(&sql)
         .bind(email)

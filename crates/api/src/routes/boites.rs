@@ -14,9 +14,12 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::auth::jwt::AccessClaims;
+use crate::droits::exiger_session;
 use crate::error::ApiError;
 use crate::identite_envoi::ReglagesEnvoi;
 use crate::routes::redaction::est_doublon;
@@ -112,7 +115,7 @@ pub struct Membre {
 
 /// Les membres demandés existent tous dans le cabinet de l'appelant.
 async fn membres_du_cabinet(
-    pool: &sqlx::PgPool,
+    tx: &mut PgConnection,
     cabinet_id: Uuid,
     membres: &BTreeSet<Uuid>,
 ) -> Result<(), ApiError> {
@@ -122,7 +125,7 @@ async fn membres_du_cabinet(
     )
     .bind(cabinet_id)
     .bind(&ids)
-    .fetch_one(pool)
+    .fetch_one(tx)
     .await
     .map_err(|_| ApiError::internal("Lecture des membres"))?;
     if usize::try_from(trouves).ok() != Some(ids.len()) {
@@ -141,6 +144,7 @@ async fn membres_du_cabinet(
     responses(
         (status = 200, description = "Boîte partagée créée ; le créateur en est membre (le mot de passe n'est jamais renvoyé)", body = BoitePartagee),
         (status = 400, description = "Boîte incomplète, membre inconnu du cabinet, ou réglages SMTP invalides", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié, compte ou session fermés", body = crate::error::ApiErrorBody),
         (status = 409, description = "Identifiant de compte déjà utilisé", body = crate::error::ApiErrorBody),
     )
 )]
@@ -158,7 +162,6 @@ pub async fn creer_boite_partagee(
     }
     let mut membres: BTreeSet<Uuid> = body.membres.iter().copied().collect();
     membres.insert(claims.sub);
-    membres_du_cabinet(&state.pool, claims.cabinet_id, &membres).await?;
     let secret =
         crate::moteur_mail::chiffrer_mot_de_passe(&body.mot_de_passe, &state.totp_cipher_key)
             .map_err(|_| ApiError::internal("Chiffrement"))?;
@@ -168,6 +171,8 @@ pub async fn creer_boite_partagee(
         .begin()
         .await
         .map_err(|_| ApiError::internal("Création boîte partagée"))?;
+    exiger_session(&mut *tx, &claims).await?;
+    membres_du_cabinet(&mut tx, claims.cabinet_id, &membres).await?;
     let insertion = sqlx::query(
         r#"
         INSERT INTO comptes_mail (
@@ -223,7 +228,7 @@ pub async fn creer_boite_partagee(
 
 /// Une boîte partagée dont l'appelant est membre ; sinon 404 (même réponse qu'une boîte absente).
 async fn exiger_membre(
-    state: &AppState,
+    tx: &mut PgConnection,
     cabinet_id: Uuid,
     utilisateur_id: Uuid,
     compte_id: Uuid,
@@ -242,7 +247,7 @@ async fn exiger_membre(
     .bind(compte_id)
     .bind(cabinet_id)
     .bind(utilisateur_id)
-    .fetch_one(&state.pool)
+    .fetch_one(tx)
     .await
     .map_err(|_| ApiError::internal("Lecture des droits"))?;
     if membre {
@@ -255,20 +260,18 @@ async fn exiger_membre(
 /// Les membres d'une boîte partagée, ou un administrateur du cabinet (qui gère toutes les boîtes partagées de son
 /// cabinet, y compris une boîte dont plus personne n'est joignable) ; sinon 404, comme une boîte absente.
 async fn exiger_membre_ou_administrateur(
-    state: &AppState,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
+    tx: &mut PgConnection,
+    claims: &AccessClaims,
     compte_id: Uuid,
 ) -> Result<(), ApiError> {
-    if crate::routes::collaborateurs::est_administrateur(&state.pool, cabinet_id, utilisateur_id)
-        .await?
-    {
+    let cabinet_id = claims.cabinet_id;
+    if exiger_session(&mut *tx, claims).await? == "administrateur" {
         let existe = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM comptes_mail WHERE id = $1 AND cabinet_id = $2 AND type_compte = 'partage')",
         )
         .bind(compte_id)
         .bind(cabinet_id)
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|_| ApiError::internal("Lecture des droits"))?;
         if existe {
@@ -276,7 +279,7 @@ async fn exiger_membre_ou_administrateur(
         }
         return Err(ApiError::not_found("Boîte introuvable"));
     }
-    exiger_membre(state, cabinet_id, utilisateur_id, compte_id).await
+    exiger_membre(tx, cabinet_id, claims.sub, compte_id).await
 }
 
 /// Membres d'une boîte partagée, visibles de ses membres et des administrateurs du cabinet.
@@ -287,6 +290,7 @@ async fn exiger_membre_ou_administrateur(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Membres de la boîte partagée, par adresse", body = Vec<Membre>),
+        (status = 401, description = "Non authentifié, compte ou session fermés", body = crate::error::ApiErrorBody),
         (status = 404, description = "Boîte introuvable, ou dont l'utilisateur n'est pas membre", body = crate::error::ApiErrorBody),
     )
 )]
@@ -295,7 +299,12 @@ pub async fn lister_membres(
     AuthAccess(claims): AuthAccess,
     Path(compte_id): Path<Uuid>,
 ) -> Result<Json<Vec<Membre>>, ApiError> {
-    exiger_membre_ou_administrateur(&state, claims.cabinet_id, claims.sub, compte_id).await?;
+    let mut connexion = state
+        .pool
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal("Lecture des membres"))?;
+    exiger_membre_ou_administrateur(&mut connexion, &claims, compte_id).await?;
     let lignes = sqlx::query_as::<_, (Uuid, String)>(
         r#"
         SELECT u.id, u.email
@@ -306,7 +315,7 @@ pub async fn lister_membres(
         "#,
     )
     .bind(compte_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *connexion)
     .await
     .map_err(|_| ApiError::internal("Lecture des membres"))?;
     Ok(Json(
@@ -331,6 +340,7 @@ pub async fn lister_membres(
     responses(
         (status = 200, description = "Liste des membres remplacée", body = BoitePartagee),
         (status = 400, description = "Liste vide ou membre inconnu du cabinet", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié, compte ou session fermés", body = crate::error::ApiErrorBody),
         (status = 404, description = "Boîte introuvable, ou dont l'utilisateur n'est pas membre", body = crate::error::ApiErrorBody),
     )
 )]
@@ -340,20 +350,20 @@ pub async fn definir_membres(
     Path(compte_id): Path<Uuid>,
     Json(body): Json<DefinirMembres>,
 ) -> Result<Json<BoitePartagee>, ApiError> {
-    exiger_membre_ou_administrateur(&state, claims.cabinet_id, claims.sub, compte_id).await?;
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|_| ApiError::internal("Mise à jour des membres"))?;
+    exiger_membre_ou_administrateur(&mut tx, &claims, compte_id).await?;
     let membres: BTreeSet<Uuid> = body.membres.iter().copied().collect();
     if membres.is_empty() {
         return Err(ApiError::bad_request(
             "Une boîte partagée garde au moins un membre",
         ));
     }
-    membres_du_cabinet(&state.pool, claims.cabinet_id, &membres).await?;
+    membres_du_cabinet(&mut tx, claims.cabinet_id, &membres).await?;
     let ids: Vec<Uuid> = membres.iter().copied().collect();
-    let mut tx = state
-        .pool
-        .begin()
-        .await
-        .map_err(|_| ApiError::internal("Mise à jour des membres"))?;
     sqlx::query(
         "DELETE FROM membres_boite_partagee WHERE compte_id = $1 AND NOT (utilisateur_id = ANY($2))",
     )

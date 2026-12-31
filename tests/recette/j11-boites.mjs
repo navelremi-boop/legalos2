@@ -157,7 +157,7 @@ function imap(boite, action, { sujet = "", messageId = "" } = {}) {
 // --------------------------------------------------------------------------------------------
 const FLUX_MESSAGES = [
   "messages_publics",
-  "messages_restreints",
+  "dossiers_restreints",
   "messages_a_classer",
   "messages_nominatifs",
   "messages_boites_partagees",

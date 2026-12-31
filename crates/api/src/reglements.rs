@@ -43,7 +43,8 @@ pub(crate) fn date_reglement(texte: Option<&str>, aujourdhui: Date) -> Result<Da
     Ok(date)
 }
 
-fn date_civile(texte: &str) -> Option<Date> {
+/// Date `AAAA-MM-JJ` qui existe.
+pub(crate) fn date_civile(texte: &str) -> Option<Date> {
     let b = texte.as_bytes();
     let chiffres = |plage: std::ops::Range<usize>| b[plage].iter().all(u8::is_ascii_digit);
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {

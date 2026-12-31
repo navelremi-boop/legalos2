@@ -1,4 +1,5 @@
 import { cleRappel, corpsRappel, rappelsDus } from "@/agenda/rappelsDus";
+import type { LigneAgenda } from "@/agenda/lireAgenda";
 import { emettreNotificationBureau } from "@/lib/notificationBureau";
 import { getPowerSyncDatabase } from "@/sync/database";
 
@@ -29,15 +30,8 @@ async function signaler(): Promise<void> {
   );
   const maintenant = new Date();
   const emis = await database.getAll<{ id: string; emis_le: string }>("SELECT id, emis_le FROM rappels_emis");
-  const candidats = await database.getAll<{
-    id: string;
-    titre: string;
-    type_element: string;
-    origine_calcul: string | null;
-    debut: string;
-    rappel_le: string;
-  }>(
-    `SELECT id, titre, type_element, origine_calcul, debut, rappel_le FROM agenda_elements
+  const candidats = await database.getAll<LigneAgenda & { rappel_le: string }>(
+    `SELECT * FROM agenda_elements
      WHERE COALESCE(rappel_le, '') <> '' AND COALESCE(fait_le, '') = ''
      ORDER BY rappel_le, id`,
   );

@@ -13,6 +13,13 @@ fn remplacer_base(database_url: &str, base: &str) -> String {
     format!("{tete}/{base}")
 }
 
+/// Un par compte qui partage l'e-mail, du plus ancien au plus récent.
+const MOTS_DE_PASSE: [&str; 3] = [
+    "Premier compte 2027",
+    "Deuxième compte 2027",
+    "Troisième compte 2027",
+];
+
 type Compte = (Uuid, String, String, bool, bool);
 
 async fn comptes(pool: &sqlx::PgPool) -> Vec<Compte> {
@@ -109,6 +116,51 @@ async fn les_doublons_existants_restent_et_aucun_nouveau_n_entre() {
         }
     }
 
+    // La connexion prend le compte actif ; à défaut, ou s'ils le sont tous, le plus ancien.
+    std::env::set_var(
+        "SECRETS_CHIFFREMENT_KEY",
+        "legalos_demo_chiffrement_32oct!!",
+    );
+    std::env::set_var("LEGALOS_MODE", "development");
+    let config = legalos_api::config::Config::from_env().expect("configuration");
+    let etat = legalos_api::build_app_state(&config, pool.clone())
+        .await
+        .expect("AppState");
+    for (compte, mot_de_passe) in apres.iter().zip(MOTS_DE_PASSE) {
+        sqlx::query("UPDATE utilisateurs SET password_hash = $2 WHERE id = $1")
+            .bind(compte.0)
+            .bind(legalos_api::auth::password::hash_password(mot_de_passe).expect("hash"))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for (desactives, attendu) in [(0, Some(0)), (1, Some(1)), (2, Some(2)), (3, None)] {
+        for (rang, compte) in apres.iter().enumerate() {
+            sqlx::query("UPDATE utilisateurs SET actif = $2 WHERE id = $1")
+                .bind(compte.0)
+                .bind(rang >= desactives)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let mut ouverts = Vec::new();
+        for (rang, mot_de_passe) in MOTS_DE_PASSE.iter().enumerate() {
+            let email = "Camille@cabinet.example";
+            if legalos_api::auth::service::connexion(&etat, email, mot_de_passe, "essai")
+                .await
+                .is_ok()
+            {
+                ouverts.push(rang);
+            }
+        }
+        assert_eq!(
+            ouverts,
+            attendu.into_iter().collect::<Vec<_>>(),
+            "{desactives} comptes désactivés"
+        );
+    }
+
+    drop(etat);
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {base}"))
         .execute(&admin)

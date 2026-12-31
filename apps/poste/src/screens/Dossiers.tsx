@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { etatEcheances, libelleDate, libelleEcart, type EtatEcheances } from "@/agenda/aSurveiller";
 import type { LigneAgenda } from "@/agenda/lireAgenda";
+import { MentionPerimee } from "@/delais/MentionPerimee";
 import { useAgenda } from "@/agenda/useAgenda";
 import { AnneauJours } from "@/coque/AnneauJours";
 import { LectureEnEchec } from "@/coque/LectureEnEchec";
@@ -104,6 +105,7 @@ function EcheanceDossier({ echeances }: { echeances: EtatEcheances<LigneAgenda> 
         <span className={urgent ? "block" : "block text-graphite"}>
           {fr(`${libelleDate(ligne, jour)}, ${libelleEcart(jours)}`)}
         </span>
+        <MentionPerimee ligne={ligne} />
       </span>
     </span>
   );

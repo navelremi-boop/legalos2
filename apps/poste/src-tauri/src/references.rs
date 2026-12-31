@@ -35,6 +35,10 @@ pub struct Reference {
     /// Version préparée sur l'instance dont le scellement n'est pas confirmé.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub envoi: Option<EnvoiPrepare>,
+    /// Dossier du document, relevé tant que la base locale le connaît. Une fois le document sorti de la base, c'est lui
+    /// qui dit si l'utilisateur en a perdu l'accès ou si l'instance ne connaît plus le document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dossier: Option<String>,
 }
 
 /// Envoi commencé : si la réponse au scellement s'est perdue, c'est ce numéro qu'il faut redemander, pas une version de
@@ -85,6 +89,14 @@ pub struct DocumentNonRenvoye {
     /// Version sur laquelle repose la modification, si elle est connue.
     pub base_numero: Option<i64>,
     pub envoi: Option<EnvoiPrepare>,
+}
+
+/// Document du cache dont l'instance a eu le contenu. `dossier_id` absent : jamais vu dans la base locale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DocumentRecu {
+    pub document_id: String,
+    pub nom: String,
+    pub dossier_id: Option<String>,
 }
 
 /// Fichier que l'utilisateur a mis à côté d'un document du cache : il n'est envoyé nulle part.
@@ -165,6 +177,11 @@ pub fn ecrire(
     mut reference: Reference,
 ) -> Result<(), String> {
     reference.v = VERSION;
+    let base = BaseLue::ouvrir(&lieux.base()).ok().flatten();
+    reference.dossier = base
+        .and_then(|b| b.dossier(document_id))
+        .or(reference.dossier)
+        .or_else(|| lire(lieux, document_id)?.dossier);
     let octets = serde_json::to_vec(&reference).map_err(|err| err.to_string())?;
     ecrire_atomique(&chemin_reference(lieux, document_id)?, &octets)
 }
@@ -416,11 +433,41 @@ fn documents_du_cache(lieux: &LieuxPoste) -> Result<Vec<String>, String> {
     Ok(documents)
 }
 
-/// Documents du cache dont l'instance a eu le contenu. Sans référence (cache d'avant elles), le doute les compte.
-pub fn recus(lieux: &LieuxPoste) -> Result<Vec<String>, String> {
-    let mut documents = documents_du_cache(lieux)?;
-    documents.retain(|id| lire(lieux, id).is_none_or(|r| !r.scellees.is_empty()));
-    Ok(documents)
+/// Documents du cache dont l'instance a eu le contenu. Sans référence (cache d'avant elles), le doute les compte. Note au
+/// passage le dossier des références qui ne l'ont pas : cache d'une version antérieure, import dont la ligne arrive.
+pub fn recus(lieux: &LieuxPoste) -> Result<Vec<DocumentRecu>, String> {
+    let documents = documents_du_cache(lieux)?;
+    if documents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = BaseLue::ouvrir(&lieux.base()).ok().flatten();
+    let mut trouves = Vec::new();
+    for document_id in documents {
+        let connu = base.as_ref().and_then(|b| b.dossier(&document_id));
+        let (nom, dossier_id) = match lire(lieux, &document_id) {
+            Some(reference) if reference.scellees.is_empty() => continue,
+            Some(reference) => {
+                let (nom, note) = (reference.nom.clone(), reference.dossier.clone());
+                if note.is_none() && connu.is_some() {
+                    ecrire(lieux, &document_id, reference)?;
+                }
+                (nom, connu.or(note))
+            }
+            None => (
+                fichiers(lieux, &document_id)?
+                    .first()
+                    .map(|chemin| nom(chemin))
+                    .unwrap_or_default(),
+                connu,
+            ),
+        };
+        trouves.push(DocumentRecu {
+            document_id,
+            nom,
+            dossier_id,
+        });
+    }
+    Ok(trouves)
 }
 
 /// Efface le document du cache, avec ses fichiers annexes et sa référence. Rend son nom s'il portait une modification

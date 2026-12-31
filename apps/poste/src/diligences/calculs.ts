@@ -93,6 +93,7 @@ export function milliVersQuantite(milli: number): number {
 export type DiligencePourRegroupement = {
   typeCode: string;
   typeLibelle: string;
+  unite: string;
   categorie: "honoraires" | "frais" | "debours";
   quantiteMilli: number;
   prixUnitaireCentimes: number;
@@ -114,11 +115,11 @@ function eurosLibelle(centimes: number): string {
   return `${s}\u00a0€`;
 }
 
-function unitePourType(code: string): string {
-  if (code === "copies") return "pages";
-  if (code === "indemnites_km") return "km";
-  if (code === "frais_postaux") return "envois";
-  return "unités";
+/** Unité du type, accordée ; même règle que `unite_facturee` de l'instance, qui imprime la facture. */
+function uniteFacturee(unite: string, milli: number): string {
+  if (unite === "km") return "km";
+  const singulier = { page: "page", envoi: "envoi", acte: "acte", heure: "heure" }[unite] ?? "unité";
+  return Math.abs(milli) >= 2_000 ? `${singulier}s` : singulier;
 }
 
 function quantiteAffichee(milli: number): string {
@@ -137,7 +138,7 @@ type GroupeTemps = {
 type GroupeType = {
   nature: LigneRegroupement["nature"];
   typeLibelle: string;
-  typeCode: string;
+  unite: string;
   prixUnitaireCentimes: number;
   quantiteMilli: number;
   montantHtCentimes: number;
@@ -187,7 +188,7 @@ export function regrouperLignesFacture(diligences: readonly DiligencePourRegroup
       autres.set(cle, {
         nature: d.categorie,
         typeLibelle: d.typeLibelle,
-        typeCode: d.typeCode,
+        unite: d.unite,
         prixUnitaireCentimes: d.prixUnitaireCentimes,
         quantiteMilli: d.quantiteMilli,
         montantHtCentimes: d.montantHtCentimes,
@@ -206,7 +207,7 @@ export function regrouperLignesFacture(diligences: readonly DiligencePourRegroup
   for (const g of autres.values()) {
     lignes.push({
       nature: g.nature,
-      libelle: `${g.typeLibelle}, ${quantiteAffichee(g.quantiteMilli)} ${unitePourType(g.typeCode)} à ${eurosLibelle(g.prixUnitaireCentimes)}`,
+      libelle: `${g.typeLibelle}, ${quantiteAffichee(g.quantiteMilli)} ${uniteFacturee(g.unite, g.quantiteMilli)} à ${eurosLibelle(g.prixUnitaireCentimes)}`,
       montantHtCentimes: g.montantHtCentimes,
     });
   }

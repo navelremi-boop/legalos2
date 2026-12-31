@@ -1,3 +1,4 @@
+import type { CalculRange } from "@/delais/echeanceCalculee";
 import type { ChemiseId } from "@/lib/chemise";
 
 export type LigneJournee = {
@@ -7,6 +8,8 @@ export type LigneJournee = {
   dossier?: { nom: string; chemise: ChemiseId; reference?: string | null };
   urgent?: boolean;
   calcule?: boolean;
+  /** Élément d'agenda dont vient la ligne, pour dire si sa date suit son calcul. */
+  calcul?: CalculRange;
   classer?: { messageId: string; dossierId: string };
   extrait?: string;
   saisir?: { minutes: number };

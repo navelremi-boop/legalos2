@@ -11,26 +11,10 @@ import {
 } from "./assemblerJournee.ts";
 import { libelleEcart } from "../agenda/aSurveiller.ts";
 import type { LigneAgenda } from "../agenda/lireAgenda.ts";
+import { elementFictif } from "./journeeDemo.ts";
 
 function element(id: string, debut: string, reste: Partial<LigneAgenda> = {}): LigneAgenda {
-  return {
-    id,
-    dossier_id: "d1",
-    type_element: "echeance",
-    titre: `Élément ${id}`,
-    debut,
-    rappel_le: null,
-    note: null,
-    origine_calcul: null,
-    jours_calcul: null,
-    mois_calcul: null,
-    annees_calcul: null,
-    augmentation_mois: null,
-    debut_manuel: 0,
-    fait_le: null,
-    cree_le: null,
-    ...reste,
-  };
+  return elementFictif({ id, dossier_id: "d1", type_element: "echeance", titre: `Élément ${id}`, debut, ...reste });
 }
 const DOSSIER = { nom: "Ferrand Métal", chemise: "kraft", reference: "2026-042" } as const;
 const assembler = (lignes: LigneAgenda[], aujourdhui: string) => assemblerAgenda(lignes, () => DOSSIER, aujourdhui);

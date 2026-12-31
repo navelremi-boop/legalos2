@@ -33,6 +33,7 @@ pub mod redaction;
 pub mod referentiel;
 pub mod relances;
 pub mod temps;
+pub mod types_diligence;
 
 use std::sync::Arc;
 
@@ -248,6 +249,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/qualites/{qualite_id}/retrait",
             post(qualites::retirer_qualite),
+        )
+        .route(
+            "/types-diligence",
+            post(types_diligence::creer_type_diligence),
+        )
+        .route(
+            "/types-diligence/{type_id}",
+            patch(types_diligence::patch_type_diligence),
         )
         .route("/dossiers/{dossier_id}/agenda", post(agenda::creer_element))
         .route(

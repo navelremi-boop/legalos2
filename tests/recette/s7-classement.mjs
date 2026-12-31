@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 import { racineInstance, sleep, sqliteLocal, sqlServeur } from "./lib/poste-session.mjs";
+import { requetesRestreintes } from "./lib/sync-config.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -408,7 +409,7 @@ async function main() {
   const schema = readFileSync(join(root, "apps/poste/src/sync/AppSchema.ts"), "utf8");
   if (!/messages\s*=\s*new Table/.test(schema)) fail("AppSchema : table messages absente");
   const sync = readFileSync(join(root, "instance/powersync/sync-config.yaml"), "utf8");
-  if (!/messages_publics:/.test(sync) || !/messages_restreints:/.test(sync)) {
+  if (!/messages_publics:/.test(sync) || !requetesRestreintes(sync).has("messages")) {
     fail("sync-config : flux messages absents");
   }
   if (/secret_ref|mot_de_passe|imap_password/i.test(sync)) {

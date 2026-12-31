@@ -261,7 +261,7 @@ const nbCopies = (etat) => Object.values(etat).reduce((somme, liste) => somme + 
 // --------------------------------------------------------------------------------------------
 // Flux de synchronisation PowerSync, lu comme le poste le lit (POST /sync/stream, NDJSON)
 // --------------------------------------------------------------------------------------------
-const FLUX_MESSAGES = ["messages_publics", "messages_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"];
+const FLUX_MESSAGES = ["messages_publics", "dossiers_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"];
 
 async function instantane(jetonInitial) {
   const jeton = await jetonFrais(jetonInitial);

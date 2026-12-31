@@ -73,6 +73,7 @@ describe("diligences — calculs (valeurs à la main)", () => {
       {
         typeCode: "temps_passe",
         typeLibelle: "temps passé",
+        unite: "heure",
         categorie: "honoraires",
         quantiteMilli: 150_000,
         prixUnitaireCentimes: 25_000,
@@ -83,6 +84,7 @@ describe("diligences — calculs (valeurs à la main)", () => {
       {
         typeCode: "temps_passe",
         typeLibelle: "temps passé",
+        unite: "heure",
         categorie: "honoraires",
         quantiteMilli: 105_000,
         prixUnitaireCentimes: 25_000,
@@ -93,6 +95,7 @@ describe("diligences — calculs (valeurs à la main)", () => {
       {
         typeCode: "copies",
         typeLibelle: "Copies",
+        unite: "page",
         categorie: "frais",
         quantiteMilli: 240_000,
         prixUnitaireCentimes: 15,
@@ -103,6 +106,7 @@ describe("diligences — calculs (valeurs à la main)", () => {
       {
         typeCode: "temps_passe",
         typeLibelle: "temps passé",
+        unite: "heure",
         categorie: "honoraires",
         quantiteMilli: 30_000,
         prixUnitaireCentimes: 25_000,
@@ -121,6 +125,26 @@ describe("diligences — calculs (valeurs à la main)", () => {
     assert.ok(copies);
     assert.match(copies.libelle, /240 pages/);
     assert.equal(copies.montantHtCentimes, 3_600);
+  });
+
+  it("regroupement : chaque ligne porte l'unité de son type, accordée", () => {
+    const ligne = (unite: string, quantiteMilli: number) =>
+      regrouperLignesFacture([
+        { typeCode: "type-du-cabinet", typeLibelle: "Essai", unite, categorie: "frais", quantiteMilli, prixUnitaireCentimes: 100, montantHtCentimes: 100, intervenantNom: "", facturable: true },
+      ]).lignes[0]?.libelle.replaceAll("\u00a0", " ");
+    for (const [unite, un, deux] of [
+      ["page", "1 page", "2 pages"],
+      ["envoi", "1 envoi", "2 envois"],
+      ["acte", "1 acte", "2 actes"],
+      ["heure", "1 heure", "2 heures"],
+      ["km", "1 km", "2 km"],
+      ["unite", "1 unité", "2 unités"],
+      ["forfait", "1 unité", "2 unités"],
+    ] as const) {
+      assert.equal(ligne(unite, 1_000), `Essai, ${un} à 1,00 €`);
+      assert.equal(ligne(unite, 2_000), `Essai, ${deux} à 1,00 €`);
+    }
+    assert.equal(ligne("km", 1_500), "Essai, 1,5 km à 1,00 €");
   });
 
   it("quantité millièmes : trois décimales au plus", () => {

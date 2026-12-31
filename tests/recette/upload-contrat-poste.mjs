@@ -46,6 +46,9 @@ assert.deepEqual(
     type_element: "echeance",
     note: null,
     augmentation_mois: 1,
+    date_expedition_calcul: "2026-11-30",
+    date_remise_calcul: null,
+    lieu_partie_calcul: "etranger",
     revision: 2,
   }),
   {
@@ -57,6 +60,9 @@ assert.deepEqual(
     debut_manuel: 0,
     type_element: "echeance",
     note: null,
+    augmentation_mois: 1,
+    date_expedition_calcul: "2026-11-30",
+    date_remise_calcul: null,
   },
 );
 

@@ -19,6 +19,7 @@ use crate::auth::service::{
     verifier_code, TotpResult, UtilisateurRow,
 };
 use crate::auth::totp;
+use crate::droits::compte_ouvert;
 use crate::error::ApiError;
 use crate::routes::collaborateurs::exiger_administrateur;
 use crate::routes::identite::{valider_identite, Identite};
@@ -111,13 +112,14 @@ async fn exiger_autre_administrateur(
     if cible.role != "administrateur" || !cible.actif {
         return Ok(());
     }
-    let reste = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM utilisateurs WHERE cabinet_id = $1 AND id <> $2 AND actif \
-         AND role = 'administrateur' AND password_hash <> $3)",
-    )
+    let reste = sqlx::query_scalar::<_, bool>(concat!(
+        "SELECT EXISTS (SELECT 1 FROM utilisateurs u WHERE u.cabinet_id = $1 AND u.id <> $2 \
+         AND u.role = 'administrateur' AND ",
+        compte_ouvert!("u"),
+        ")"
+    ))
     .bind(cabinet_id)
     .bind(cible.id)
-    .bind(password::INUTILISABLE)
     .fetch_one(tx)
     .await
     .map_err(erreur_base)?;
@@ -139,6 +141,11 @@ pub fn exiger_role(role: &str) -> Result<(), ApiError> {
 }
 
 fn exiger_email(email: &str) -> Result<(), ApiError> {
+    if !email.is_ascii() {
+        return Err(ApiError::bad_request(
+            "E-mail invalide : lettres sans accent et signes courants seulement",
+        ));
+    }
     let forme = email.split_once('@').is_some_and(|(nom, domaine)| {
         !nom.is_empty() && !domaine.is_empty() && !domaine.contains('@')
     });
@@ -573,7 +580,7 @@ pub async fn confirmer_activation(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Changement de mot de passe par son titulaire
+// Mot de passe et codes de secours, par leur titulaire
 // ---------------------------------------------------------------------------------------------
 
 fn session_fermee() -> ApiError {
@@ -595,8 +602,74 @@ async fn facteur_juste(
     }
 }
 
-/// Toutes les sessions tombent ; les jetons rendus sont les premiers de la suivante. Le second facteur se demande dès que
-/// le compte en a un ou que le cabinet l'exige.
+/// Le porteur prouve qu'il est le titulaire : mot de passe et second facteur, dès que le compte en a un ou que le cabinet
+/// l'exige. Rend la transaction où son compte est verrouillé ; `oublier_essais` après sa validation.
+async fn exiger_titulaire(
+    state: &AppState,
+    adresse: &Adresse,
+    claims: &AccessClaims,
+    mot_de_passe: &str,
+    facteur: Option<&Facteur>,
+) -> Result<(Transaction<'static, Postgres>, UtilisateurRow), ApiError> {
+    if !poste_utilisable(&state.pool, claims.poste_id, claims.sub).await? {
+        return Err(session_fermee());
+    }
+    let mut tx = state.pool.begin().await.map_err(erreur_base)?;
+    let lu = session_ouverte(&mut tx, claims.sub, Some(claims.emission()))
+        .await?
+        .ok_or_else(session_fermee)?;
+    valider(tx).await?;
+    // Un code de secours remplace un second facteur, il n'en tient pas lieu quand le compte n'en a jamais eu.
+    if lu.totp_secret_chiffre.is_none() && (lu.totp_obligatoire || facteur.is_some()) {
+        return Err(ApiError::bad_request("Second facteur non configuré"));
+    }
+    if lu.totp_secret_chiffre.is_some() && facteur.is_none() {
+        return Err(ApiError::bad_request("Second facteur requis"));
+    }
+    essais::compter_compte(state, lu.id).await?;
+    essais::compter_adresse(state, adresse).await?;
+    let juste = password::verify_password(mot_de_passe, &lu.password_hash);
+
+    let mut tx = state.pool.begin().await.map_err(erreur_base)?;
+    let user = session_ouverte(&mut tx, claims.sub, Some(claims.emission()))
+        .await?
+        .filter(|u| u.password_hash == lu.password_hash)
+        .ok_or_else(session_fermee)?;
+    if !juste || !facteur_juste(state, &mut tx, &user, facteur).await? {
+        // 403 : le compte est celui du jeton ; seule l'opération est refusée, la session continue.
+        return Err(ApiError::forbidden("Mot de passe ou code incorrect"));
+    }
+    Ok((tx, user))
+}
+
+async fn oublier_essais(
+    state: &AppState,
+    adresse: &Adresse,
+    utilisateur_id: Uuid,
+) -> Result<(), ApiError> {
+    essais::oublier_compte(state, utilisateur_id).await?;
+    essais::oublier_adresse(state, adresse).await
+}
+
+/// Un code de secours vaut second facteur au changement de mot de passe : en obtenir demande donc le mot de passe et un
+/// code TOTP, jamais un autre code de secours.
+pub async fn regenerer_codes_secours(
+    state: &AppState,
+    adresse: &Adresse,
+    claims: &AccessClaims,
+    mot_de_passe: &str,
+    code_totp: String,
+) -> Result<Vec<String>, ApiError> {
+    let facteur = Facteur::Totp(code_totp);
+    let (mut tx, user) =
+        exiger_titulaire(state, adresse, claims, mot_de_passe, Some(&facteur)).await?;
+    let codes = secours::remplacer(&mut tx, user.id, &state.totp_cipher_key).await?;
+    valider(tx).await?;
+    oublier_essais(state, adresse, user.id).await?;
+    Ok(codes)
+}
+
+/// Toutes les sessions tombent ; les jetons rendus sont les premiers de la suivante.
 pub async fn changer_mot_de_passe(
     state: &AppState,
     adresse: &Adresse,
@@ -606,31 +679,8 @@ pub async fn changer_mot_de_passe(
     facteur: Option<&Facteur>,
 ) -> Result<TotpResult, ApiError> {
     exiger_mot_de_passe(nouveau)?;
-    if !poste_utilisable(&state.pool, claims.poste_id, claims.sub).await? {
-        return Err(session_fermee());
-    }
-    let mut tx = state.pool.begin().await.map_err(erreur_base)?;
-    let lu = session_ouverte(&mut tx, claims.sub, Some(claims.emission()))
-        .await?
-        .ok_or_else(session_fermee)?;
-    valider(tx).await?;
-    if facteur.is_none() && (lu.totp_obligatoire || lu.totp_secret_chiffre.is_some()) {
-        return Err(ApiError::bad_request("Second facteur requis"));
-    }
-    essais::compter_compte(state, lu.id).await?;
-    essais::compter_adresse(state, adresse).await?;
+    let (mut tx, user) = exiger_titulaire(state, adresse, claims, ancien, facteur).await?;
     let hash = password::hash_password(nouveau).map_err(|_| ApiError::internal("mot de passe"))?;
-    let ancien_juste = password::verify_password(ancien, &lu.password_hash);
-
-    let mut tx = state.pool.begin().await.map_err(erreur_base)?;
-    let user = session_ouverte(&mut tx, claims.sub, Some(claims.emission()))
-        .await?
-        .filter(|u| u.password_hash == lu.password_hash)
-        .ok_or_else(session_fermee)?;
-    if !ancien_juste || !facteur_juste(state, &mut tx, &user, facteur).await? {
-        // 403 : le compte est celui du jeton ; seul le changement est refusé, la session continue.
-        return Err(ApiError::forbidden("Mot de passe ou code incorrect"));
-    }
     let emis_le = sqlx::query_scalar::<_, OffsetDateTime>(
         "UPDATE utilisateurs SET password_hash = $2, sessions_valides_depuis = clock_timestamp() WHERE id = $1 \
          RETURNING sessions_valides_depuis",
@@ -649,7 +699,6 @@ pub async fn changer_mot_de_passe(
     let jetons = emettre_jetons(state, &mut tx, &porteur).await?;
     journaliser(&mut tx, claims, user.id, "mot_de_passe").await?;
     valider(tx).await?;
-    essais::oublier_compte(state, user.id).await?;
-    essais::oublier_adresse(state, adresse).await?;
+    oublier_essais(state, adresse, user.id).await?;
     Ok(jetons)
 }

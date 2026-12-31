@@ -7,6 +7,7 @@ import { marquerFait } from "@/agenda/ecrireAgenda";
 import { useAgenda } from "@/agenda/useAgenda";
 import { AnneauJours } from "@/coque/AnneauJours";
 import { LectureEnEchec } from "@/coque/LectureEnEchec";
+import { MentionPerimee } from "@/delais/MentionPerimee";
 import { LignesFantomes } from "@/coque/LignesFantomes";
 import { Feuille } from "@/coque/Feuille";
 import { ChoixDossier } from "@/dossiers/ChoixDossier";
@@ -145,6 +146,7 @@ function Section({
                     {fr(ligne.extrait)}
                   </p>
                 ) : null}
+                {ligne.calcul ? <MentionPerimee ligne={ligne.calcul} /> : null}
               </CorpsLigne>
               {ligne.jours !== undefined ? (
                 <span className="shrink-0 whitespace-nowrap text-right font-bold" data-testid="journee-dans">

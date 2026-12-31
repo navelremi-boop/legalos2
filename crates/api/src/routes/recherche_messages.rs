@@ -26,6 +26,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
+use crate::droits::dossier_ouvert;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -194,7 +195,7 @@ pub async fn rechercher_messages(
     // Les candidats (plein texte, boîtes lisibles) sont réduits à leur identifiant et leur date, et
     // triés une fois ; le droit de lire chaque message (dossier restreint) n'est vérifié que sur
     // les lignes qui sortent, dans l'ordre, jusqu'à la limite ; le texte n'est lu que pour la page.
-    let mut lignes = sqlx::query_as::<_, LigneTrouvee>(
+    let mut lignes = sqlx::query_as::<_, LigneTrouvee>(concat!(
         r#"
         WITH comptes_lus AS (
             SELECT c.id
@@ -237,12 +238,14 @@ pub async fn rechercher_messages(
         SELECT m.id, m.compte_id, m.dossier_id, m.dossier_imap, m.objet, m.expediteur,
                m.destinataires_texte AS destinataires, m.extrait_texte AS extrait,
                to_char(p.date_tri AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS date,
-               m.lu, m.etat_classement
+               m.lu, CASE WHEN m.etat_classement = 'suggestion' AND NOT "#,
+        dossier_ouvert!("m.suggestion_dossier_id", "$1", "$2"),
+        r#" THEN 'a_classer' ELSE m.etat_classement END AS etat_classement
         FROM page p
         INNER JOIN messages m ON m.id = p.id
         ORDER BY p.date_tri DESC, m.id
-        "#,
-    )
+        "#
+    ))
     .bind(claims.cabinet_id)
     .bind(claims.sub)
     .bind(requete.compte_id)

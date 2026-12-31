@@ -149,48 +149,14 @@ function nouveauPoste(prefixe, port) {
   const poste = creerPosteEssai(session, { id: `${prefixe}${marque}`, port, instance: session.instanceUrl });
   poste.remettreAZero();
   ctx.postes.push(poste);
-  const { js, clic, taper, attendre, present, texteDe, sqlite } = poste;
+  const { js, clic, taper, attendre, present, texteDe, sqlite, saisirDate, choisirOption } = poste;
   const attribut = (selecteur, nom) => js(`document.querySelector(${JSON.stringify(selecteur)})?.getAttribute(${JSON.stringify(nom)}) ?? null`);
   const textes = async (selecteur) => (await js(`[...document.querySelectorAll(${JSON.stringify(selecteur)})].map((e) => e.innerText)`)).map(norme);
-  const champ = (id) => `[id="${id}"], [data-testid="${id}"]`;
-  const valeur = (id) => js(`document.querySelector(${JSON.stringify(champ(id))})?.value ?? null`);
-
-  /** Champ date ou heure, au clavier, depuis sa première partie. */
-  async function saisirDate(id, attendu) {
-    const essais = attendu.includes("-")
-      ? [attendu.split("-").reverse().join(""), `${attendu.slice(5, 7)}${attendu.slice(8)}${attendu.slice(0, 4)}`]
-      : [attendu.replace(":", ""), `${String(Number(attendu.slice(0, 2)) % 12 || 12).padStart(2, "0")}${attendu.slice(3)}${Number(attendu.slice(0, 2)) < 12 ? "A" : "P"}`];
-    for (const frappe of essais) {
-      await clic(champ(id));
-      for (let i = 0; i < 4; i += 1) await presser(poste.send, "ArrowLeft", 37);
-      for (const touche of frappe) {
-        await poste.send("Input.dispatchKeyEvent", { type: "keyDown", key: touche, text: touche });
-        await poste.send("Input.dispatchKeyEvent", { type: "keyUp", key: touche });
-      }
-      await sleep(150);
-      if ((await valeur(id)) === attendu) return;
-    }
-    session.fail(`champ ${id} : ${attendu} attendu, ${String(await valeur(id))} obtenu`);
-  }
-
-  async function choisirOption(id, attendu) {
-    const rang = await js(`[...(document.getElementById(${JSON.stringify(id)})?.options ?? [])].findIndex((o) => o.value === ${JSON.stringify(attendu)})`);
-    verifier(`liste ${id} : choix ${attendu} proposé`, rang >= 0);
-    await js(`document.getElementById(${JSON.stringify(id)}).scrollIntoView({ block: "center" })`);
-    await js(`document.getElementById(${JSON.stringify(id)}).focus()`);
-    await presser(poste.send, "Home", 36);
-    for (let i = 0; i < rang; i += 1) await presser(poste.send, "ArrowDown", 40);
-    verifier(`liste ${id} : ${attendu} choisi`, (await valeur(id)) === attendu, String(await valeur(id)));
-  }
-
   const ligne = async (id, colonnes = "*") => (await sqlite(`SELECT ${colonnes} FROM agenda_elements WHERE id = '${id}'`))[0] ?? null;
 
   Object.assign(poste, {
     attribut,
     textes,
-    valeur,
-    saisirDate,
-    choisirOption,
     ligne,
     async ouvrir(ecran) {
       await clic(`[data-testid=nav-${ecran}]`);
@@ -478,6 +444,15 @@ async function essaiA3(poste) {
 // A4. Échéance calculée : voir le calcul, péremption, recalcul, date changée à la main
 // ---------------------------------------------------------------------------------------------
 
+/** Paramètres d'un appel en métropole, tels que le poste les range. */
+const CALCUL_METROPOLE = [
+  ["augmentation_mois", 0],
+  ["type_delai_calcul", "appel-538"],
+  ["regime_distance_calcul", "oui"],
+  ["siege_calcul", "metropole"],
+  ["lieu_partie_calcul", "metropole"],
+];
+
 /** Calcule un délai depuis le dossier et l'inscrit : rend l'identifiant de l'échéance. */
 async function calculerDepuisLeDossier(poste, dossier, { type, lieu, origine }) {
   await poste.ouvrirDossier(dossier);
@@ -519,6 +494,8 @@ async function essaiA4(poste) {
   await poste.js(`window.__legalosRecette.decalerOrigineSansRecalcul(${JSON.stringify(id)}, ${JSON.stringify(dans(4))}).then(() => true)`);
   const attendue = echeance(dans(4), { mois: 1 });
   await poste.attendre("échéance périmée signalée", async () => (await poste.texteDe("[data-testid=echeance-perimee]")).includes(longue(attendue)), 10_000);
+  const mentions = async () => (await poste.js("[...document.querySelectorAll('[data-testid=mention-perimee]')].filter((e) => e.offsetParent !== null).length"));
+  verifier("date à vérifier dite hors de la fiche", (await mentions()) > 0);
   await poste.clic("[data-testid=echeance-recalculer]");
   await poste.saisirDate("echeance-origine", dans(6));
   await poste.clic("[data-testid=echeance-recalcul-valider]");
@@ -563,16 +540,20 @@ async function essaiA4(poste) {
   await modifier(nouvelle);
   await poste.attendre("la date du calcul efface la mention", async () => Number((await poste.ligne(id)).debut_manuel) === 0 && !(await poste.fiche()).includes("Date modifiée"), 10_000);
 
-  // Augmentation inconnue et introuvable : demandée, jamais devinée.
-  await forcer(id, `augmentation_mois = NULL, debut = '${instantParis(dans(3, nouvelle), "09:00")}'`);
-  await poste.attendre("ligne ancienne sur le poste", async () => (await poste.ligne(id)).augmentation_mois === null, 60_000);
-  await poste.ouvrirFiche(id, dans(3, nouvelle));
-  await poste.clic("[data-testid=echeance-recalculer]");
-  await poste.attendre("l'augmentation est demandée", () => poste.present("#echeance-augmentation"), 5_000);
-  await poste.choisirOption("echeance-augmentation", "1");
-  await poste.clic("[data-testid=echeance-recalcul-valider]");
-  await poste.attendre("recalcul avec un mois de plus", async () => parisDe((await poste.ligne(id)).debut).jour === echeance(dans(6), { mois: 1, moisDistance: 1 }), 10_000);
-  ok("A4 : date changée à la main confirmée et signalée ; augmentation inconnue demandée");
+  // Ligne d'avant l'enregistrement des paramètres : dite telle, ni recalcul, ni lieu supposé.
+  const ancienne = dans(3, nouvelle);
+  await forcer(id, `${CALCUL_METROPOLE.map(([champ]) => `${champ} = NULL`).join(", ")}, debut = '${instantParis(ancienne, "09:00")}'`);
+  await poste.attendre("ligne ancienne sur le poste", async () => (await poste.ligne(id)).siege_calcul === null, 60_000);
+  await poste.ouvrirFiche(id, ancienne);
+  await poste.attendre("paramètres absents : dit", async () => (await poste.texteDe("[data-testid=echeance-sans-parametres]")).startsWith("Paramètres du calcul non enregistrés"), 5_000);
+  verifier("pas de recalcul sans paramètres", !(await poste.present("[data-testid=echeance-recalculer]")));
+  await poste.clic("[data-testid=echeance-voir-calcul]");
+  const inconnu = await poste.texteDe("[data-testid=echeance-calcul]");
+  verifier("aucun lieu supposé", inconnu.includes("non enregistrée") && !/métropol/iu.test(inconnu), inconnu);
+  await modifier(dans(4, nouvelle));
+  await poste.attendre("confirmation demandée", () => poste.present("[data-testid=agenda-mod-confirmation]"), 5_000);
+  verifier("elle dit que rien ne permet de vérifier", (await poste.texteDe("[data-testid=agenda-mod-confirmation]")).includes("les paramètres n'ont pas été enregistrés"));
+  ok("A4 : date changée à la main confirmée et signalée ; paramètres absents dits, sans recalcul");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1861,10 +1842,11 @@ async function prendreCaptures(poste) {
   const succession = await creerDossier("Succession Moreau", "lilas");
   const bensaid = await creerDossier("SARL Bensaïd Bâtiment c/ SAS Logistique du Rhône", "bleu-classeur");
   const origine = dans(-24);
-  const calcul = { origine_calcul: origine, jours_calcul: 0, mois_calcul: 1, annees_calcul: 0, augmentation_mois: 0 };
+  const calcul = { origine_calcul: origine, jours_calcul: 0, mois_calcul: 1, annees_calcul: 0, ...Object.fromEntries(CALCUL_METROPOLE) };
   const prevue = calculerDelaiComplet({ origine, mois: 1, moisDistance: 0 }).echeance;
   const calculee = await creerElement(dossier, "echeance", "Conclusions d'appelant", prevue, calcul);
   const perimee = await creerElement(bensaid, "echeance", "Appel du jugement", dans(9, prevue), calcul);
+  const ancienne = await creerElement(bensaid, "echeance", "Appel incident", prevue, { origine_calcul: origine, mois_calcul: 1 });
   const depassee = await creerElement(succession, "echeance", "Projet d'acte de partage", dans(-4), { note: "Date convenue avec le notaire dans la lettre du 21 septembre 2026." });
   const mainForte = await creerElement(bensaid, "echeance", "Conclusions en réplique", jourOuvre(2), { note: "Calendrier de procédure du 8 septembre 2026." });
   const illisible = await creerElement(dossier, "rendez_vous", "Rendez-vous avec la banque", dans(5));
@@ -1886,11 +1868,11 @@ async function prendreCaptures(poste) {
   await capturer("agenda-semaine");
   await poste.clic("[data-testid=agenda-vue-echeances]");
   await capturer("agenda-echeances");
-  for (const [nom, id] of [["fiche-calculee", calculee], ["fiche-perimee", perimee], ["fiche-depassee", depassee], ["fiche-saisie-a-la-main", mainForte]]) {
+  for (const [nom, id] of [["fiche-calculee", calculee], ["fiche-perimee", perimee], ["fiche-sans-parametres", ancienne], ["fiche-depassee", depassee], ["fiche-saisie-a-la-main", mainForte]]) {
     await poste.clic("[data-testid=agenda-vue-echeances]");
     await poste.clic(`[data-testid=agenda-echeance][data-id="${id}"]`);
     await poste.ficheOuverte(id);
-    if (nom === "fiche-calculee") await poste.clic("[data-testid=echeance-voir-calcul]");
+    if (nom === "fiche-calculee" || nom === "fiche-sans-parametres") await poste.clic("[data-testid=echeance-voir-calcul]");
     if (nom === "fiche-perimee") await poste.clic("[data-testid=echeance-recalculer]");
     await capturer(nom);
   }

@@ -14,6 +14,15 @@ const DOSSIERS_GALERIE: Record<string, NonNullable<LigneJournee["dossier"]>> = {
   lilas: { nom: "SCI des Lilas", chemise: "vert-amande", reference: "2026-038" },
 };
 
+/** Paramètres d'un délai fictif en métropole. */
+export const CALCUL_METROPOLE = {
+  augmentation_mois: 0,
+  type_delai_calcul: "libre",
+  regime_distance_calcul: "oui",
+  siege_calcul: "metropole",
+  lieu_partie_calcul: "metropole",
+} as const;
+
 /** Élément d'agenda fictif, tel que la base locale le rendrait. */
 export function elementFictif(
   element: Pick<LigneAgenda, "id" | "dossier_id" | "type_element" | "titre" | "debut"> & Partial<LigneAgenda>,
@@ -26,6 +35,15 @@ export function elementFictif(
     mois_calcul: null,
     annees_calcul: null,
     augmentation_mois: null,
+    type_delai_calcul: null,
+    regime_distance_calcul: null,
+    siege_calcul: null,
+    departement_siege_calcul: null,
+    lieu_partie_calcul: null,
+    departement_partie_calcul: null,
+    role_partie_calcul: null,
+    date_expedition_calcul: null,
+    date_remise_calcul: null,
     debut_manuel: 0,
     fait_le: null,
     cree_le: null,
@@ -43,7 +61,7 @@ const DELAIS_GALERIE = assemblerAgenda(
       debut: `${decalerJour(JOUR_PAGE_GALERIE, 5)}T09:00`,
       origine_calcul: "2026-10-02",
       mois_calcul: 1,
-      augmentation_mois: 0,
+      ...CALCUL_METROPOLE,
     }),
     elementFictif({
       id: "del-2",

@@ -55,6 +55,7 @@ import { Feuille } from "@/coque/Feuille";
 import { LectureEnEchec } from "@/coque/LectureEnEchec";
 import { PanneauLateral } from "@/coque/PanneauLateral";
 import { FormulaireDelai } from "@/delais/FormulaireDelai";
+import { MentionPerimee } from "@/delais/MentionPerimee";
 import { lireDossiersChoix } from "@/dossiers/lireDossiersChoix";
 import type { DossierChoix } from "@/dossiers/rechercheDossier";
 import { isChemiseId } from "@/lib/chemise";
@@ -493,6 +494,7 @@ export function EcranAgenda({
                 <span className="min-w-0">
                   {fr(ligne.titre)}
                   {jours < 0 ? <span className="texte-ecart block">{fr(libelleEcart(jours))}</span> : null}
+                  <MentionPerimee ligne={ligne} />
                 </span>
               </button>
             </li>

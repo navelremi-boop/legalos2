@@ -1,6 +1,7 @@
 import { libelleEcart, type Surveille } from "@/agenda/aSurveiller";
 import type { LigneAgenda } from "@/agenda/lireAgenda";
 import { AnneauJours } from "@/coque/AnneauJours";
+import { MentionPerimee } from "@/delais/MentionPerimee";
 import { formatDateActe } from "@/lib/format";
 import { fr } from "@/lib/fr";
 
@@ -37,6 +38,7 @@ export function VueEcheances({
                 {fr(ligne.titre)}
               </b>
               <span className="block text-graphite">{fr(nomDossier(ligne.dossier_id) ?? "")}</span>
+              <MentionPerimee ligne={ligne} />
             </span>
             <span className="shrink-0 text-right">
               <span className="block">{fr(formatDateActe(jour))}</span>

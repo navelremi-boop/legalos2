@@ -15,7 +15,7 @@ use crate::conflits::{
 use crate::droits::{dossier_visible, exiger_dossier_visible};
 use crate::error::ApiError;
 use crate::routes::cabinets::{annee_civile_paris, initiales_utilisateur, remise_depuis_sql};
-use crate::routes::membres_dossier;
+use crate::routes::membres_dossier::{self, Charge, GROUPES_PAR_PERSONNE};
 use crate::state::AppState;
 
 const CHEMISES: &[&str] = &[
@@ -139,6 +139,7 @@ pub struct PartieDetailResponse {
         (status = 200, description = "Dossier créé ou déjà présent", body = DossierResponse),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier restreint hors de vos droits", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Trop d'accès restreints différents pour l'auteur", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn creer_dossier(
@@ -188,9 +189,12 @@ pub async fn creer_dossier(
         }));
     }
 
-    if body.restreint {
+    let charge = if body.restreint {
         membres_dossier::verrouiller_droits(&mut tx, &claims).await?;
-    }
+        Some(Charge::lire(&mut tx, claims.cabinet_id, GROUPES_PAR_PERSONNE).await?)
+    } else {
+        None
+    };
     let cabinet = sqlx::query_as::<_, (String, String)>(
         r#"
         SELECT reference_modele, reference_remise_a_zero
@@ -291,8 +295,9 @@ pub async fn creer_dossier(
     .await
     .map_err(|_| ApiError::internal("création dossier"))?;
 
-    if body.restreint {
+    if let Some(charge) = charge {
         membres_dossier::ajouter(&mut tx, body.id, claims.sub).await?;
+        charge.verifier(&mut tx).await?;
     }
 
     let visibilite = if body.restreint {

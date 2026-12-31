@@ -133,6 +133,16 @@ impl Banc {
         .await
     }
 
+    /// Nouveaux codes de secours, par leur titulaire.
+    async fn codes_secours(&self, compte: &Compte, jeton: &str) -> Vec<Value> {
+        let uri = "/auth/codes-secours";
+        let (statut, r) = appel(&self.app, "POST", uri, jeton, preuve(compte)).await;
+        assert_eq!(statut, StatusCode::OK, "{r}");
+        let codes = r["codes"].as_array().expect("codes").clone();
+        assert_eq!(codes.len(), 10);
+        codes
+    }
+
     async fn renouveler(&self, jeton: &str) -> StatusCode {
         self.public("/auth/rafraichir", json!({ "refresh_token": jeton }))
             .await
@@ -297,6 +307,11 @@ async fn ouvrir(app: &Router, compte: &Compte) -> Session {
     .await;
     assert_eq!(statut, StatusCode::OK, "{r}");
     session_de(&r)
+}
+
+/// Ce que le titulaire donne pour régénérer ses codes de secours.
+fn preuve(compte: &Compte) -> Value {
+    json!({ "mot_de_passe": compte.mot_de_passe, "code_totp": code_totp(&compte.secret) })
 }
 
 fn session_de(reponse: &Value) -> Session {
@@ -678,6 +693,10 @@ async fn une_invitation_incomplete_ou_impossible_est_refusee() {
         ("email", json!("sans-arobase")),
         ("email", json!("deux mots@cabinet-fictif.example")),
         ("email", json!("@cabinet-fictif.example")),
+        ("email", json!("élise@cabinet-fictif.example")),
+        ("email", json!("elise@cabinet-privé.example")),
+        // Signe kelvin : sa minuscule est un « k » ordinaire.
+        ("email", json!("\u{212a}arl@cabinet-fictif.example")),
         ("role", json!("superviseur")),
         ("prenom", json!("  ")),
         ("nom", json!("")),
@@ -790,15 +809,7 @@ async fn un_code_de_secours_tient_lieu_de_second_facteur_une_seule_fois() {
     let banc = Banc::nouveau().await;
     let compte = banc.collaborateur().await;
     let session = ouvrir(&banc.app, &compte).await;
-    let (_, r) = appel(
-        &banc.app,
-        "POST",
-        "/auth/codes-secours",
-        &session.acces,
-        Value::Null,
-    )
-    .await;
-    let code = r["codes"][0].clone();
+    let code = banc.codes_secours(&compte, &session.acces).await[0].clone();
     let changer = |jeton: String, ancien: &str, nouveau: &str| {
         let corps = json!({ "ancien_mot_de_passe": ancien, "nouveau_mot_de_passe": nouveau, "code_secours": code });
         let app = banc.app.clone();
@@ -825,20 +836,94 @@ async fn un_code_de_secours_tient_lieu_de_second_facteur_une_seule_fois() {
     );
 }
 
+/// Sans cela, un accès volé donnerait le second facteur que le changement de mot de passe exige.
+#[tokio::test]
+async fn regenerer_les_codes_de_secours_exige_le_mot_de_passe_et_un_code_totp() {
+    let banc = Banc::nouveau().await;
+    let compte = banc.collaborateur().await;
+    let session = ouvrir(&banc.app, &compte).await;
+    let regenerer = |corps: Value| {
+        let (app, jeton) = (banc.app.clone(), session.acces.clone());
+        async move { appel(&app, "POST", "/auth/codes-secours", &jeton, corps).await }
+    };
+    let (statut, r) = regenerer(json!({})).await;
+    assert!(
+        statut.is_client_error() && r.get("codes").is_none(),
+        "le seul jeton d'accès ne suffit pas : {statut} {r}"
+    );
+    let codes = banc.codes_secours(&compte, &session.acces).await;
+    for (cle, valeur) in [
+        ("mot_de_passe", json!("mauvais mot de passe")),
+        ("code_totp", json!(code_faux(&compte.secret))),
+        ("code_totp", codes[0].clone()),
+    ] {
+        let mut corps = preuve(&compte);
+        corps[cle] = valeur;
+        let (statut, r) = regenerer(corps).await;
+        assert_eq!(statut, StatusCode::FORBIDDEN, "{cle} : {r}");
+    }
+    let changer = json!({ "ancien_mot_de_passe": compte.mot_de_passe, "nouveau_mot_de_passe": NOUVEAU, "code_secours": codes[0] });
+    let (statut, r) = appel(
+        &banc.app,
+        "POST",
+        "/auth/mot-de-passe",
+        &session.acces,
+        changer,
+    )
+    .await;
+    assert_eq!(
+        statut,
+        StatusCode::OK,
+        "les refus n'ont rien remplacé : {r}"
+    );
+}
+
+/// Le cabinet exige le second facteur, le compte n'en a pas : la connexion ne rend qu'un accès court, rien ne l'allonge.
+#[tokio::test]
+async fn un_compte_sans_secret_n_obtient_aucun_jeton_durable() {
+    let banc = Banc::nouveau().await;
+    let compte = banc.collaborateur().await;
+    banc.sql(
+        "UPDATE utilisateurs SET totp_secret_chiffre = NULL WHERE id = $1",
+        compte.id,
+    )
+    .await;
+    let (statut, r) = premiere_etape(&banc.app, &compte).await;
+    assert_eq!(statut, StatusCode::OK, "{r}");
+    assert!(r["refresh_token"].is_null(), "{r}");
+    let acces = r["access_token"].as_str().expect("accès court").to_owned();
+    let (statut, r) = appel(
+        &banc.app,
+        "POST",
+        "/auth/codes-secours",
+        &acces,
+        preuve(&compte),
+    )
+    .await;
+    assert!(
+        statut.is_client_error() && r.get("codes").is_none(),
+        "{statut} {r}"
+    );
+    // Des codes d'avant cette règle ne servent pas davantage.
+    let mut tx = banc.pool.begin().await.unwrap();
+    let codes = legalos_api::auth::secours::remplacer(&mut tx, compte.id, DEMO_CIPHER_KEY)
+        .await
+        .expect("codes");
+    tx.commit().await.unwrap();
+    let corps = json!({ "ancien_mot_de_passe": compte.mot_de_passe, "nouveau_mot_de_passe": NOUVEAU, "code_secours": codes[0] });
+    let (statut, r) = appel(&banc.app, "POST", "/auth/mot-de-passe", &acces, corps).await;
+    assert!(
+        statut.is_client_error() && r.get("refresh_token").is_none(),
+        "{statut} {r}"
+    );
+}
+
 #[tokio::test]
 async fn reinitialiser_coupe_tout_de_suite_et_rend_un_code() {
     let banc = Banc::nouveau().await;
     let mut compte = banc.collaborateur().await;
     let session = ouvrir(&banc.app, &compte).await;
-    let (_, r) = appel(
-        &banc.app,
-        "POST",
-        "/auth/codes-secours",
-        &session.acces,
-        Value::Null,
-    )
-    .await;
-    assert_eq!(r["codes"].as_array().unwrap().len(), 10);
+    banc.codes_secours(&compte, &session.acces).await;
     let (_, en_vol) = premiere_etape(&banc.app, &compte).await;
     let route = format!("/utilisateurs/{}/reinitialiser", compte.id);
     let (statut, r) = banc.par_admin("POST", &route, Value::Null).await;
@@ -889,7 +974,7 @@ async fn reinitialiser_coupe_tout_de_suite_et_rend_un_code() {
         "POST",
         "/auth/codes-secours",
         &session.acces,
-        Value::Null,
+        preuve(&compte),
     )
     .await;
     assert_eq!(statut, StatusCode::UNAUTHORIZED);
@@ -979,27 +1064,37 @@ async fn un_jeton_de_la_meme_seconde_tombe_s_il_precede_et_vit_s_il_suit() {
     }
     assert!(eprouve, "aucun jeton émis dans la seconde du changement");
 
-    let session = ouvrir(&banc.app, &compte).await;
-    let (statut, r) = appel(
-        &banc.app,
-        "POST",
-        "/auth/mot-de-passe",
-        &session.acces,
-        json!({
-            "ancien_mot_de_passe": DEMO_PASSWORD,
-            "nouveau_mot_de_passe": NOUVEAU,
-            "code_totp": code_totp(&compte.secret),
-        }),
-    )
-    .await;
-    assert_eq!(statut, StatusCode::OK, "{r}");
-    let apres = session_de(&r).renouvellement;
-    assert_eq!(
-        contenu(&apres)["iat"],
-        json!(banc.compter(seconde, compte.id).await),
-        "jeton émis dans la seconde du changement"
-    );
-    assert_eq!(banc.renouveler(&apres).await, StatusCode::OK);
+    // Le changement et son jeton peuvent tomber de part et d'autre d'une seconde : on recommence jusqu'à la même.
+    let mut session = ouvrir(&banc.app, &compte).await;
+    let mut mot_de_passe = compte.mot_de_passe.clone();
+    let mut eprouve = false;
+    for essai in 0..30 {
+        let nouveau = format!("{NOUVEAU} {essai}");
+        let corps = json!({
+            "ancien_mot_de_passe": mot_de_passe, "nouveau_mot_de_passe": nouveau, "code_totp": code_totp(&compte.secret)
+        });
+        let (statut, r) = appel(
+            &banc.app,
+            "POST",
+            "/auth/mot-de-passe",
+            &session.acces,
+            corps,
+        )
+        .await;
+        assert_eq!(statut, StatusCode::OK);
+        session = session_de(&r);
+        mot_de_passe = nouveau;
+        assert_eq!(
+            banc.renouveler(&session.renouvellement).await,
+            StatusCode::OK
+        );
+        if contenu(&session.renouvellement)["iat"] == json!(banc.compter(seconde, compte.id).await)
+        {
+            eprouve = true;
+            break;
+        }
+    }
+    assert!(eprouve, "aucun jeton émis dans la seconde du changement");
 }
 
 /// Jetons d'avant la migration : pas d'instant précis, `iat` seul.
@@ -1332,6 +1427,99 @@ async fn un_acces_anterieur_a_la_reinitialisation_n_administre_plus() {
         .await;
     assert_eq!(statut, StatusCode::OK);
     assert_eq!(inviter(vole).await, StatusCode::FORBIDDEN);
+}
+
+/// Ni pour changer les membres d'un dossier restreint ou d'une boîte partagée, que la session soit tombée par une
+/// réinitialisation ou par un nouveau mot de passe : l'effet survivrait au jeton.
+#[tokio::test]
+async fn un_acces_d_une_session_fermee_ne_change_plus_aucun_membre() {
+    let banc = Banc::nouveau().await;
+    let (complice, victime) = (banc.collaborateur().await, banc.collaborateur().await);
+    let second = compte_sql(&banc.pool, banc.cabinet, "administrateur").await;
+    let vole = ouvrir(&banc.app, &victime).await.acces;
+    let vole_admin = ouvrir(&banc.app, &second).await.acces;
+    let (ferme, a_rouvrir) = (
+        banc.dossier_restreint(&vole).await,
+        banc.dossier_restreint(&vole).await,
+    );
+    let mut ouvert = json!({
+        "id": Uuid::now_v7(), "idempotence_cle": "ouvert", "nom": "Affaire fictive", "chemise": "kraft",
+        "juridiction": "TJ fictif", "numero_rg": "26/00001", "restreint": false
+    });
+    let creer = |corps: Value| appel(&banc.app, "POST", "/dossiers", &vole, corps);
+    assert_eq!(creer(ouvert.clone()).await.0, StatusCode::OK);
+    let a_restreindre = ouvert["id"].as_str().unwrap().to_owned();
+    let boite = Uuid::now_v7();
+    let demande = json!({
+        "id": boite, "adresse": "partagee@cabinet-fictif.example", "hote": "127.0.0.1", "port": 1,
+        "utilisateur": "partagee", "mot_de_passe": "MotDePasseFictif", "membres": [victime.id]
+    });
+    let boites = "/messagerie/boites-partagees";
+    let (statut, r) = appel(&banc.app, "POST", boites, &vole, demande.clone()).await;
+    assert_eq!(statut, StatusCode::OK, "{r}");
+
+    let uri = format!("/utilisateurs/{}/reinitialiser", second.id);
+    let (statut, r) = banc.par_admin("POST", &uri, Value::Null).await;
+    assert_eq!(statut, StatusCode::OK, "{r}");
+    let changer = json!({
+        "ancien_mot_de_passe": victime.mot_de_passe, "nouveau_mot_de_passe": NOUVEAU, "code_totp": code_totp(&victime.secret)
+    });
+    let sienne = ouvrir(&banc.app, &victime).await.acces;
+    let (statut, _) = appel(&banc.app, "POST", "/auth/mot-de-passe", &sienne, changer).await;
+    assert_eq!(statut, StatusCode::OK);
+    ouvert["id"] = json!(Uuid::now_v7());
+    ouvert["idempotence_cle"] = json!("restreint");
+    ouvert["restreint"] = json!(true);
+    let mut autre_boite = demande;
+    autre_boite["id"] = json!(Uuid::now_v7());
+    let membres_boite = format!("{boites}/{boite}/membres");
+    let intrus = json!({ "membres": [complice.id] });
+    let mut passees = Vec::new();
+    for (jeton, methode, uri, corps) in [
+        (
+            &vole,
+            "PUT",
+            format!("/dossiers/{ferme}/membres/{}", complice.id),
+            Value::Null,
+        ),
+        (
+            &vole,
+            "DELETE",
+            format!("/dossiers/{ferme}/membres/{}", complice.id),
+            Value::Null,
+        ),
+        (
+            &vole,
+            "POST",
+            format!("/dossiers/{a_rouvrir}/rouvrir"),
+            Value::Null,
+        ),
+        (
+            &vole,
+            "POST",
+            format!("/dossiers/{a_restreindre}/restreindre"),
+            intrus.clone(),
+        ),
+        (&vole, "POST", "/dossiers".to_owned(), ouvert),
+        (&vole, "PUT", membres_boite.clone(), intrus.clone()),
+        (&vole_admin, "PUT", membres_boite, intrus),
+        (&vole, "POST", boites.to_owned(), autre_boite),
+    ] {
+        let (statut, r) = appel(&banc.app, methode, &uri, jeton, corps).await;
+        if statut != StatusCode::UNAUTHORIZED {
+            passees.push(format!("{methode} {uri} : {statut} {r}"));
+        }
+    }
+    assert!(passees.is_empty(), "passées :\n{}", passees.join("\n"));
+    assert_eq!(banc.membres(ferme).await, [victime.id]);
+    let membres: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT utilisateur_id FROM membres_boite_partagee WHERE compte_id = $1",
+    )
+    .bind(boite)
+    .fetch_all(&banc.pool)
+    .await
+    .unwrap();
+    assert_eq!(membres, [victime.id]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1669,6 +1857,67 @@ async fn desactiver_le_seul_membre_d_un_dossier_exige_un_successeur() {
         )
         .await;
     assert_eq!(operations, "desactivation");
+}
+
+/// Réinitialisé, puis désactivé et réactivé, un compte n'a plus de mot de passe : rien ne l'ouvre, il ne garde aucun
+/// dossier.
+#[tokio::test]
+async fn un_compte_que_rien_n_ouvre_n_est_pas_un_membre_actif() {
+    let banc = Banc::nouveau().await;
+    let (garant, absent) = (banc.collaborateur().await, banc.collaborateur().await);
+    let jeton = ouvrir(&banc.app, &garant).await.acces;
+    let dossier = banc.dossier_restreint(&jeton).await;
+    let membre = format!("/dossiers/{dossier}/membres/{}", absent.id);
+    let appeler = |methode: &'static str, uri: String| {
+        let (app, jeton) = (banc.app.clone(), jeton.clone());
+        async move { appel(&app, methode, &uri, &jeton, Value::Null).await }
+    };
+    assert_eq!(appeler("PUT", membre.clone()).await.0, StatusCode::OK);
+    for (verbe, etat) in [
+        ("reinitialiser", "reinitialisation"),
+        ("desactiver", "desactive"),
+        ("reactiver", "reinitialisation"),
+    ] {
+        let uri = format!("/utilisateurs/{}/{verbe}", absent.id);
+        let (statut, r) = banc.par_admin("POST", &uri, Value::Null).await;
+        assert_eq!(statut, StatusCode::OK, "{verbe} : {r}");
+        let (_, comptes) = banc.par_admin("GET", "/utilisateurs", Value::Null).await;
+        let vu = comptes
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == json!(absent.id))
+            .expect("compte");
+        assert_eq!(vu["etat"], etat, "{verbe}");
+        let (_, r) = appeler("GET", format!("/dossiers/{dossier}/membres")).await;
+        let vu = r["membres"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["utilisateur_id"] == json!(absent.id))
+            .expect("membre");
+        assert_eq!(vu["actif"], false, "{verbe}");
+    }
+    let soi = format!("/dossiers/{dossier}/membres/{}", garant.id);
+    assert_eq!(
+        appeler("DELETE", soi).await.0,
+        StatusCode::CONFLICT,
+        "dernier membre qui puisse se connecter"
+    );
+    let desactiver = format!("/utilisateurs/{}/desactiver", garant.id);
+    let (statut, r) = banc.par_admin("POST", &desactiver, Value::Null).await;
+    assert_eq!(
+        (statut, &r["code"]),
+        (StatusCode::CONFLICT, &json!("successeur_requis")),
+        "{r}"
+    );
+    let (statut, r) = banc
+        .par_admin("POST", &desactiver, json!({ "successeur_id": absent.id }))
+        .await;
+    assert_eq!(statut, StatusCode::BAD_REQUEST, "{r}");
+    let autre = banc.dossier_restreint(&jeton).await;
+    let uri = format!("/dossiers/{autre}/membres/{}", absent.id);
+    assert_eq!(appeler("PUT", uri).await.0, StatusCode::BAD_REQUEST);
 }
 
 /// Un compte fermé avant cette règle a pu laisser des dossiers sans personne : le désactiver de nouveau les transmet.

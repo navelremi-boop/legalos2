@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::auth::comptes::{self, CodeEmis};
+use crate::droits::role_de_session;
 use crate::error::ApiError;
 use crate::routes::identite::{lire_profil, net, Identite, ProfilMembreResponse};
 use crate::state::AppState;
@@ -75,48 +76,13 @@ impl From<CodeEmis> for CodeActivationResponse {
     }
 }
 
-/// Rôle d'un utilisateur du cabinet de l'appelant ; `None` si l'utilisateur n'existe pas dans ce cabinet.
-pub async fn role_de(
-    pool: &sqlx::PgPool,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-) -> Result<Option<String>, ApiError> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT role FROM utilisateurs WHERE id = $1 AND cabinet_id = $2 AND actif",
-    )
-    .bind(utilisateur_id)
-    .bind(cabinet_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| ApiError::internal("Lecture du rôle"))
-}
-
-/// Vrai si l'appelant est administrateur de son cabinet.
-pub async fn est_administrateur(
-    pool: &sqlx::PgPool,
-    cabinet_id: Uuid,
-    utilisateur_id: Uuid,
-) -> Result<bool, ApiError> {
-    Ok(role_de(pool, cabinet_id, utilisateur_id).await?.as_deref() == Some("administrateur"))
-}
-
 /// Action réservée aux administrateurs : 403 (la ressource est visible, l'action est interdite). Un accès émis avant la
 /// fin des sessions du compte (réinitialisation, nouveau mot de passe) n'administre plus, même s'il n'est pas échu.
 pub async fn exiger_administrateur(
     executeur: impl sqlx::PgExecutor<'_>,
     claims: &crate::auth::jwt::AccessClaims,
 ) -> Result<(), ApiError> {
-    let administrateur = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM utilisateurs WHERE id = $1 AND cabinet_id = $2 AND actif \
-         AND role = 'administrateur' AND (sessions_valides_depuis IS NULL OR sessions_valides_depuis <= $3))",
-    )
-    .bind(claims.sub)
-    .bind(claims.cabinet_id)
-    .bind(claims.emission())
-    .fetch_one(executeur)
-    .await
-    .map_err(|_| ApiError::internal("Lecture du rôle"))?;
-    if administrateur {
+    if role_de_session(executeur, claims).await?.as_deref() == Some("administrateur") {
         Ok(())
     } else {
         // 403 : la ressource (modèles, comptes du cabinet) est visible de tous les utilisateurs du cabinet ; seule l'action

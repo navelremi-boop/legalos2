@@ -18,6 +18,7 @@ use crate::conflits::{
 };
 use crate::droits::dossier_visible;
 use crate::error::ApiError;
+use crate::reglements::date_civile;
 use crate::routes::brouillons::double_option;
 use crate::state::AppState;
 
@@ -28,6 +29,15 @@ const TYPES: &[&str] = &["audience", "rendez_vous", TACHE, ECHEANCE];
 const DEBUT: &str = "Date de l'élément";
 const RAPPEL: &str = "Date du rappel";
 const FAIT: &str = "Date de réalisation";
+const ORIGINE: &str = "Point de départ";
+const EXPEDITION: &str = "Date d'expédition";
+const REMISE: &str = "Date de remise";
+
+/// Valeurs du moteur de délais (`apps/poste/src/delais/moteur.ts`).
+const REGIMES_DISTANCE: &[&str] = &["oui", "non", "regime-special"];
+const SIEGES: &[&str] = &["metropole", "collectivite-644"];
+const LIEUX_PARTIE: &[&str] = &["metropole", "outre-mer", "etranger"];
+const ROLES_PARTIE: &[&str] = &["expediteur", "destinataire"];
 
 /// Instant RFC 3339, décalage explicite (`Z` ou `±hh:mm`) et date réelle : la seule forme que tous les postes lisent
 /// pareil. Plus strict que `time`, qui admet un autre séparateur que `T`, un `z` minuscule et la seconde 60. Une année
@@ -63,6 +73,106 @@ fn texte_facultatif(valeur: Option<&str>) -> Option<&str> {
     valeur.map(str::trim).filter(|texte| !texte.is_empty())
 }
 
+fn jour_facultatif<'a>(quoi: &str, valeur: Option<&'a str>) -> Result<Option<&'a str>, ApiError> {
+    match texte_facultatif(valeur) {
+        Some(jour) if date_civile(jour).is_none() => Err(ApiError::bad_request(format!(
+            "{quoi} illisible : un jour qui existe est attendu"
+        ))),
+        jour => Ok(jour),
+    }
+}
+
+fn valider_augmentation(mois: Option<i32>) -> Result<(), ApiError> {
+    if mois.is_some_and(|mois| !(0..=2).contains(&mois)) {
+        return Err(ApiError::bad_request(
+            "Augmentation pour distance : aucune, un mois ou deux mois",
+        ));
+    }
+    Ok(())
+}
+
+/// Ce qui détermine l'échéance, avec le point de départ et la durée. Le poste en déduit l'augmentation pour distance ;
+/// l'instance ne refait pas ce calcul.
+#[derive(Debug, Default, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct ParametresCalcul {
+    /// Délai choisi dans la bibliothèque du poste (`appel-538`, `libre`…).
+    pub type_delai_calcul: Option<String>,
+    /// Augmentation pour distance de ce délai : `oui`, `non` ou `regime-special`.
+    pub regime_distance_calcul: Option<String>,
+    /// Siège de la juridiction : `metropole` ou `collectivite-644`.
+    pub siege_calcul: Option<String>,
+    pub departement_siege_calcul: Option<String>,
+    /// Lieu où demeure la partie : `metropole`, `outre-mer` ou `etranger`.
+    pub lieu_partie_calcul: Option<String>,
+    pub departement_partie_calcul: Option<String>,
+    /// Partie pour laquelle le délai est calculé : `expediteur` ou `destinataire` ; absent : une seule date.
+    pub role_partie_calcul: Option<String>,
+    /// Date `AAAA-MM-JJ`.
+    pub date_expedition_calcul: Option<String>,
+    /// Date `AAAA-MM-JJ`.
+    pub date_remise_calcul: Option<String>,
+}
+
+impl ParametresCalcul {
+    /// Textes nets et valeurs connues. Tous les paramètres qui font le calcul, ou aucun : jamais un calcul incomplet, que
+    /// le poste devrait compléter par une supposition.
+    fn valider(self, origine: Option<&str>, duree: [Option<i32>; 3]) -> Result<Self, ApiError> {
+        let net = |valeur: Option<String>| texte_facultatif(valeur.as_deref()).map(str::to_owned);
+        let connu = |valeur: &Option<String>, connus: &[&str]| {
+            valeur
+                .as_deref()
+                .map_or(true, |valeur| connus.contains(&valeur))
+        };
+        let p = Self {
+            type_delai_calcul: net(self.type_delai_calcul),
+            regime_distance_calcul: net(self.regime_distance_calcul),
+            siege_calcul: net(self.siege_calcul),
+            departement_siege_calcul: net(self.departement_siege_calcul),
+            lieu_partie_calcul: net(self.lieu_partie_calcul),
+            departement_partie_calcul: net(self.departement_partie_calcul),
+            role_partie_calcul: net(self.role_partie_calcul),
+            date_expedition_calcul: net(self.date_expedition_calcul),
+            date_remise_calcul: net(self.date_remise_calcul),
+        };
+        if !(connu(&p.regime_distance_calcul, REGIMES_DISTANCE)
+            && connu(&p.siege_calcul, SIEGES)
+            && connu(&p.lieu_partie_calcul, LIEUX_PARTIE)
+            && connu(&p.role_partie_calcul, ROLES_PARTIE))
+        {
+            return Err(ApiError::bad_request("Paramètre du calcul inconnu"));
+        }
+        jour_facultatif(EXPEDITION, p.date_expedition_calcul.as_deref())?;
+        jour_facultatif(REMISE, p.date_remise_calcul.as_deref())?;
+        let exiges = [
+            &p.type_delai_calcul,
+            &p.regime_distance_calcul,
+            &p.siege_calcul,
+            &p.lieu_partie_calcul,
+        ];
+        let complements = [
+            &p.departement_siege_calcul,
+            &p.departement_partie_calcul,
+            &p.role_partie_calcul,
+            &p.date_expedition_calcul,
+            &p.date_remise_calcul,
+        ];
+        if exiges.iter().chain(&complements).all(|v| v.is_none()) {
+            return Ok(p);
+        }
+        let [jours, mois, annees] = duree.map(Option::unwrap_or_default);
+        let duree_lisible = jours.min(mois).min(annees) >= 0 && jours.max(mois).max(annees) > 0;
+        if exiges.iter().any(|v| v.is_none())
+            || origine.and_then(date_civile).is_none()
+            || !duree_lisible
+        {
+            return Err(ApiError::bad_request(
+                "Paramètres du calcul incomplets : point de départ, durée, type de délai, siège de la juridiction et lieu de la partie sont attendus ensemble",
+            ));
+        }
+        Ok(p)
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreerAgendaRequest {
     pub id: Uuid,
@@ -82,6 +192,9 @@ pub struct CreerAgendaRequest {
     pub annees_calcul: Option<i32>,
     /// Mois ajoutés au calcul pour la distance (0, 1 ou 2) ; absent : inconnu.
     pub augmentation_mois: Option<i32>,
+    /// Absents : non enregistrés. Aucune valeur par défaut.
+    #[serde(flatten)]
+    pub parametres: ParametresCalcul,
     /// Instant RFC 3339 avec décalage ; vide : pas fait.
     pub fait_le: Option<String>,
     /// Date d'une échéance calculée changée à la main ; absent : non.
@@ -99,6 +212,9 @@ pub struct AgendaResponse {
     pub rappel_le: Option<String>,
     pub fait_le: Option<String>,
     pub augmentation_mois: Option<i32>,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub parametres: ParametresCalcul,
     pub debut_manuel: bool,
     pub revision: i64,
 }
@@ -127,6 +243,16 @@ pub struct PatchAgendaRequest {
     #[schema(value_type = Option<String>)]
     pub rappel_le: Option<Option<String>>,
     pub origine_calcul: Option<String>,
+    /// Mois ajoutés au calcul pour la distance (0, 1 ou 2).
+    pub augmentation_mois: Option<i32>,
+    /// Date `AAAA-MM-JJ` ; `null` ou vide l'enlève.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub date_expedition_calcul: Option<Option<String>>,
+    /// Date `AAAA-MM-JJ` ; `null` ou vide l'enlève.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub date_remise_calcul: Option<Option<String>>,
     /// Instant RFC 3339 avec décalage ; `null` ou vide remet l'élément à faire.
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
@@ -143,6 +269,9 @@ struct ElementCourant {
     debut: String,
     rappel_le: Option<String>,
     origine_calcul: Option<String>,
+    augmentation_mois: Option<i32>,
+    date_expedition_calcul: Option<String>,
+    date_remise_calcul: Option<String>,
     fait_le: Option<String>,
     debut_manuel: bool,
     revision: i64,
@@ -187,7 +316,7 @@ pub struct RetraitAgendaResponse {
     request_body = CreerAgendaRequest,
     responses(
         (status = 200, description = "Élément d'agenda créé ou déjà présent", body = AgendaResponse),
-        (status = 400, description = "Requête invalide (clé d'idempotence, type, titre, instant ou augmentation)", body = crate::error::ApiErrorBody),
+        (status = 400, description = "Requête invalide (clé d'idempotence, type, titre, instant, augmentation ou paramètres du calcul)", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable ou hors de vos droits", body = crate::error::ApiErrorBody),
     )
@@ -211,14 +340,11 @@ pub async fn creer_element(
     let debut = instant(DEBUT, &body.debut)?;
     let rappel = instant_facultatif(RAPPEL, body.rappel_le.as_deref())?;
     let fait = instant_facultatif(FAIT, body.fait_le.as_deref())?;
-    if body
-        .augmentation_mois
-        .is_some_and(|mois| !(0..=2).contains(&mois))
-    {
-        return Err(ApiError::bad_request(
-            "Augmentation pour distance : aucune, un mois ou deux mois",
-        ));
-    }
+    valider_augmentation(body.augmentation_mois)?;
+    let parametres = body.parametres.valider(
+        body.origine_calcul.as_deref(),
+        [body.jours_calcul, body.mois_calcul, body.annees_calcul],
+    )?;
     if !dossier_visible(&state.pool, claims.cabinet_id, claims.sub, dossier_id).await? {
         return Err(ApiError::not_found("Dossier introuvable"));
     }
@@ -240,10 +366,13 @@ pub async fn creer_element(
             id, cabinet_id, dossier_id, type_element, titre, debut, rappel_le,
             origine_calcul, jours_calcul, mois_calcul, annees_calcul,
             augmentation_mois, fait_le, debut_manuel, note,
+            type_delai_calcul, regime_distance_calcul, siege_calcul, departement_siege_calcul,
+            lieu_partie_calcul, departement_partie_calcul, role_partie_calcul,
+            date_expedition_calcul, date_remise_calcul,
             revision, visibilite, restreint
         )
         SELECT $1, $2, dossiers.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-               1, dossiers.visibilite, dossiers.restreint
+               $16, $17, $18, $19, $20, $21, $22, $23, $24, 1, dossiers.visibilite, dossiers.restreint
         FROM dossiers
         WHERE dossiers.id = $15 AND dossiers.cabinet_id = $2
         ON CONFLICT (id) DO NOTHING
@@ -264,6 +393,15 @@ pub async fn creer_element(
     .bind(body.debut_manuel.unwrap_or(false))
     .bind(texte_facultatif(body.note.as_deref()))
     .bind(dossier_id)
+    .bind(parametres.type_delai_calcul)
+    .bind(parametres.regime_distance_calcul)
+    .bind(parametres.siege_calcul)
+    .bind(parametres.departement_siege_calcul)
+    .bind(parametres.lieu_partie_calcul)
+    .bind(parametres.departement_partie_calcul)
+    .bind(parametres.role_partie_calcul)
+    .bind(parametres.date_expedition_calcul)
+    .bind(parametres.date_remise_calcul)
     .execute(
         tx.acquire()
             .await
@@ -287,7 +425,7 @@ pub async fn creer_element(
     request_body = PatchAgendaRequest,
     responses(
         (status = 200, description = "Élément d'agenda mis à jour", body = AgendaResponse),
-        (status = 400, description = "Requête invalide (clé d'idempotence, version de base, instant ou changement de type)", body = crate::error::ApiErrorBody),
+        (status = 400, description = "Requête invalide (clé d'idempotence, version de base, instant, augmentation, date de notification ou changement de type)", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Élément ou dossier introuvable, ou hors de vos droits", body = crate::error::ApiErrorBody),
     )
@@ -320,6 +458,17 @@ pub async fn patch_element(
         .note
         .as_ref()
         .map(|valeur| texte_facultatif(valeur.as_deref()));
+    valider_augmentation(body.augmentation_mois)?;
+    let expedition = body
+        .date_expedition_calcul
+        .as_ref()
+        .map(|valeur| jour_facultatif(EXPEDITION, valeur.as_deref()))
+        .transpose()?;
+    let remise = body
+        .date_remise_calcul
+        .as_ref()
+        .map(|valeur| jour_facultatif(REMISE, valeur.as_deref()))
+        .transpose()?;
     let mut tx = state
         .pool
         .begin()
@@ -335,6 +484,7 @@ pub async fn patch_element(
     let courant = sqlx::query_as::<_, ElementCourant>(
         r#"
         SELECT dossier_id, type_element, titre, note, debut, rappel_le, origine_calcul,
+               augmentation_mois, date_expedition_calcul, date_remise_calcul,
                fait_le, debut_manuel, revision
         FROM agenda_elements
         WHERE id = $1 AND cabinet_id = $2
@@ -419,11 +569,41 @@ pub async fn patch_element(
         &mut tx,
         &contexte,
         "origine_calcul",
-        body.origine_calcul.as_deref(),
+        jour_facultatif(ORIGINE, body.origine_calcul.as_deref())?,
         courant.origine_calcul.as_deref().unwrap_or(""),
         &mut revision,
     )
     .await?;
+    for (champ, nouvelle, actuelle) in [
+        (
+            "augmentation_mois",
+            body.augmentation_mois.map(|mois| mois.to_string()),
+            courant
+                .augmentation_mois
+                .map(|mois| mois.to_string())
+                .unwrap_or_default(),
+        ),
+        (
+            "date_expedition_calcul",
+            expedition.map(|jour| jour.unwrap_or_default().to_owned()),
+            courant.date_expedition_calcul.clone().unwrap_or_default(),
+        ),
+        (
+            "date_remise_calcul",
+            remise.map(|jour| jour.unwrap_or_default().to_owned()),
+            courant.date_remise_calcul.clone().unwrap_or_default(),
+        ),
+    ] {
+        appliquer_champ_texte(
+            &mut tx,
+            &contexte,
+            champ,
+            nouvelle.as_deref(),
+            &actuelle,
+            &mut revision,
+        )
+        .await?;
+    }
     appliquer_champ_texte(
         &mut tx,
         &contexte,
@@ -454,7 +634,8 @@ pub async fn patch_element(
             r#"
             UPDATE agenda_elements
             SET titre = $1, debut = $2, rappel_le = $3, origine_calcul = $4,
-                fait_le = $5, debut_manuel = $6, type_element = $7, note = $8, revision = $9
+                fait_le = $5, debut_manuel = $6, type_element = $7, note = $8, revision = $9,
+                augmentation_mois = $11, date_expedition_calcul = $12, date_remise_calcul = $13
             WHERE id = $10
             "#,
         )
@@ -472,6 +653,9 @@ pub async fn patch_element(
         .bind(note.unwrap_or(courant.note.as_deref()))
         .bind(revision)
         .bind(element_id)
+        .bind(body.augmentation_mois.or(courant.augmentation_mois))
+        .bind(expedition.unwrap_or(courant.date_expedition_calcul.as_deref()))
+        .bind(remise.unwrap_or(courant.date_remise_calcul.as_deref()))
         .execute(
             tx.acquire()
                 .await
@@ -584,7 +768,10 @@ async fn lire(
     let element = sqlx::query_as::<_, AgendaResponse>(
         r#"
         SELECT id, dossier_id, type_element, titre, note, debut, rappel_le,
-               fait_le, augmentation_mois, debut_manuel, revision
+               fait_le, augmentation_mois, debut_manuel, revision,
+               type_delai_calcul, regime_distance_calcul, siege_calcul, departement_siege_calcul,
+               lieu_partie_calcul, departement_partie_calcul, role_partie_calcul,
+               date_expedition_calcul, date_remise_calcul
         FROM agenda_elements
         WHERE id = $1 AND cabinet_id = $2
         "#,

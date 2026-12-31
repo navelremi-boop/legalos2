@@ -5,7 +5,8 @@ use crate::routes::actions_messages::{ActionMessageResponse, CreerActionRequest}
 use crate::routes::auth::{
     ActivationRequest, ActivationResponse, ChangerMotDePasseRequest, CodeSecoursRequest,
     CodesSecoursResponse, ConfirmerActivationRequest, ConfirmerActivationResponse,
-    ConnexionRequest, ConnexionResponse, TotpVerifyRequest, TotpVerifyResponse,
+    ConnexionRequest, ConnexionResponse, RegenererCodesSecoursRequest, TotpVerifyRequest,
+    TotpVerifyResponse,
 };
 use crate::routes::brouillons::{BrouillonResponse, EcrireBrouillonRequest, PieceBrouillon};
 use crate::routes::cabinets::{
@@ -184,6 +185,8 @@ use crate::routes::redaction::{
         crate::routes::contacts::creer_intervenant,
         crate::routes::qualites::creer_qualite,
         crate::routes::qualites::retirer_qualite,
+        crate::routes::types_diligence::creer_type_diligence,
+        crate::routes::types_diligence::patch_type_diligence,
         crate::routes::contacts::patch_contact,
         crate::routes::contacts::historique_contact,
         crate::routes::contacts::lier_dossiers,
@@ -238,6 +241,7 @@ use crate::routes::redaction::{
         TotpVerifyResponse,
         CodeSecoursRequest,
         CodesSecoursResponse,
+        RegenererCodesSecoursRequest,
         ActivationRequest,
         ActivationResponse,
         ConfirmerActivationRequest,
@@ -344,6 +348,10 @@ use crate::routes::redaction::{
         crate::oauth_mail::Renouvellement,
         // agenda, contacts, dossiers (J11)
         crate::routes::agenda::CreerAgendaRequest,
+        crate::routes::agenda::ParametresCalcul,
+        crate::routes::types_diligence::CreerTypeDiligenceRequest,
+        crate::routes::types_diligence::PatchTypeDiligenceRequest,
+        crate::routes::types_diligence::TypeDiligenceResponse,
         crate::routes::agenda::PatchAgendaRequest,
         crate::routes::agenda::RetirerAgendaRequest,
         crate::routes::agenda::AgendaResponse,

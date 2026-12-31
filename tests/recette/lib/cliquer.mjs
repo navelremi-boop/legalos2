@@ -28,6 +28,10 @@ async function evaluer(send, expression) {
 
 /** Exécutée dans la page : position du clic, ou raison de le refuser. */
 function situer(selecteur, texte, dans) {
+  // Avant son premier affichage, la page ignore l'appui et ne reçoit que le relâchement : personne ne clique sur rien.
+  if (performance.getEntriesByName("first-contentful-paint").length === 0 && performance.now() < 5_000) {
+    return { refus: "page pas encore affichée" };
+  }
   const norme = (brut) => (brut ?? "").replace(/[\s\u00a0\u202f]+/gu, " ").replace(/’/gu, "'").trim();
   const candidats = [...document.querySelectorAll(selecteur)].filter(
     (e) =>
@@ -70,6 +74,17 @@ function situer(selecteur, texte, dans) {
     if (vise.refus !== undefined) return vise;
   }
   window.__legalosClicRecu = false;
+  // Ce que la page a reçu, pour expliquer un clic perdu ; aucun nouvel essai n'est fait.
+  window.__legalosEvenements ??= (() => {
+    const recus = [];
+    for (const type of ["pointerdown", "pointerup", "pointercancel", "click", "blur", "visibilitychange"]) {
+      window.addEventListener(type, ({ target }) => {
+        recus.push(`${type} ${target?.id || target?.dataset?.testid || target?.nodeName || "fenêtre"}`);
+      }, { capture: true });
+    }
+    return recus;
+  })();
+  window.__legalosEvenements.length = 0;
   element.addEventListener("click", () => {
     window.__legalosClicRecu = true;
   }, { once: true, capture: true });
@@ -146,7 +161,8 @@ async function verifierRecu(send, { nom, page }) {
   }
   // Page rechargée par le clic : il a bien été reçu.
   if (lu !== undefined && (lu.page !== page || lu.recu)) return;
-  throw new Error(`clic non reçu par ${nom}`);
+  const recus = await evaluer(send, "[document.visibilityState, ...window.__legalosEvenements].join(', ')").catch(() => "page muette");
+  throw new Error(`clic non reçu par ${nom} (page : ${recus})`);
 }
 
 /** Clique dans un champ, remplace son contenu et y tape `valeur` au clavier. */

@@ -9,8 +9,8 @@ import {
   type RolePartie,
   type SiegeJuridiction,
 } from "@/delais/moteur";
-import { ecrireElementAgenda } from "@/agenda/ecrireAgenda";
-import { titreEcheance } from "@/delais/echeanceCalculee";
+import { ecrireElementAgenda, type CalculAInscrire } from "@/agenda/ecrireAgenda";
+import { LIBELLES_LIEU, LIBELLES_SIEGE, titreEcheance } from "@/delais/echeanceCalculee";
 import { formatDateLongue } from "@/lib/format";
 import { fr } from "@/lib/fr";
 
@@ -26,8 +26,8 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
   const [augmentation, setAugmentation] = useState("");
   const [erreur, setErreur] = useState("");
   const [inscrit, setInscrit] = useState("");
-  const [origineRetenue, setOrigineRetenue] = useState("");
-  const [dureeRetenue, setDureeRetenue] = useState({ jours: 0, mois: 0, annees: 0, augmentation: 0 });
+  /** Le calcul affiché, pas les champs : ils peuvent avoir changé depuis. */
+  const [calcul, setCalcul] = useState<CalculAInscrire>();
   const [typeId, setTypeId] = useState<TypeId>("libre");
   const [siege, setSiege] = useState<SiegeJuridiction>("metropole");
   const [lieu, setLieu] = useState<LieuPartie>("metropole");
@@ -84,9 +84,23 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
         },
       });
       setEcheance(resultat.echeance);
-      // Celle dont part le calcul (art. 647-1 : expédition ou remise), pour que le recalcul redonne la même date.
-      setOrigineRetenue(dateOrigineNotification(dates));
-      setDureeRetenue({ jours, mois, annees, augmentation: resultat.moisAugmentation });
+      setCalcul({
+        // Celle dont part le calcul (art. 647-1 : expédition ou remise), pour que le recalcul redonne la même date.
+        origine_calcul: dateOrigineNotification(dates),
+        jours_calcul: jours,
+        mois_calcul: mois,
+        annees_calcul: annees,
+        augmentation_mois: resultat.moisAugmentation,
+        type_delai_calcul: preset.id,
+        regime_distance_calcul: preset.augmentationDistance,
+        siege_calcul: siege,
+        departement_siege_calcul: departementSiege || null,
+        lieu_partie_calcul: lieu,
+        departement_partie_calcul: departement || null,
+        role_partie_calcul: rolePartie ?? null,
+        date_expedition_calcul: dateExpedition || null,
+        date_remise_calcul: dateRemise || null,
+      });
       if (resultat.moisAugmentation > 0) {
         setAugmentation(
           fr(`+ ${String(resultat.moisAugmentation)} mois (${resultat.sourceAugmentation})`),
@@ -143,8 +157,11 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
         }}
         data-testid="delai-siege"
       >
-        <option value="metropole">{fr("France métropolitaine")}</option>
-        <option value="collectivite-644">{fr("Collectivité (art. 644)")}</option>
+        {Object.entries(LIBELLES_SIEGE).map(([valeur, libelle]) => (
+          <option key={valeur} value={valeur}>
+            {fr(libelle)}
+          </option>
+        ))}
       </select>
       {siege === "collectivite-644" ? (
         <>
@@ -179,9 +196,11 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
         }}
         data-testid="delai-lieu"
       >
-        <option value="metropole">{fr("Métropole")}</option>
-        <option value="outre-mer">{fr("Outre-mer")}</option>
-        <option value="etranger">{fr("Étranger")}</option>
+        {Object.entries(LIBELLES_LIEU).map(([valeur, libelle]) => (
+          <option key={valeur} value={valeur}>
+            {fr(libelle)}
+          </option>
+        ))}
       </select>
       {lieu === "outre-mer" ? (
         <>
@@ -326,11 +345,7 @@ export function FormulaireDelai({ dossierId }: { dossierId?: string | null } = {
               typeElement: "echeance",
               titre: titreEcheance(echeance),
               debut: `${echeance}T09:00`,
-              origineCalcul: origineRetenue,
-              joursCalcul: dureeRetenue.jours,
-              moisCalcul: dureeRetenue.mois,
-              anneesCalcul: dureeRetenue.annees,
-              augmentationMois: dureeRetenue.augmentation,
+              calcul,
             })
               .then(() => {
                 setInscrit(echeance);

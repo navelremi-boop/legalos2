@@ -74,6 +74,8 @@ const HORS_DOSSIER: &[(&str, &str)] = &[
     ("POST", "/modeles-documents/{genre}/sceller"),
     ("POST", "/qualites"),
     ("POST", "/qualites/{qualite_id}/retrait"),
+    ("POST", "/types-diligence"),
+    ("PATCH", "/types-diligence/{type_id}"),
     // Annuaire, commun à tout le cabinet.
     ("PATCH", "/contact-chambres/{chambre_id}"),
     ("PATCH", "/contact-liens/{lien_id}"),
@@ -1717,7 +1719,7 @@ async fn les_listes_taisent_un_dossier_restreint_sans_requete_par_ligne() {
             "Nom confidentiel",
         ),
         ("/messagerie/messages".to_owned(), EXPEDITEUR),
-        ("/messagerie/messages".to_owned(), "suggestion"),
+        ("/messagerie/messages".to_owned(), "\"suggestion\""),
         (
             "/messagerie/recherche?q=correspondant".to_owned(),
             EXPEDITEUR,
@@ -1737,8 +1739,7 @@ async fn les_listes_taisent_un_dossier_restreint_sans_requete_par_ligne() {
         let (statut, vu) = appel(&banc.app, "GET", uri, &banc.ecarte.jeton, Value::Null).await;
         assert_eq!(statut, StatusCode::OK, "{uri} : {vu}");
         let vu = vu.to_string();
-        // L'état `suggestion` d'un message reste lisible ; le dossier suggéré, non.
-        if (*secret != "suggestion" && vu.contains(secret)) || vu.contains(&dossier) {
+        if vu.contains(secret) || vu.contains(&dossier) {
             fautes.push(format!("{uri} : {vu}"));
         }
     }
@@ -2378,4 +2379,311 @@ async fn un_compte_desactive_ne_restreint_aucun_dossier() {
     .await
     .unwrap();
     assert_eq!(restes, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Relecture du 31/12/2026 : journal des liens, limite des groupes d'accès, suggestion
+// ---------------------------------------------------------------------------------------------
+
+impl Banc {
+    /// Lignes du journal que tout le cabinet reçoit et qui nomment ce dossier.
+    async fn journal_public_nommant(&self, dossier: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM journal_modifications WHERE cabinet_id = $1 AND visibilite = 'public' \
+             AND (valeur_appliquee = $2::text OR valeur_remplacee = $2::text)",
+        )
+        .bind(self.cabinet)
+        .bind(dossier)
+        .fetch_one(&self.pool)
+        .await
+        .expect("journal")
+    }
+
+    /// Membres du groupe de la ligne du journal qui, depuis `source`, nomme `cible`. `None` : ligne publique.
+    async fn lecteurs_du_journal(&self, source: Uuid, cible: Uuid) -> Option<Vec<Uuid>> {
+        let (visibilite, membres): (String, Vec<Uuid>) = sqlx::query_as(
+            "SELECT j.visibilite, ARRAY(SELECT m.utilisateur_texte::uuid FROM groupe_acces_membres m \
+             WHERE m.groupe_id = j.groupe_acces ORDER BY 1) \
+             FROM journal_modifications j WHERE j.dossier_id = $1 AND j.valeur_appliquee = $2::text",
+        )
+        .bind(source)
+        .bind(cible)
+        .fetch_one(&self.pool)
+        .await
+        .expect("ligne du journal");
+        (visibilite == "restreint").then_some(membres)
+    }
+
+    async fn lier(&self, source: Uuid, cible: Uuid) {
+        self.creer(
+            &format!("/dossiers/{source}/liens"),
+            json!({ "lie_a_id": cible }),
+        )
+        .await;
+    }
+}
+
+/// Le journal d'un dossier ouvert descend chez tout le cabinet : il ne nomme jamais un dossier fermé.
+#[tokio::test]
+async fn le_journal_d_un_lien_suit_le_plus_ferme_des_deux_dossiers() {
+    let banc = Banc::nouveau().await;
+    let ouvrir = |restreint| dossier(&banc.app, &banc.membre.jeton, restreint);
+    let seul = vec![banc.membre.id];
+    let (vers_ferme, depuis_ferme) = (ouvrir(false).await, ouvrir(false).await);
+    banc.lier(vers_ferme, banc.restreint).await;
+    banc.lier(banc.restreint, depuis_ferme).await;
+    assert_eq!(
+        banc.lecteurs_du_journal(vers_ferme, banc.restreint).await,
+        Some(seul.clone()),
+        "dossier ouvert lié à un dossier fermé"
+    );
+    assert_eq!(
+        banc.lecteurs_du_journal(banc.restreint, depuis_ferme).await,
+        Some(seul.clone())
+    );
+
+    let (source, cible) = (ouvrir(false).await, ouvrir(false).await);
+    banc.lier(source, cible).await;
+    assert_eq!(banc.lecteurs_du_journal(source, cible).await, None);
+    let membres = json!({ "membres": [banc.ecarte.id] });
+    banc.par_membre(
+        "POST",
+        &format!("/dossiers/{cible}/restreindre"),
+        membres.clone(),
+    )
+    .await;
+    assert_eq!(
+        banc.lecteurs_du_journal(source, cible).await,
+        Some(tries(vec![banc.membre.id, banc.ecarte.id])),
+        "cible fermée après coup"
+    );
+    banc.par_membre(
+        "POST",
+        &format!("/dossiers/{source}/restreindre"),
+        json!({ "membres": [] }),
+    )
+    .await;
+    assert_eq!(
+        banc.lecteurs_du_journal(source, cible).await,
+        Some(seul),
+        "les deux fermés : leurs membres communs"
+    );
+    for dossier in [cible, source] {
+        banc.par_membre("POST", &format!("/dossiers/{dossier}/rouvrir"), Value::Null)
+            .await;
+    }
+    assert_eq!(banc.lecteurs_du_journal(source, cible).await, None);
+    assert_eq!(banc.journal_public_nommant(banc.restreint).await, 0);
+}
+
+#[tokio::test]
+async fn deplacer_une_diligence_ne_nomme_pas_le_dossier_ferme_a_tout_le_cabinet() {
+    let banc = Banc::nouveau().await;
+    let type_id = banc
+        .uuid("SELECT id FROM types_diligence WHERE cabinet_id = $1 AND code = 'forfait'")
+        .await;
+    for (depart, arrivee) in [
+        (banc.membre.dossier, banc.restreint),
+        (banc.restreint, banc.membre.dossier),
+    ] {
+        let id = banc
+            .creer("/diligences", diligence_fictive(depart, type_id))
+            .await;
+        banc.par_membre(
+            "POST",
+            &format!("/diligences/{id}/deplacer"),
+            json!({ "dossier_cible_id": arrivee, "base_revision": 1, "idempotence_cle": format!("deplacer-{id}") }),
+        )
+        .await;
+    }
+    assert_eq!(banc.journal_public_nommant(banc.restreint).await, 0);
+    assert_eq!(
+        banc.lecteurs_du_journal(banc.membre.dossier, banc.restreint)
+            .await,
+        Some(vec![banc.membre.id])
+    );
+
+    // Entre deux dossiers fermés : leurs membres communs, un groupe qu'aucun dossier ni lien ne tient.
+    let mut fermes = Vec::new();
+    for nom in ["du départ", "de l'arrivée"] {
+        let tiers = acteur(&banc.app, &banc.pool, banc.cabinet, nom).await.id;
+        let id = dossier(&banc.app, &banc.membre.jeton, false).await;
+        let membres = json!({ "membres": [banc.ecarte.id, tiers] });
+        banc.par_membre("POST", &format!("/dossiers/{id}/restreindre"), membres)
+            .await;
+        fermes.push(id);
+    }
+    let id = banc
+        .creer("/diligences", diligence_fictive(fermes[0], type_id))
+        .await;
+    banc.par_membre(
+        "POST",
+        &format!("/diligences/{id}/deplacer"),
+        json!({ "dossier_cible_id": fermes[1], "base_revision": 1, "idempotence_cle": format!("deplacer-{id}") }),
+    )
+    .await;
+    let communs = Some(tries(vec![banc.membre.id, banc.ecarte.id]));
+    let lecteurs = || banc.lecteurs_du_journal(fermes[0], fermes[1]);
+    assert_eq!(lecteurs().await, communs);
+    let ailleurs = format!("/dossiers/{}/membres/{}", banc.restreint, banc.ecarte.id);
+    for methode in ["PUT", "DELETE"] {
+        banc.par_membre(methode, &ailleurs, Value::Null).await;
+    }
+    assert_eq!(
+        lecteurs().await,
+        communs,
+        "les droits d'un autre dossier n'y changent rien"
+    );
+}
+
+/// Au-delà, le service de synchronisation refuserait tout au poste de la personne, retraits compris.
+#[tokio::test]
+async fn personne_n_entre_dans_plus_de_groupes_que_son_poste_n_en_synchronise() {
+    const LIMITE: i32 = 500;
+    let banc = Banc::nouveau().await;
+    let (membre, charge) = (&banc.membre, &banc.ecarte);
+    let [tiers, autre] = [
+        acteur(&banc.app, &banc.pool, banc.cabinet, "tiers").await,
+        acteur(&banc.app, &banc.pool, banc.cabinet, "autre").await,
+    ];
+    let (partage, ouvert) = (
+        dossier(&banc.app, &membre.jeton, true).await,
+        dossier(&banc.app, &membre.jeton, false).await,
+    );
+    for id in [charge.id, tiers.id] {
+        banc.par_membre(
+            "PUT",
+            &format!("/dossiers/{partage}/membres/{id}"),
+            Value::Null,
+        )
+        .await;
+    }
+    // Autant de groupes que la limite moins un, celui de `partage`, chacun tenu par un dossier.
+    sqlx::query(
+        "WITH groupes AS (INSERT INTO groupes_acces (id, cabinet_id, empreinte) \
+           SELECT gen_random_uuid(), $1, 'essai-' || n FROM generate_series(1, $3) AS n RETURNING id), \
+         membres AS (INSERT INTO groupe_acces_membres (groupe_id, utilisateur_texte) SELECT id, $2::text FROM groupes) \
+         INSERT INTO dossiers (id, cabinet_id, nom, chemise, juridiction, numero_rg, groupe_acces) \
+         SELECT gen_random_uuid(), $1, 'Autre affaire', 'kraft', 'TJ fictif', '26/00002', id FROM groupes",
+    )
+    .bind(banc.cabinet)
+    .bind(charge.id)
+    .bind(LIMITE - 1)
+    .execute(&banc.pool)
+    .await
+    .expect("groupes");
+
+    let ajout = format!("/dossiers/{}/membres/{}", banc.restreint, charge.id);
+    for (methode, uri, corps) in [
+        ("PUT", ajout, Value::Null),
+        (
+            "POST",
+            format!("/dossiers/{ouvert}/restreindre"),
+            json!({ "membres": [charge.id] }),
+        ),
+    ] {
+        let (statut, r) = banc.demander(membre, methode, &uri, corps).await;
+        assert_eq!(statut, StatusCode::CONFLICT, "{uri} : {r}");
+        assert!(
+            !r["message"]
+                .as_str()
+                .expect("phrase")
+                .contains(|c: char| c.is_ascii_digit()),
+            "le refus ne chiffre pas les accès de la personne : {r}"
+        );
+    }
+    assert_eq!(
+        banc.membres_vus(membre, banc.restreint).await,
+        Some(vec![membre.id])
+    );
+    assert_eq!(
+        banc.membres_vus(charge, ouvert).await,
+        Some(vec![]),
+        "resté ouvert"
+    );
+    let (statut, r) = banc
+        .demander(
+            membre,
+            "PUT",
+            &format!("/dossiers/{}/membres/{}", banc.restreint, tiers.id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(
+        statut,
+        StatusCode::OK,
+        "les autres membres ne sont pas gênés : {r}"
+    );
+
+    // Retirer quelqu'un reste possible, même s'il en résulte un groupe de plus pour ceux qui restent.
+    let second = dossier(&banc.app, &membre.jeton, false).await;
+    banc.par_membre(
+        "POST",
+        &format!("/dossiers/{second}/restreindre"),
+        json!({ "membres": [charge.id, tiers.id] }),
+    )
+    .await;
+    let retrait = format!("/dossiers/{second}/membres/{}", tiers.id);
+    let (statut, r) = banc.demander(membre, "DELETE", &retrait, Value::Null).await;
+    assert_eq!(statut, StatusCode::NO_CONTENT, "{r}");
+    // Un ajout qui ne lui donne pas de groupe de plus passe encore.
+    let echange = format!("/dossiers/{second}/membres/{}", autre.id);
+    let (statut, r) = banc.demander(membre, "PUT", &echange, Value::Null).await;
+    assert_eq!(statut, StatusCode::OK, "{r}");
+    // Lier deux dossiers fermés ouvre un groupe à leurs membres communs.
+    let (statut, r) = banc
+        .demander(
+            membre,
+            "POST",
+            &format!("/dossiers/{second}/liens"),
+            json!({ "id": Uuid::now_v7(), "lie_a_id": partage, "idempotence_cle": "lien" }),
+        )
+        .await;
+    assert_eq!(statut, StatusCode::CONFLICT, "{r}");
+}
+
+/// Hors du dossier suggéré, le message se lit comme s'il n'avait aucune suggestion.
+#[tokio::test]
+async fn un_message_suggere_dans_un_dossier_ferme_se_liste_a_classer() {
+    let banc = Banc::nouveau().await;
+    let lignes = Lignes::creer(&banc).await;
+    let suggere = lignes.message_suggere.to_string();
+    for (acteur, attendu) in [
+        (&banc.membre, ("suggestion", json!(banc.restreint))),
+        (&banc.ecarte, ("a_classer", Value::Null)),
+    ] {
+        let (_, vus) = banc
+            .demander(acteur, "GET", "/messagerie/messages", Value::Null)
+            .await;
+        let message = vus
+            .as_array()
+            .expect("messages")
+            .iter()
+            .find(|m| m["id"] == json!(suggere))
+            .expect("message de la boîte à classer");
+        assert_eq!(
+            (
+                &message["etat_classement"],
+                &message["suggestion_dossier_id"]
+            ),
+            (&json!(attendu.0), &attendu.1),
+            "{}",
+            acteur.nom
+        );
+        let (_, trouves) = banc
+            .demander(acteur, "GET", "/messagerie/recherche?q=greffe", Value::Null)
+            .await;
+        let trouve = trouves["resultats"]
+            .as_array()
+            .expect("résultats")
+            .iter()
+            .find(|m| m["id"] == json!(suggere))
+            .expect("message trouvé");
+        assert_eq!(
+            trouve["etat_classement"],
+            json!(attendu.0),
+            "recherche, {}",
+            acteur.nom
+        );
+    }
 }

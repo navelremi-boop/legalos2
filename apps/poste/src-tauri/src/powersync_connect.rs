@@ -603,12 +603,15 @@ fn ressource_connue(table: &str) -> Option<&'static Ressource> {
             "debut",
             "rappel_le",
             "origine_calcul",
+            "augmentation_mois",
+            "date_expedition_calcul",
+            "date_remise_calcul",
             "fait_le",
             "debut_manuel",
             "type_element",
             "note",
         ],
-        champs_entiers: &[],
+        champs_entiers: &["augmentation_mois"],
         champs_booleens: &["restreint", "debut_manuel"],
     };
     static PARTICIPATION_GROUPES: Ressource = Ressource {

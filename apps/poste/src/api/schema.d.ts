@@ -2292,6 +2292,38 @@ export interface paths {
         patch: operations["patch_temps"];
         trace?: never;
     };
+    "/types-diligence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["creer_type_diligence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/types-diligence/{type_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_type_diligence"];
+        trace?: never;
+    };
     "/utilisateurs": {
         parameters: {
             query?: never;
@@ -2452,7 +2484,7 @@ export interface components {
             /** @description Le même, pour un QR code. */
             uri_otpauth: string;
         };
-        AgendaResponse: {
+        AgendaResponse: components["schemas"]["ParametresCalcul"] & {
             /** Format: int32 */
             augmentation_mois?: number | null;
             debut: string;
@@ -2829,7 +2861,7 @@ export interface components {
              */
             idempotence_cle: string;
         };
-        CreerAgendaRequest: {
+        CreerAgendaRequest: components["schemas"]["ParametresCalcul"] & {
             /** Format: int32 */
             annees_calcul?: number | null;
             /**
@@ -3236,6 +3268,18 @@ export interface components {
             minutes: number;
             /** Format: int64 */
             taux_centimes_heure: number;
+        };
+        CreerTypeDiligenceRequest: {
+            /** @description `honoraires`, `frais` ou `debours`. */
+            categorie: string;
+            /** Format: uuid */
+            id: string;
+            idempotence_cle: string;
+            libelle: string;
+            /** Format: int64 */
+            prix_defaut_centimes: number;
+            /** @description `heure`, `forfait`, `page`, `envoi`, `km`, `unite` ou `acte`. */
+            unite: string;
         };
         DefinirMembres: {
             membres: string[];
@@ -3805,7 +3849,7 @@ export interface components {
             utilisateur_id: string;
         };
         MembreDossier: {
-            /** @description Faux : compte désactivé, qui ne peut plus ouvrir le dossier. */
+            /** @description Faux : compte désactivé ou en réinitialisation, qui ne peut pas ouvrir le dossier. */
             actif: boolean;
             email: string;
             nom?: string | null;
@@ -3996,6 +4040,28 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        /**
+         * @description Ce qui détermine l'échéance, avec le point de départ et la durée. Le poste en déduit l'augmentation pour distance ;
+         *     l'instance ne refait pas ce calcul.
+         */
+        ParametresCalcul: {
+            /** @description Date `AAAA-MM-JJ`. */
+            date_expedition_calcul?: string | null;
+            /** @description Date `AAAA-MM-JJ`. */
+            date_remise_calcul?: string | null;
+            departement_partie_calcul?: string | null;
+            departement_siege_calcul?: string | null;
+            /** @description Lieu où demeure la partie : `metropole`, `outre-mer` ou `etranger`. */
+            lieu_partie_calcul?: string | null;
+            /** @description Augmentation pour distance de ce délai : `oui`, `non` ou `regime-special`. */
+            regime_distance_calcul?: string | null;
+            /** @description Partie pour laquelle le délai est calculé : `expediteur` ou `destinataire` ; absent : une seule date. */
+            role_partie_calcul?: string | null;
+            /** @description Siège de la juridiction : `metropole` ou `collectivite-644`. */
+            siege_calcul?: string | null;
+            /** @description Délai choisi dans la bibliothèque du poste (`appel-538`, `libre`…). */
+            type_delai_calcul?: string | null;
+        };
         ParticipationResponse: {
             categorie_libelle: string;
             date_entree: string;
@@ -4032,8 +4098,17 @@ export interface components {
             nom: string;
         };
         PatchAgendaRequest: {
+            /**
+             * Format: int32
+             * @description Mois ajoutés au calcul pour la distance (0, 1 ou 2).
+             */
+            augmentation_mois?: number | null;
             /** Format: int64 */
             base_revision: number;
+            /** @description Date `AAAA-MM-JJ` ; `null` ou vide l'enlève. */
+            date_expedition_calcul?: string | null;
+            /** @description Date `AAAA-MM-JJ` ; `null` ou vide l'enlève. */
+            date_remise_calcul?: string | null;
             /** @description Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`). */
             debut?: string | null;
             debut_manuel?: boolean | null;
@@ -4254,6 +4329,23 @@ export interface components {
             /** Format: int64 */
             taux_centimes_heure?: number | null;
         };
+        PatchTypeDiligenceRequest: {
+            /** @description `false` archive le type, `true` le remet. */
+            actif?: boolean | null;
+            /** Format: int64 */
+            base_revision: number;
+            /** @description Refusée si le type a servi, même à une diligence supprimée. */
+            categorie?: string | null;
+            idempotence_cle: string;
+            libelle?: string | null;
+            /**
+             * Format: int64
+             * @description Proposé aux prochaines diligences ; celles qui existent gardent le leur.
+             */
+            prix_defaut_centimes?: number | null;
+            /** @description Refusée si le type a servi, même à une diligence supprimée. */
+            unite?: string | null;
+        };
         /**
          * Format: binary
          * @description Contenu binaire d'un PDF (PDF/A-3b Factur-X), pour la description du contrat.
@@ -4384,6 +4476,11 @@ export interface components {
             /** Format: int64 */
             prochain_numero: number;
             remise_a_zero: components["schemas"]["RemiseAZeroApi"];
+        };
+        RegenererCodesSecoursRequest: {
+            /** @description Code du second facteur ; un code de secours n'en donne pas d'autres. */
+            code_totp: string;
+            mot_de_passe: string;
         };
         /**
          * @description Réglages d'envoi donnés à la création d'un compte (nominatif ou partagé). Tout est facultatif :
@@ -4638,6 +4735,23 @@ export interface components {
             access_token: string;
             refresh_token: string;
         };
+        TypeDiligenceResponse: {
+            actif: boolean;
+            /** @description Instant UTC ; absent : actif, ou archivé à une date inconnue. */
+            archive_le?: string | null;
+            categorie: string;
+            code: string;
+            /** Format: uuid */
+            id: string;
+            libelle: string;
+            /** Format: int64 */
+            prix_defaut_centimes: number;
+            /** Format: int64 */
+            revision: number;
+            unite: string;
+            /** @description A porté au moins une diligence. */
+            utilise: boolean;
+        };
         ValiderDesignationRequest: {
             /** Format: int64 */
             base_revision: number;
@@ -4744,7 +4858,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgendaResponse"];
                 };
             };
-            /** @description Requête invalide (clé d'idempotence, version de base, instant ou changement de type) */
+            /** @description Requête invalide (clé d'idempotence, version de base, instant, augmentation, date de notification ou changement de type) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4941,7 +5055,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenererCodesSecoursRequest"];
+            };
+        };
         responses: {
             /** @description Nouveaux codes, affichés une seule fois */
             200: {
@@ -4952,8 +5070,35 @@ export interface operations {
                     "application/json": components["schemas"]["CodesSecoursResponse"];
                 };
             };
-            /** @description Non authentifié */
+            /** @description Le compte n'a pas de second facteur */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié, session fermée ou poste révoqué */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Mot de passe ou code faux, sans dire lequel */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Trop d'essais */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7104,7 +7249,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Diligence réservée ou facturée */
+            /** @description Diligence réservée ou facturée, ou trop d'accès restreints différents pour l'un des membres communs */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7454,6 +7599,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Trop d'accès restreints différents pour l'auteur */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     patch_dossier: {
@@ -7535,7 +7689,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgendaResponse"];
                 };
             };
-            /** @description Requête invalide (clé d'idempotence, type, titre, instant ou augmentation) */
+            /** @description Requête invalide (clé d'idempotence, type, titre, instant, augmentation ou paramètres du calcul) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7834,6 +7988,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Trop d'accès restreints différents pour l'un des membres communs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     lire_membres: {
@@ -7927,7 +8090,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Dossier ouvert à tout le cabinet */
+            /** @description Dossier ouvert à tout le cabinet, ou trop d'accès restreints différents pour l'un des membres */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7977,7 +8140,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Dernier membre actif, ou dossier ouvert à tout le cabinet */
+            /** @description Dernier membre actif, dossier ouvert à tout le cabinet, ou trop d'accès restreints différents pour l'un de ceux qui restent */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8075,7 +8238,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Dossier déjà restreint, avec d'autres membres */
+            /** @description Dossier déjà restreint, avec d'autres membres, ou trop d'accès restreints différents pour l'un des membres */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9286,6 +9449,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Non authentifié, compte ou session fermés */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Identifiant de compte déjà utilisé */
             409: {
                 headers: {
@@ -9315,6 +9487,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Membre"][];
+                };
+            };
+            /** @description Non authentifié, compte ou session fermés */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
             /** @description Boîte introuvable, ou dont l'utilisateur n'est pas membre */
@@ -9354,6 +9535,15 @@ export interface operations {
             };
             /** @description Liste vide ou membre inconnu du cabinet */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié, compte ou session fermés */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11853,6 +12043,138 @@ export interface operations {
             };
             /** @description Erreur interne */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    creer_type_diligence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreerTypeDiligenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Type créé, ou déjà présent (rejeu) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeDiligenceResponse"];
+                };
+            };
+            /** @description Libellé, catégorie, unité ou prix invalide */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Identifiant déjà pris par un autre type */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    patch_type_diligence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Type de diligence */
+                type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchTypeDiligenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Type modifié, archivé ou remis ; aucune diligence ni aucun brouillon ne change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeDiligenceResponse"];
+                };
+            };
+            /** @description Champ ou version de base invalide */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Réservé aux administrateurs du cabinet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Type introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unité ou catégorie d'un type utilisé, ou archivage du temps passé */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

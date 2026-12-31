@@ -1,6 +1,7 @@
 import { etatEcheances, libelleDate, libelleEcart, partEcoulee } from "@/agenda/aSurveiller";
 import type { LigneAgenda } from "@/agenda/lireAgenda";
 import { LectureEnEchec } from "@/coque/LectureEnEchec";
+import { MentionPerimee } from "@/delais/MentionPerimee";
 import { fr } from "@/lib/fr";
 import { aujourdhuiParis } from "@/lib/jourParis";
 
@@ -71,6 +72,7 @@ export function JaugeEcheance({ lignes, onReessayer }: JaugeEcheanceProps) {
         <b className="block text-[15px]">{fr(ligne.titre)}</b>
         <span className="block opacity-75">{fr(libelleDate(ligne, jour))}</span>
         {jours > 0 ? null : <b className="block">{fr(libelleEcart(jours))}</b>}
+        <MentionPerimee ligne={ligne} />
       </div>
     </div>
   );

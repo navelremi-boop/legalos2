@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
 import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
+import { requetesRestreintes } from "./lib/sync-config.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -34,12 +35,10 @@ function verifierSyncRules() {
   const yaml = readFileSync(join(root, "instance/powersync/sync-config.yaml"), "utf8");
   for (const flux of [
     "temps_publics",
-    "temps_restreints",
     "brouillons_publics",
-    "brouillons_restreints",
     "taux_cabinet",
     "taux_publics",
-    "taux_restreints",
+    "dossiers_restreints",
   ]) {
     if (!new RegExp(`^  ${flux}:`, "m").test(yaml)) fail(`sync-config : flux ${flux} absent`);
   }
@@ -58,8 +57,8 @@ function verifierSyncRules() {
     const suite = yaml.slice(debut + 1).search(/^  [a-z_]+:/m);
     return yaml.slice(debut, suite < 0 ? undefined : debut + 1 + suite);
   };
-  for (const flux of ["temps_restreints", "brouillons_restreints", "taux_restreints"]) {
-    const corps = bloc(flux);
+  for (const flux of ["temps_saisis", "brouillons_facture", "taux_horaires"]) {
+    const corps = requetesRestreintes(yaml).get(flux) ?? "";
     if (!/INNER JOIN groupe_acces_membres/i.test(corps) || !/utilisateur_texte = auth\.user_id\(\)/i.test(corps)) {
       fail(`sync-config : ${flux} doit joindre groupe_acces_membres sur auth.user_id() (S5)`);
     }

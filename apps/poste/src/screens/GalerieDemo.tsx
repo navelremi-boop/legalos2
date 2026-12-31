@@ -42,7 +42,7 @@ import { SaisieCode } from "@/onboarding/SaisieCode";
 import { QUALITES_LIVREES } from "@/contacts/intervenants";
 import type { ProfilMembre } from "@/identite/profilMembre";
 import { Reglages } from "@/screens/Reglages";
-import { elementFictif, JOURNEE_DEMO } from "@/screens/journeeDemo";
+import { CALCUL_METROPOLE, elementFictif, JOURNEE_DEMO } from "@/screens/journeeDemo";
 import { DEMO_CABINET_ID } from "@/sync/demoCabinet";
 import type { ChemiseId } from "@/lib/chemise";
 import { fr } from "@/lib/fr";
@@ -684,7 +684,7 @@ export function GalerieDemo() {
         debut: a(0, 16),
         origine_calcul: "2026-09-01",
         jours_calcul: 15,
-        augmentation_mois: 0,
+        ...CALCUL_METROPOLE,
       }),
       echeance("ag-4", "ferrand", "Conclusions en réplique", 5),
       echeance("ag-5", "martin", "Appel incident", 2),

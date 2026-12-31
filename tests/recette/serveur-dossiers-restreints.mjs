@@ -8,7 +8,7 @@
  * 2. Poste d'un collaborateur : l'ajout fait descendre le dossier et tout ce qu'il contient ; le retrait l'efface de la
  *    base locale, de ses fichiers, du cache des documents, de la recherche et de l'écran, le poste étant allumé, hors ligne
  *    puis éteint au moment du retrait. Une modification faite hors ligne avant le retrait est refusée et consignée, sans
- *    bloquer la file, jamais appliquée.
+ *    bloquer la file, jamais appliquée. Un document que l'instance ne connaît plus, dans un dossier encore ouvert, reste.
  * 3. Poste d'un membre resté : rien n'a disparu.
  *
  * Usage : node tests/recette/serveur-dossiers-restreints.mjs [--build] [--api]
@@ -130,6 +130,17 @@ async function eprouverSuccession(admin, successeur) {
 
 // ——— 2. Contenu du dossier ———
 
+async function deposer(jeton, dossier, nom, texte) {
+  const contenu = Buffer.from(texte);
+  const empreinte = createHash("sha256").update(contenu).digest("hex");
+  const document = randomUUID();
+  const depot = await exiger(jeton, "POST", "/documents", { id: document, dossier_id: dossier, nom, idempotence_cle: cle(document) });
+  const depose = await fetch(depot.url, { method: "PUT", body: contenu, headers: depot.entetes });
+  verifier(`dépôt de la pièce : ${String(depose.status)}`, depose.ok);
+  await exiger(jeton, "POST", `/documents/${document}/versions/1/sceller`, { empreinte, idempotence_cle: cle(`sceau-${document}`) });
+  return document;
+}
+
 /** Une ligne au moins par table qui suit les droits du dossier. Rend les identifiants utiles. */
 async function peupler(jeton, dossier, lie) {
   const poster = async (chemin, corps) => {
@@ -151,14 +162,10 @@ async function peupler(jeton, dossier, lie) {
   await poster(dans("instances"), { ordre: 1, degre: "premiere_instance", numero_rg: `${SECRET} rg` });
   await poster(dans("agenda"), { type_element: "tache", titre: `${SECRET} échéance`, debut: "2027-02-01T09:00:00Z" });
   await poster(dans("liens"), { lie_a_id: lie });
+  // Dans l'autre sens, le lien entre au journal du dossier ouvert.
+  await poster(`/dossiers/${lie}/liens`, { lie_a_id: dossier });
   await poster("/repertoires", { dossier_id: dossier, nom: `${SECRET} sous-chemise` });
-  const contenu = Buffer.from(`${SECRET} contenu de la pièce\n`);
-  const empreinte = createHash("sha256").update(contenu).digest("hex");
-  const document = randomUUID();
-  const depot = await exiger(jeton, "POST", "/documents", { id: document, dossier_id: dossier, nom: `${SECRET}.txt`, idempotence_cle: cle(document) });
-  const depose = await fetch(depot.url, { method: "PUT", body: contenu, headers: depot.entetes });
-  verifier(`dépôt de la pièce : ${String(depose.status)}`, depose.ok);
-  await exiger(jeton, "POST", `/documents/${document}/versions/1/sceller`, { empreinte, idempotence_cle: cle("sceau") });
+  const document = await deposer(jeton, dossier, `${SECRET}.txt`, `${SECRET} contenu de la pièce\n`);
   const intercalaire = await poster(dans("intercalaires"), { nom: `${SECRET} intercalaire` });
   await poster(`/intercalaires/${intercalaire}/elements`, { type_element: "piece", element_id: document });
   const temps = await poster("/temps", { dossier_id: dossier, minutes: 30, libelle: `${SECRET} temps`, taux_centimes_heure: 20_000 });
@@ -320,9 +327,9 @@ async function dansLePoste(poste, compte, instance, faire) {
 }
 
 /** Ouvre la pièce comme l'utilisateur ; le programme du système n'est pas lancé. Rend le fichier du cache. */
-async function mettreEnCache(send, document) {
+async function mettreEnCache(send, document, texte = SECRET) {
   const chemin = await hook(send, `ouvrirDocument(${JSON.stringify(document)})`);
-  verifier("la pièce est dans le cache", existsSync(chemin) && readFileSync(chemin, "utf8").includes(SECRET));
+  verifier("la pièce est dans le cache", existsSync(chemin) && readFileSync(chemin, "utf8").includes(texte));
   return chemin;
 }
 const cacheVide = (chemin) => () => Promise.resolve({ fait: !existsSync(chemin) });
@@ -356,7 +363,7 @@ async function posteAllume(send, jeu, { proprietaire, collab, transmis, ouvert }
   verifier("témoin : rien du dossier restreint avant l'ajout", (await efface(b, jeu)()).fait);
   verifier(
     "le mail à classer est là, sans le dossier suggéré",
-    (await sqliteLocal(b, `SELECT etat_classement || '|' || IFNULL(suggestion_dossier_id, 'tu') FROM messages WHERE id = '${jeu.suggere}'`)) === "suggestion|tu",
+    (await sqliteLocal(b, `SELECT etat_classement || '|' || IFNULL(suggestion_dossier_id, 'tu') FROM messages WHERE id = '${jeu.suggere}'`)) === "a_classer|tu",
   );
   verifier("rien du dossier fermé dans la base du non-membre", tablesContenant(b, jeu.dossier).length === 0);
 
@@ -392,6 +399,24 @@ async function posteAllume(send, jeu, { proprietaire, collab, transmis, ouvert }
   await exiger(proprietaire.jeton, "POST", `/dossiers/${ouvert}/rouvrir`);
   const ouverture = await attendre("dossier rouvert", () => present("1"));
   ok(`poste allumé : un dossier ouvert puis restreint s'efface en ${secondes(restriction)}, rouvert il revient en ${secondes(ouverture)}`);
+}
+
+/** L'instance est restaurée d'une sauvegarde d'avant le dépôt : elle a le dossier, plus le document. */
+async function instanceRestauree(send, { proprietaire, ouvert }) {
+  const b = POSTE_B.id;
+  const texte = `Note du jour ${marque}`;
+  const document = await deposer(proprietaire.jeton, ouvert, `Note ${marque}.txt`, texte);
+  const present = async (attendu) => ({ fait: (await sqliteLocal(b, `SELECT COUNT(*) FROM documents WHERE id = '${document}'`)) === attendu });
+  await attendre("descente de la note", () => present("1"));
+  const chemin = await mettreEnCache(send, document, texte);
+  // La base refuse cette suppression à l'API : une restauration ne passe pas par ses déclencheurs.
+  await sqlServeur(`SET session_replication_role = replica; DELETE FROM document_versions_en_cours WHERE document_id = '${document}'; DELETE FROM document_versions WHERE document_id = '${document}'; DELETE FROM documents WHERE id = '${document}'`);
+  await attendre("la note quitte la base", () => present("0"));
+  await attendreAnnonce(send, "Le serveur du cabinet ne connaît plus");
+  await sleep(5_000);
+  verifier("le fichier reste sur le poste", existsSync(chemin) && readFileSync(chemin, "utf8") === texte);
+  verifier("une seule consignation", (await sqliteLocal(b, `SELECT group_concat(operation) FROM refus_sync WHERE enregistrement_id = '${document}'`)) === "INCONNU");
+  ok("poste allumé : un document que l'instance ne connaît plus, dans un dossier encore ouvert, reste sur le poste, et c'est dit");
 }
 
 async function posteHorsLigne(send, jeu, relais, { proprietaire, collab, ouvert }) {
@@ -451,6 +476,7 @@ async function eprouverPostes(jeu, contexte) {
     let chemin = "";
     await dansLePoste(POSTE_B, ecartes, relais.url, async (send) => {
       await posteAllume(send, jeu, contexte);
+      await instanceRestauree(send, contexte);
       await posteHorsLigne(send, jeu, relais, contexte);
       await exiger(proprietaire.jeton, "PUT", `/dossiers/${jeu.dossier}/membres/${collab.id}`);
       await attendre("descente du dossier", descendu(b, jeu));
@@ -512,6 +538,11 @@ try {
   console.error(`${ETIQUETTE}: ${err instanceof Error ? err.message : String(err)}`);
   code = 1;
 } finally {
+  // Dépôts posés sans passer par la file : `serveur-plateforme` les prendrait pour des dépôts oubliés.
+  await sqlServeur("DELETE FROM envois_plateforme WHERE cle_idempotence LIKE 'restreints-%-depot' AND identifiant_pa LIKE 'Zq%confidentiel'").catch(() => {
+    code = 1;
+    console.error(`${ETIQUETTE}: dépôts d'essai restés`);
+  });
   const poses = courriers.map((id) => `'${id}'`).join(",");
   if (poses !== "") {
     await sqlServeur(`DELETE FROM contenus_messages WHERE message_id_ref IN (${poses}); DELETE FROM messages WHERE id IN (${poses});`).catch(() => {

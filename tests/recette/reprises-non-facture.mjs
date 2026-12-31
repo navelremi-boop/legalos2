@@ -110,7 +110,7 @@ async function creerDonnees() {
   const types = Object.fromEntries(
     ["temps_passe", "copies"].map((code) => [
       code,
-      sqlDemo(`SELECT id FROM types_diligence WHERE code = '${code}' AND actif LIMIT 1`),
+      sqlDemo(`SELECT id FROM types_diligence WHERE code = '${code}' AND actif AND cabinet_id = (SELECT cabinet_id FROM utilisateurs WHERE email = '${demoEmail}')`),
     ]),
   );
   for (const cle of ["a", "b", "c", "d"]) {

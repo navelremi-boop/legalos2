@@ -57,6 +57,18 @@ impl BaseLue {
         u64::try_from(lignes).map_err(|err| err.to_string())
     }
 
+    /// Dossier d'un document de la base ; `None` s'il n'y est pas ou ne se lit pas.
+    pub fn dossier(&self, document_id: &str) -> Option<String> {
+        self.0
+            .query_row(
+                "SELECT dossier_id FROM documents WHERE id = ?1",
+                [document_id],
+                |l| l.get(0),
+            )
+            .ok()
+            .flatten()
+    }
+
     pub fn scellement(&self, document_id: &str, empreinte: &str) -> Result<Scellement, String> {
         let (versions, numero): (i64, Option<i64>) = self
             .0

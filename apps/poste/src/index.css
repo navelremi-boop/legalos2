@@ -4352,6 +4352,15 @@
     display: contents;
   }
 
+  /* Encart étroit, étiquettes longues : la valeur passe dessous. */
+  .agenda-carte .fiche-infos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agenda-carte .fiche-infos > div {
+    display: block;
+  }
+
   .fiche-infos dt {
     color: var(--graphite);
   }
@@ -6825,6 +6834,13 @@
 
 @layer components {
   /* --- Échéances : urgence, lecture en échec, dates illisibles --- */
+  .mention-perimee {
+    display: block;
+    color: var(--echeance);
+    font-weight: 700;
+    font-size: var(--font-size-dense);
+  }
+
   .texte-ecart[data-urgent="true"],
   [data-urgent="true"] .texte-ecart {
     color: var(--echeance);

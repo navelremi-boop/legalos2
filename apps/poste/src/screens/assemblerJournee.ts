@@ -82,6 +82,7 @@ export function ligneDelai(
     titre: ligne.titre,
     meta: libelleDate(ligne, jour),
     calcule: Boolean(ligne.origine_calcul),
+    calcul: ligne,
     jours,
     urgent,
     jour,

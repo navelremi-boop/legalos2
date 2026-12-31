@@ -8,7 +8,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { ibanFr, sirenDepuis, tvaFr } from "./lib/essais-facturation.mjs";
 
 const demoApi = process.env.LEGALOS_DEMO_API ?? "http://127.0.0.1:8188/api";
@@ -363,7 +363,7 @@ async function assurerDiligencesFacturees() {
   );
   if (!/^[0-9a-f-]{36}$/i.test(dossierId)) fail(`dossier Tenue pour facturées : ${dossierId}`);
   const typeId = await sql(
-    `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif LIMIT 1`,
+    `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif AND cabinet_id = (SELECT cabinet_id FROM utilisateurs WHERE email = '${demoEmail}')`,
   );
   if (!/^[0-9a-f-]{36}$/i.test(typeId)) fail(`type temps_passe : ${typeId}`);
   const dilId = randomUUID();

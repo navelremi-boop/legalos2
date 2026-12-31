@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { requetesRestreintes } from "./lib/sync-config.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -98,9 +99,7 @@ function verifierReglesSync() {
     "dossiers_publics",
     "dossiers_restreints",
     "documents_publics",
-    "documents_restreints",
     "document_versions_publics",
-    "document_versions_restreints",
   ]) {
     if (!yaml.includes(`${flux}:`)) fail(`flux ${flux} absent de sync-config.yaml`);
   }
@@ -108,8 +107,10 @@ function verifierReglesSync() {
   if (!/\bFROM document_versions\b/i.test(yaml)) {
     fail("document_versions absents des Sync Streams");
   }
-  if (!/documents_restreints:[\s\S]*INNER JOIN groupe_acces_membres/i.test(yaml)) {
-    fail("documents_restreints : JOIN groupe_acces_membres requis (un bucket par groupe)");
+  for (const table of ["documents", "document_versions"]) {
+    if (!/INNER JOIN groupe_acces_membres/i.test(requetesRestreintes(yaml).get(table) ?? "")) {
+      fail(`dossiers_restreints : ${table} JOIN groupe_acces_membres requis (un bucket par groupe)`);
+    }
   }
   if (/JOIN\s+dossier_acces/i.test(yaml) || /JOIN\s+dossiers/i.test(yaml)) {
     fail("sync-config : jointure par dossier interdite");

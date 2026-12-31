@@ -124,7 +124,7 @@
             }
           },
           "400": {
-            "description": "Requête invalide (clé d'idempotence, version de base, instant ou changement de type)",
+            "description": "Requête invalide (clé d'idempotence, version de base, instant, augmentation, date de notification ou changement de type)",
             "content": {
               "application/json": {
                 "schema": {
@@ -363,6 +363,16 @@
           "auth"
         ],
         "operationId": "regenerer_codes_secours",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenererCodesSecoursRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Nouveaux codes, affichés une seule fois",
@@ -374,8 +384,38 @@
               }
             }
           },
+          "400": {
+            "description": "Le compte n'a pas de second facteur",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "401": {
-            "description": "Non authentifié",
+            "description": "Non authentifié, session fermée ou poste révoqué",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Mot de passe ou code faux, sans dire lequel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop d'essais",
             "content": {
               "application/json": {
                 "schema": {
@@ -3298,7 +3338,7 @@
             }
           },
           "409": {
-            "description": "Diligence réservée ou facturée",
+            "description": "Diligence réservée ou facturée, ou trop d'accès restreints différents pour l'un des membres communs",
             "content": {
               "application/json": {
                 "schema": {
@@ -3843,6 +3883,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Trop d'accès restreints différents pour l'auteur",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3969,7 +4019,7 @@
             }
           },
           "400": {
-            "description": "Requête invalide (clé d'idempotence, type, titre, instant ou augmentation)",
+            "description": "Requête invalide (clé d'idempotence, type, titre, instant, augmentation ou paramètres du calcul)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4399,6 +4449,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Trop d'accès restreints différents pour l'un des membres communs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4535,7 +4595,7 @@
             }
           },
           "409": {
-            "description": "Dossier ouvert à tout le cabinet",
+            "description": "Dossier ouvert à tout le cabinet, ou trop d'accès restreints différents pour l'un des membres",
             "content": {
               "application/json": {
                 "schema": {
@@ -4603,7 +4663,7 @@
             }
           },
           "409": {
-            "description": "Dernier membre actif, ou dossier ouvert à tout le cabinet",
+            "description": "Dernier membre actif, dossier ouvert à tout le cabinet, ou trop d'accès restreints différents pour l'un de ceux qui restent",
             "content": {
               "application/json": {
                 "schema": {
@@ -4746,7 +4806,7 @@
             }
           },
           "409": {
-            "description": "Dossier déjà restreint, avec d'autres membres",
+            "description": "Dossier déjà restreint, avec d'autres membres, ou trop d'accès restreints différents pour l'un des membres",
             "content": {
               "application/json": {
                 "schema": {
@@ -6380,6 +6440,16 @@
               }
             }
           },
+          "401": {
+            "description": "Non authentifié, compte ou session fermés",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Identifiant de compte déjà utilisé",
             "content": {
@@ -6426,6 +6496,16 @@
                   "items": {
                     "$ref": "#/components/schemas/Membre"
                   }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié, compte ou session fermés",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
                 }
               }
             }
@@ -6487,6 +6567,16 @@
           },
           "400": {
             "description": "Liste vide ou membre inconnu du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié, compte ou session fermés",
             "content": {
               "application/json": {
                 "schema": {
@@ -9964,6 +10054,178 @@
         ]
       }
     },
+    "/types-diligence": {
+      "post": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "creer_type_diligence",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreerTypeDiligenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Type créé, ou déjà présent (rejeu)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeDiligenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Libellé, catégorie, unité ou prix invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Identifiant déjà pris par un autre type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/types-diligence/{type_id}": {
+      "patch": {
+        "tags": [
+          "factures"
+        ],
+        "operationId": "patch_type_diligence",
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "description": "Type de diligence",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchTypeDiligenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Type modifié, archivé ou remis ; aucune diligence ni aucun brouillon ne change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeDiligenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Champ ou version de base invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Réservé aux administrateurs du cabinet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Type introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Unité ou catégorie d'un type utilisé, ou archivage du temps passé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/utilisateurs": {
       "get": {
         "tags": [
@@ -10640,67 +10902,74 @@
         }
       },
       "AgendaResponse": {
-        "type": "object",
-        "required": [
-          "id",
-          "dossier_id",
-          "type_element",
-          "titre",
-          "debut",
-          "debut_manuel",
-          "revision"
-        ],
-        "properties": {
-          "augmentation_mois": {
-            "type": [
-              "integer",
-              "null"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ParametresCalcul"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "dossier_id",
+              "type_element",
+              "titre",
+              "debut",
+              "debut_manuel",
+              "revision"
             ],
-            "format": "int32"
-          },
-          "debut": {
-            "type": "string"
-          },
-          "debut_manuel": {
-            "type": "boolean"
-          },
-          "dossier_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "fait_le": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "rappel_le": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "revision": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "titre": {
-            "type": "string"
-          },
-          "type_element": {
-            "type": "string"
+            "properties": {
+              "augmentation_mois": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "debut": {
+                "type": "string"
+              },
+              "debut_manuel": {
+                "type": "boolean"
+              },
+              "dossier_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "fait_le": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rappel_le": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "titre": {
+                "type": "string"
+              },
+              "type_element": {
+                "type": "string"
+              }
+            }
           }
-        }
+        ]
       },
       "ApiErrorBody": {
         "type": "object",
@@ -11934,97 +12203,105 @@
         }
       },
       "CreerAgendaRequest": {
-        "type": "object",
-        "required": [
-          "id",
-          "idempotence_cle",
-          "type_element",
-          "titre",
-          "debut"
-        ],
-        "properties": {
-          "annees_calcul": {
-            "type": [
-              "integer",
-              "null"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ParametresCalcul",
+            "description": "Absents : non enregistrés. Aucune valeur par défaut."
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "idempotence_cle",
+              "type_element",
+              "titre",
+              "debut"
             ],
-            "format": "int32"
-          },
-          "augmentation_mois": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Mois ajoutés au calcul pour la distance (0, 1 ou 2) ; absent : inconnu."
-          },
-          "debut": {
-            "type": "string",
-            "description": "Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`)."
-          },
-          "debut_manuel": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Date d'une échéance calculée changée à la main ; absent : non."
-          },
-          "fait_le": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Instant RFC 3339 avec décalage ; vide : pas fait."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "idempotence_cle": {
-            "type": "string"
-          },
-          "jours_calcul": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          },
-          "mois_calcul": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Vide : aucune note."
-          },
-          "origine_calcul": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "rappel_le": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Instant RFC 3339 avec décalage ; vide : aucun rappel."
-          },
-          "titre": {
-            "type": "string"
-          },
-          "type_element": {
-            "type": "string",
-            "description": "`audience`, `rendez_vous`, `tache` ou `echeance`."
+            "properties": {
+              "annees_calcul": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "augmentation_mois": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Mois ajoutés au calcul pour la distance (0, 1 ou 2) ; absent : inconnu."
+              },
+              "debut": {
+                "type": "string",
+                "description": "Instant RFC 3339 avec décalage (`Z` ou `±hh:mm`)."
+              },
+              "debut_manuel": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Date d'une échéance calculée changée à la main ; absent : non."
+              },
+              "fait_le": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Instant RFC 3339 avec décalage ; vide : pas fait."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "idempotence_cle": {
+                "type": "string"
+              },
+              "jours_calcul": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "mois_calcul": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Vide : aucune note."
+              },
+              "origine_calcul": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rappel_le": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Instant RFC 3339 avec décalage ; vide : aucun rappel."
+              },
+              "titre": {
+                "type": "string"
+              },
+              "type_element": {
+                "type": "string",
+                "description": "`audience`, `rendez_vous`, `tache` ou `echeance`."
+              }
+            }
           }
-        }
+        ]
       },
       "CreerBoitePartagee": {
         "allOf": [
@@ -13335,6 +13612,41 @@
           "taux_centimes_heure": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CreerTypeDiligenceRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "idempotence_cle",
+          "libelle",
+          "categorie",
+          "unite",
+          "prix_defaut_centimes"
+        ],
+        "properties": {
+          "categorie": {
+            "type": "string",
+            "description": "`honoraires`, `frais` ou `debours`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "libelle": {
+            "type": "string"
+          },
+          "prix_defaut_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unite": {
+            "type": "string",
+            "description": "`heure`, `forfait`, `page`, `envoi`, `km`, `unite` ou `acte`."
           }
         }
       },
@@ -15192,7 +15504,7 @@
         "properties": {
           "actif": {
             "type": "boolean",
-            "description": "Faux : compte désactivé, qui ne peut plus ouvrir le dossier."
+            "description": "Faux : compte désactivé ou en réinitialisation, qui ne peut pas ouvrir le dossier."
           },
           "email": {
             "type": "string"
@@ -15839,6 +16151,73 @@
           }
         }
       },
+      "ParametresCalcul": {
+        "type": "object",
+        "description": "Ce qui détermine l'échéance, avec le point de départ et la durée. Le poste en déduit l'augmentation pour distance ;\nl'instance ne refait pas ce calcul.",
+        "properties": {
+          "date_expedition_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date `AAAA-MM-JJ`."
+          },
+          "date_remise_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date `AAAA-MM-JJ`."
+          },
+          "departement_partie_calcul": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "departement_siege_calcul": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lieu_partie_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lieu où demeure la partie : `metropole`, `outre-mer` ou `etranger`."
+          },
+          "regime_distance_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Augmentation pour distance de ce délai : `oui`, `non` ou `regime-special`."
+          },
+          "role_partie_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Partie pour laquelle le délai est calculé : `expediteur` ou `destinataire` ; absent : une seule date."
+          },
+          "siege_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Siège de la juridiction : `metropole` ou `collectivite-644`."
+          },
+          "type_delai_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Délai choisi dans la bibliothèque du poste (`appel-538`, `libre`…)."
+          }
+        }
+      },
       "ParticipationResponse": {
         "type": "object",
         "required": [
@@ -15954,9 +16333,31 @@
           "idempotence_cle"
         ],
         "properties": {
+          "augmentation_mois": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Mois ajoutés au calcul pour la distance (0, 1 ou 2)."
+          },
           "base_revision": {
             "type": "integer",
             "format": "int64"
+          },
+          "date_expedition_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date `AAAA-MM-JJ` ; `null` ou vide l'enlève."
+          },
+          "date_remise_calcul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date `AAAA-MM-JJ` ; `null` ou vide l'enlève."
           },
           "debut": {
             "type": [
@@ -16842,6 +17243,57 @@
           }
         }
       },
+      "PatchTypeDiligenceRequest": {
+        "type": "object",
+        "required": [
+          "base_revision",
+          "idempotence_cle"
+        ],
+        "properties": {
+          "actif": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` archive le type, `true` le remet."
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "categorie": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Refusée si le type a servi, même à une diligence supprimée."
+          },
+          "idempotence_cle": {
+            "type": "string"
+          },
+          "libelle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prix_defaut_centimes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Proposé aux prochaines diligences ; celles qui existent gardent le leur."
+          },
+          "unite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Refusée si le type a servi, même à une diligence supprimée."
+          }
+        }
+      },
       "PdfFacturX": {
         "type": "string",
         "format": "binary",
@@ -17272,6 +17724,22 @@
           },
           "remise_a_zero": {
             "$ref": "#/components/schemas/RemiseAZeroApi"
+          }
+        }
+      },
+      "RegenererCodesSecoursRequest": {
+        "type": "object",
+        "required": [
+          "mot_de_passe",
+          "code_totp"
+        ],
+        "properties": {
+          "code_totp": {
+            "type": "string",
+            "description": "Code du second facteur ; un code de secours n'en donne pas d'autres."
+          },
+          "mot_de_passe": {
+            "type": "string"
           }
         }
       },
@@ -17992,6 +18460,60 @@
           },
           "refresh_token": {
             "type": "string"
+          }
+        }
+      },
+      "TypeDiligenceResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "categorie",
+          "libelle",
+          "unite",
+          "prix_defaut_centimes",
+          "actif",
+          "utilise",
+          "revision"
+        ],
+        "properties": {
+          "actif": {
+            "type": "boolean"
+          },
+          "archive_le": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instant UTC ; absent : actif, ou archivé à une date inconnue."
+          },
+          "categorie": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "libelle": {
+            "type": "string"
+          },
+          "prix_defaut_centimes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unite": {
+            "type": "string"
+          },
+          "utilise": {
+            "type": "boolean",
+            "description": "A porté au moins une diligence."
           }
         }
       },

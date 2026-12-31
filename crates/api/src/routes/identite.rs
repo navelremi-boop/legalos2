@@ -177,10 +177,11 @@ impl From<LigneProfil> for ProfilMembreResponse {
 macro_rules! profil {
     ($condition:literal) => {
         concat!(
-            "SELECT id, email, role, actif, \
-             CASE WHEN EXISTS (SELECT 1 FROM codes_activation c WHERE c.utilisateur_id = utilisateurs.id) \
-                  THEN CASE WHEN actif THEN 'reinitialisation' ELSE 'invite' END \
-                  WHEN actif THEN 'actif' ELSE 'desactive' END AS etat, \
+            "SELECT id, email, role, actif, CASE WHEN ",
+            $crate::droits::compte_ouvert!("utilisateurs"),
+            " THEN 'actif' WHEN actif THEN 'reinitialisation' \
+             WHEN EXISTS (SELECT 1 FROM codes_activation c WHERE c.utilisateur_id = utilisateurs.id) THEN 'invite' \
+             ELSE 'desactive' END AS etat, \
              civilite, prenom, nom, qualite, barreau, toque, initiales, revision FROM utilisateurs ",
             $condition
         )

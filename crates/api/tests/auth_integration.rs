@@ -498,7 +498,11 @@ async fn demander_codes(app: &axum::Router, access: &str) -> Vec<String> {
                 .method("POST")
                 .uri("/auth/codes-secours")
                 .header("authorization", format!("Bearer {access}"))
-                .body(Body::empty())
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "mot_de_passe": DEMO_PASSWORD, "code_totp": demo_totp_code() })
+                        .to_string(),
+                ))
                 .unwrap(),
         )
         .await

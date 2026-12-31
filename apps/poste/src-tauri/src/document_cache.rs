@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::depot_stockage;
 use crate::jeton::client_instance;
 use crate::lieux::{ecrire_provisoire, LieuxPoste};
-use crate::references::{self, DocumentNonRenvoye, FichierAnnexe, Reference};
+use crate::references::{self, DocumentNonRenvoye, DocumentRecu, FichierAnnexe, Reference};
 use crate::session::hors_effacement;
 
 const CACHE_SUSPENDU: &str = "cache des documents suspendu : effacement des données de ce poste";
@@ -641,10 +641,14 @@ pub async fn fichiers_annexes(app: AppHandle) -> Result<Vec<FichierAnnexe>, Stri
 }
 
 #[tauri::command]
-pub async fn documents_recus(app: AppHandle) -> Result<Vec<String>, String> {
-    hors_effacement(move || references::recus(&LieuxPoste::depuis_app(&app)?))
-        .await
-        .map_err(|_| "lecture du cache interrompue".to_owned())?
+pub async fn documents_recus(app: AppHandle) -> Result<Vec<DocumentRecu>, String> {
+    hors_effacement(move || {
+        let state = app.state::<SurveillanceDocuments>();
+        let _garde = state.ecriture()?;
+        references::recus(&LieuxPoste::depuis_app(&app)?)
+    })
+    .await
+    .map_err(|_| "lecture du cache interrompue".to_owned())?
 }
 
 /// Le dossier du document n'est plus ouvert à l'utilisateur : voir `references::retirer`.
@@ -904,8 +908,9 @@ mod tests {
     use super::*;
     use crate::jeton::essais::Instance;
     use crate::lieux::essais::{ecrire, Dossier};
-    use crate::non_envoyees::essais::base_du_sdk;
+    use crate::non_envoyees::essais::{base_aux_tables, base_du_sdk};
     use crate::references::{empreinte, non_renvoye, non_renvoyes, recus, retirer};
+    use powersync::schema::{Column, Table};
     use std::fs;
 
     const UUID_OK: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -1236,6 +1241,52 @@ mod tests {
         assert_eq!(fichier_existant_du_document(&lieux, UUID_OK), Ok(renomme));
     }
 
+    fn recu(dossier: Option<&str>) -> DocumentRecu {
+        DocumentRecu {
+            document_id: UUID_OK.to_owned(),
+            nom: "note.docx".to_owned(),
+            dossier_id: dossier.map(str::to_owned),
+        }
+    }
+
+    /// Le dossier se demande quand le document n'est plus dans la base : il est noté tant qu'il y est.
+    #[tokio::test]
+    async fn le_dossier_d_un_document_du_cache_survit_a_sa_sortie_de_la_base() {
+        let dossier = Dossier::nouveau();
+        let lieux = dossier.lieux("");
+        // Cache rempli avant l'arrivée de la ligne, ou par une version qui ne notait pas le dossier.
+        ranger(&lieux, b"v1", Provenance::Instance);
+        assert_eq!(recus(&lieux), Ok(vec![recu(None)]));
+        let base = base_aux_tables(
+            &lieux.base(),
+            vec![Table::create(
+                "documents",
+                vec![Column::text("dossier_id")],
+                |_| {},
+            )],
+        );
+        let executer = |requete: &'static str, liens: Vec<&'static str>| {
+            let base = &base;
+            async move {
+                let ecrivain = base.writer().await.expect("écriture");
+                ecrivain
+                    .execute(requete, rusqlite::params_from_iter(liens))
+                    .expect(requete);
+            }
+        };
+        let inserer = "INSERT INTO documents (id, dossier_id) VALUES (?1, ?2)";
+        executer(inserer, vec![UUID_OK, "dossier-1"]).await;
+        assert_eq!(recus(&lieux), Ok(vec![recu(Some("dossier-1"))]));
+        executer("DELETE FROM documents", vec![]).await;
+        assert_eq!(recus(&lieux), Ok(vec![recu(Some("dossier-1"))]));
+        ranger(&lieux, b"v2", Provenance::Instance);
+        assert_eq!(
+            recus(&lieux),
+            Ok(vec![recu(Some("dossier-1"))]),
+            "une nouvelle version garde le dossier noté"
+        );
+    }
+
     #[test]
     fn un_document_ferme_quitte_le_cache_avec_ses_annexes_et_sa_reference() {
         let dossier = Dossier::nouveau();
@@ -1243,7 +1294,7 @@ mod tests {
         let chemin = ranger(&lieux, b"v1", Provenance::Poste);
         assert_eq!(recus(&lieux), Ok(vec![]), "jamais reçu par l'instance");
         ranger(&lieux, b"v1", Provenance::Instance);
-        assert_eq!(recus(&lieux), Ok(vec![UUID_OK.to_owned()]));
+        assert_eq!(recus(&lieux), Ok(vec![recu(None)]));
         let repertoire = chemin.parent().expect("répertoire").to_path_buf();
         ecrire(&repertoire.join("export.pdf"), b"annexe");
         assert_eq!(
@@ -1278,7 +1329,7 @@ mod tests {
             .open(&chemin)
             .expect("ouverture");
         assert!(retirer(&lieux, UUID_OK).is_err());
-        assert_eq!(recus(&lieux), Ok(vec![UUID_OK.to_owned()]));
+        assert_eq!(recus(&lieux), Ok(vec![recu(None)]));
         drop(tenu);
         assert_eq!(retirer(&lieux, UUID_OK), Ok(Some("note.docx".to_owned())));
         assert!(!chemin.exists());

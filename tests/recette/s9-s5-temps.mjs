@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { creerCollaborateur } from "./lib/compte-invite.mjs";
 import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { requetesRestreintes } from "./lib/sync-config.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const instance = process.env.LEGALOS_INSTANCE_URL ?? "http://127.0.0.1:8088";
@@ -74,26 +75,23 @@ function verifierFluxStatiques() {
   const yaml = readFileSync(join(root, "instance/powersync/sync-config.yaml"), "utf8");
   for (const flux of [
     "temps_publics",
-    "temps_restreints",
     "brouillons_publics",
-    "brouillons_restreints",
     "taux_cabinet",
     "taux_publics",
-    "taux_restreints",
+    "dossiers_restreints",
   ]) {
     if (!new RegExp(`^  ${flux}:`, "m").test(yaml)) fail(`flux ${flux} absent`);
   }
   if (!/\bFROM temps_saisis\b/i.test(yaml)) fail("temps_saisis absent des Sync Streams");
   if (!/\bFROM brouillons_facture\b/i.test(yaml)) fail("brouillons_facture absents des Sync Streams");
   if (!/\bFROM taux_horaires\b/i.test(yaml)) fail("taux_horaires absents des Sync Streams");
-  for (const flux of ["temps_restreints", "brouillons_restreints", "taux_restreints"]) {
-    const re = new RegExp(`^  ${flux}:[ \\t]*\\r?\\n([\\s\\S]*?)(?=^  [a-z_]+:|(?![\\s\\S]))`, "m");
-    const m = yaml.match(re);
-    if (!m) fail(`bloc ${flux} illisible`);
-    if (!/INNER JOIN groupe_acces_membres/i.test(m[1]) || !/utilisateur_texte = auth\.user_id\(\)/i.test(m[1])) {
+  for (const flux of ["temps_saisis", "brouillons_facture", "taux_horaires"]) {
+    const requete = requetesRestreintes(yaml).get(flux);
+    if (!requete) fail(`dossiers_restreints : requête ${flux} absente`);
+    if (!/INNER JOIN groupe_acces_membres/i.test(requete) || !/utilisateur_texte = auth\.user_id\(\)/i.test(requete)) {
       fail(`${flux} : doit joindre groupe_acces_membres sur auth.user_id() (S5)`);
     }
-    if (/JOIN\s+dossier_acces|JOIN\s+dossiers\b/i.test(m[1])) {
+    if (/JOIN\s+dossier_acces|JOIN\s+dossiers\b/i.test(requete)) {
       fail(`${flux} joint dossier_acces ou dossiers (un bucket par dossier est interdit)`);
     }
   }

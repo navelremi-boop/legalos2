@@ -130,7 +130,8 @@ if (refus.message !== "Identifiants invalides") {
 
 const codesReponse = await fetch(`${baseUrl}/auth/codes-secours`, {
   method: "POST",
-  headers: { authorization: `Bearer ${tokens.access_token}` },
+  headers: { authorization: `Bearer ${tokens.access_token}`, "content-type": "application/json" },
+  body: JSON.stringify({ mot_de_passe: demoPassword, code_totp: totpNow(totpSecretB32) }),
   signal: AbortSignal.timeout(15_000),
 });
 if (!codesReponse.ok) fail(`POST /auth/codes-secours → ${codesReponse.status}`);

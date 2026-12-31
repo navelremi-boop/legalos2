@@ -11,6 +11,8 @@ use crate::facturation::{
     ht_hors_temps_centimes, ht_remise_centimes, ht_temps_centimes, resoudre_taux_horaire,
     EntreeTauxHoraire,
 };
+use crate::routes::membres_dossier::{verrouiller_droits_du_cabinet, Charge, GROUPES_PAR_PERSONNE};
+use crate::routes::types_diligence::code_pour_diligence;
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{extract::State, Json};
@@ -83,20 +85,20 @@ pub async fn creer_diligence(
     }
     exiger_dossier_visible(&state.pool, claims.cabinet_id, claims.sub, body.dossier_id).await?;
 
-    let type_row = sqlx::query_as::<_, (String,)>(
-        r#"
-        SELECT code FROM types_diligence
-        WHERE id = $1 AND cabinet_id = $2 AND actif
-        "#,
+    let deja = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM diligences WHERE id = $1 AND cabinet_id = $2)",
     )
-    .bind(body.type_id)
+    .bind(body.id)
     .bind(claims.cabinet_id)
-    .fetch_optional(&state.pool)
+    .fetch_one(&state.pool)
     .await
-    .map_err(|_| ApiError::internal("lecture type diligence"))?
-    .ok_or_else(|| ApiError::not_found("Type de diligence introuvable"))?;
-
-    let code = type_row.0;
+    .map_err(|_| ApiError::internal("lecture diligence"))?;
+    if deja {
+        return charger_diligence(&state, claims.cabinet_id, claims.sub, body.id)
+            .await
+            .map(Json);
+    }
+    let code = code_pour_diligence(&state.pool, claims.cabinet_id, body.type_id).await?;
     let montant = calculer_montant(&code, body.quantite_milli, body.prix_unitaire_centimes)?;
     let facturable = body.facturable.unwrap_or(true);
     let description = body.description.clone().unwrap_or_default();
@@ -283,23 +285,37 @@ pub async fn patch_diligence(
             .map(Json);
     }
 
-    let courant =
-        sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, i64, i64, i64, bool, String, i64)>(
-            r#"
+    let courant = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            Uuid,
+            Uuid,
+            String,
+            i64,
+            i64,
+            i64,
+            bool,
+            String,
+            i64,
+            String,
+        ),
+    >(
+        r#"
         SELECT cabinet_id, dossier_id, type_id, description, quantite_milli, prix_unitaire_centimes,
-               montant_ht_centimes, facturable, etat, revision
+               montant_ht_centimes, facturable, etat, revision, date_diligence
         FROM diligences WHERE id = $1 FOR UPDATE
         "#,
-        )
-        .bind(diligence_id)
-        .fetch_optional(
-            tx.acquire()
-                .await
-                .map_err(|_| ApiError::internal("Transaction"))?,
-        )
-        .await
-        .map_err(|_| ApiError::internal("lecture diligence"))?
-        .ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
+    )
+    .bind(diligence_id)
+    .fetch_optional(
+        tx.acquire()
+            .await
+            .map_err(|_| ApiError::internal("Transaction"))?,
+    )
+    .await
+    .map_err(|_| ApiError::internal("lecture diligence"))?
+    .ok_or_else(|| ApiError::not_found("Diligence introuvable"))?;
 
     if courant.0 != claims.cabinet_id {
         return Err(ApiError::not_found("Diligence introuvable"));
@@ -389,20 +405,7 @@ pub async fn patch_diligence(
     let description = body.description.as_deref().unwrap_or(&courant.3);
     let facturable = body.facturable.unwrap_or(courant.7);
 
-    let code = sqlx::query_as::<_, (String,)>(
-        "SELECT code FROM types_diligence WHERE id = $1 AND cabinet_id = $2 AND actif",
-    )
-    .bind(type_id)
-    .bind(claims.cabinet_id)
-    .fetch_optional(
-        tx.acquire()
-            .await
-            .map_err(|_| ApiError::internal("Transaction"))?,
-    )
-    .await
-    .map_err(|_| ApiError::internal("lecture type"))?
-    .ok_or_else(|| ApiError::not_found("Type de diligence introuvable"))?
-    .0;
+    let code = code_pour_diligence(&mut *tx, claims.cabinet_id, type_id).await?;
 
     // Temps passé : le taux est figé à l'enregistrement (critère Diligences).
     if code == "temps_passe"
@@ -600,7 +603,7 @@ pub async fn preparer_facture(
             SELECT d.id, t.code, t.libelle, t.categorie, d.quantite_milli, d.prix_unitaire_centimes,
                    d.montant_ht_centimes, d.facturable, d.etat,
                    COALESCE(NULLIF(trim(concat_ws(' ', u.prenom, u.nom)), ''), u.email) AS intervenant,
-                   COALESCE(u.initiales, '')
+                   t.unite
             FROM diligences d
             JOIN types_diligence t ON t.id = d.type_id
             JOIN utilisateurs u ON u.id = d.intervenant_id
@@ -624,7 +627,7 @@ pub async fn preparer_facture(
             SELECT d.id, t.code, t.libelle, t.categorie, d.quantite_milli, d.prix_unitaire_centimes,
                    d.montant_ht_centimes, d.facturable, d.etat,
                    COALESCE(NULLIF(trim(concat_ws(' ', u.prenom, u.nom)), ''), u.email) AS intervenant,
-                   COALESCE(u.initiales, '')
+                   t.unite
             FROM diligences d
             JOIN types_diligence t ON t.id = d.type_id
             JOIN utilisateurs u ON u.id = d.intervenant_id
@@ -649,7 +652,14 @@ pub async fn preparer_facture(
     // Accumulators: (cle → (nature, libelle builder state, montant))
     let mut groupes_temps: std::collections::BTreeMap<(String, i64), (i64, i64, String)> =
         std::collections::BTreeMap::new();
-    let mut groupes_autres: std::collections::BTreeMap<(String, i64), (String, String, i64, i64)> =
+    struct GroupeType<'a> {
+        categorie: &'a str,
+        libelle: &'a str,
+        unite: &'a str,
+        quantite: i64,
+        montant: i64,
+    }
+    let mut groupes_autres: std::collections::BTreeMap<(String, i64), GroupeType> =
         std::collections::BTreeMap::new();
 
     for row in &rows {
@@ -664,7 +674,7 @@ pub async fn preparer_facture(
             facturable,
             etat,
             intervenant,
-            _,
+            unite,
         ) = row;
         if etat != "libre" {
             return Err(ApiError::conflict(
@@ -687,14 +697,15 @@ pub async fn preparer_facture(
             g.1 += montant;
         } else {
             let cle = (code.clone(), *prix);
-            let g = groupes_autres.entry(cle).or_insert((
-                categorie.clone(),
-                libelle_type.clone(),
-                0,
-                0,
-            ));
-            g.2 += quantite;
-            g.3 += montant;
+            let g = groupes_autres.entry(cle).or_insert(GroupeType {
+                categorie,
+                libelle: libelle_type,
+                unite,
+                quantite: 0,
+                montant: 0,
+            });
+            g.quantite += quantite;
+            g.montant += montant;
         }
     }
 
@@ -746,6 +757,24 @@ pub async fn preparer_facture(
         }
     }
 
+    /// Même accord que `uniteFacturee` du poste, qui montre la ligne avant la facture.
+    fn unite_facturee(unite: &str, milli: i64) -> &'static str {
+        let pluriel = milli.abs() >= 2_000;
+        match (unite, pluriel) {
+            ("km", _) => "km",
+            ("page", false) => "page",
+            ("page", true) => "pages",
+            ("envoi", false) => "envoi",
+            ("envoi", true) => "envois",
+            ("acte", false) => "acte",
+            ("acte", true) => "actes",
+            ("heure", false) => "heure",
+            ("heure", true) => "heures",
+            (_, false) => "unité",
+            (_, true) => "unités",
+        }
+    }
+
     let mut lignes: Vec<LigneFacture> = Vec::new();
     for ((_, prix), (minutes, montant, nom)) in &groupes_temps {
         let me = if nom.starts_with("Me ") {
@@ -763,14 +792,8 @@ pub async fn preparer_facture(
             montant_ht_centimes: *montant,
         });
     }
-    for ((code, prix), (categorie, libelle_type, quantite, montant)) in &groupes_autres {
-        let unite = match code.as_str() {
-            "copies" => "pages",
-            "indemnites_km" => "km",
-            "frais_postaux" => "envois",
-            _ => "unités",
-        };
-        let nature = match categorie.as_str() {
+    for ((_, prix), groupe) in &groupes_autres {
+        let nature = match groupe.categorie {
             "frais" => "frais",
             "debours" => "debours",
             _ => "honoraires",
@@ -778,13 +801,13 @@ pub async fn preparer_facture(
         lignes.push(LigneFacture {
             libelle: format!(
                 "{}, {} {} à {}",
-                libelle_type,
-                q_aff(*quantite),
-                unite,
+                groupe.libelle,
+                q_aff(groupe.quantite),
+                unite_facturee(groupe.unite, groupe.quantite),
                 euros(*prix)
             ),
             nature: nature.into(),
-            montant_ht_centimes: *montant,
+            montant_ht_centimes: groupe.montant,
         });
     }
 
@@ -1014,7 +1037,7 @@ pub async fn supprimer_diligence(
         (status = 400, description = "Champs invalides", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Diligence ou dossier introuvable", body = crate::error::ApiErrorBody),
-        (status = 409, description = "Diligence réservée ou facturée", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Diligence réservée ou facturée, ou trop d'accès restreints différents pour l'un des membres communs", body = crate::error::ApiErrorBody),
         (status = 500, description = "Erreur interne", body = crate::error::ApiErrorBody),
     )
 )]
@@ -1042,6 +1065,9 @@ pub async fn deplacer_diligence(
             .await
             .map(Json);
     }
+    // Avant la diligence : une restriction de son dossier prend les deux dans cet ordre.
+    verrouiller_droits_du_cabinet(&mut tx, claims.cabinet_id).await?;
+    let charge = Charge::lire(&mut tx, claims.cabinet_id, GROUPES_PAR_PERSONNE).await?;
     let courant = sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, i64, i64, String, i64)>(
         r#"
         SELECT cabinet_id, dossier_id, type_id, intervenant_id, quantite_milli,
@@ -1143,6 +1169,7 @@ pub async fn deplacer_diligence(
         &courant.1.to_string(),
     )
     .await?;
+    charge.verifier(&mut tx).await?;
 
     let visibilite = sqlx::query_as::<_, (String,)>(
         "SELECT visibilite FROM dossiers WHERE id = $1 AND cabinet_id = $2",

@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { cliquer, presser, taperDans } from "./lib/cliquer.mjs";
-import { demoAccessToken } from "./lib/demo-auth.mjs";
+import { demoAccessToken, demoEmail } from "./lib/demo-auth.mjs";
 import { creerSession, sleep } from "./lib/poste-session.mjs";
 
 /** Démo (8188) : l'API et le poste Tauri doivent viser la même instance. */
@@ -111,13 +111,13 @@ async function main() {
   const suffixe = randomUUID().slice(0, 8);
 
   const typeTemps = sqlDemo(
-    `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif LIMIT 1`,
+    `SELECT id FROM types_diligence WHERE code = 'temps_passe' AND actif AND cabinet_id = (SELECT cabinet_id FROM utilisateurs WHERE email = '${demoEmail}')`,
   );
   const typeCopies = sqlDemo(
-    `SELECT id FROM types_diligence WHERE code = 'copies' AND actif LIMIT 1`,
+    `SELECT id FROM types_diligence WHERE code = 'copies' AND actif AND cabinet_id = (SELECT cabinet_id FROM utilisateurs WHERE email = '${demoEmail}')`,
   );
   const typeRemise = sqlDemo(
-    `SELECT id FROM types_diligence WHERE code = 'remise' AND actif LIMIT 1`,
+    `SELECT id FROM types_diligence WHERE code = 'remise' AND actif AND cabinet_id = (SELECT cabinet_id FROM utilisateurs WHERE email = '${demoEmail}')`,
   );
   if (!typeTemps || !typeCopies || !typeRemise) {
     fail("types_diligence absents (migration 073 non appliquée sur la démo)");
@@ -390,7 +390,7 @@ async function main() {
   const posteId = "dil";
   const port = "9363";
   resetPostes([posteId]);
-  const { demoEmail, demoPassword, totpSecretB32 } = await import("./lib/demo-auth.mjs");
+  const { demoPassword, totpSecretB32 } = await import("./lib/demo-auth.mjs");
   const { child, page } = await session.ouvrirPoste(posteId, port, {
     email: demoEmail,
     password: demoPassword,

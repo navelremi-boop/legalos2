@@ -716,6 +716,16 @@ const agendaElements = new Table(
     annees_calcul: column.integer,
     /** Mois ajoutés pour la distance ; NULL : inconnu (lignes antérieures à la migration 089). */
     augmentation_mois: column.integer,
+    /** Paramètres du calcul ; NULL : non enregistrés (lignes antérieures à la migration 096). */
+    type_delai_calcul: column.text,
+    regime_distance_calcul: column.text,
+    siege_calcul: column.text,
+    departement_siege_calcul: column.text,
+    lieu_partie_calcul: column.text,
+    departement_partie_calcul: column.text,
+    role_partie_calcul: column.text,
+    date_expedition_calcul: column.text,
+    date_remise_calcul: column.text,
     /** Instant où l'élément a été marqué fait ; NULL : à faire. */
     fait_le: column.text,
     /** 1 : date d'une échéance calculée changée à la main. */

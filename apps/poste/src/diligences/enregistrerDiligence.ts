@@ -78,8 +78,11 @@ export async function enregistrerDiligence(
     [saisie.typeId, cabinetId],
   );
   const typeRow = types[0];
-  if (typeRow === undefined || typeRow.actif !== 1) {
+  if (typeRow === undefined) {
     return { ok: false, message: "Type de diligence introuvable." };
+  }
+  if (typeRow.actif !== 1) {
+    return { ok: false, message: "Ce type de diligence est archivé : choisissez-en un autre." };
   }
   const montant = montantPourCode(typeRow.code, saisie.quantiteMilli, saisie.prixUnitaireCentimes);
   if (montant === null) {

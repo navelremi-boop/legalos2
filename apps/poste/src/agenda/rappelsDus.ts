@@ -1,5 +1,6 @@
 import { estInstant } from "@/agenda/fuseauParis";
 import { libelleQuand, libelleType } from "@/agenda/libellesAgenda";
+import { DATE_A_VERIFIER, estPerimee, type CalculRange } from "@/delais/echeanceCalculee";
 import { jourParis } from "@/lib/jourParis";
 
 /** Un rappel est suivi par élément et par instant : déplacé, il sonne de nouveau. */
@@ -9,10 +10,11 @@ export function cleRappel(id: string, rappelLe: string): string {
 
 /** Second texte de la notification : « Audience, mercredi 30 décembre, 14 h 00 ». */
 export function corpsRappel(
-  ligne: { type_element: string; origine_calcul: string | null; debut: string },
+  ligne: { type_element: string } & CalculRange,
   maintenant: Date,
 ): string {
-  return `${libelleType(ligne)}, ${libelleQuand(ligne.debut, jourParis(maintenant))}`;
+  const corps = `${libelleType(ligne)}, ${libelleQuand(ligne.debut, jourParis(maintenant))}`;
+  return estPerimee(ligne) ? `${corps}. ${DATE_A_VERIFIER}` : corps;
 }
 
 const UN_JOUR_MS = 86_400_000;

@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { blocFlux as blocDe, requetesRestreintes } from "./lib/sync-config.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -31,33 +32,21 @@ const fluxAttendus = [
   "cabinet_global",
   "journal_cabinet",
   "journal_publics",
-  "journal_restreints",
   "dossiers_publics",
   "dossiers_restreints",
   "parties_publics",
-  "parties_restreints",
   "repertoires_publics",
-  "repertoires_restreints",
   "documents_publics",
-  "documents_restreints",
   "document_versions_publics",
-  "document_versions_restreints",
   "temps_publics",
-  "temps_restreints",
   "types_diligence_cabinet",
   "diligences_publics",
-  "diligences_restreints",
   "conventions_publics",
-  "conventions_restreints",
   "brouillons_publics",
-  "brouillons_restreints",
   "taux_cabinet",
   "taux_publics",
-  "taux_restreints",
   "intercalaires_publics",
-  "intercalaires_restreints",
   "intercalaire_elements_publics",
-  "intercalaire_elements_restreints",
   "contacts_cabinet",
   "contact_coordonnees_cabinet",
   "contact_liens_cabinet",
@@ -66,48 +55,100 @@ const fluxAttendus = [
   "contact_noms_historiques_cabinet",
   "cabinet_referentiel_prefs",
   "dossier_instances_publics",
-  "dossier_instances_restreints",
   "qualites_cabinet",
   "modeles_arborescence_cabinet",
   "modele_sous_chemises_cabinet",
   "factures_publics",
-  "factures_restreints",
   "encaissements_publics",
-  "encaissements_restreints",
   "contact_notes_cabinet",
   "utilisateurs_cabinet",
   "identite_cabinet_cabinet",
   "intervenants_publics",
-  "intervenants_restreints",
   "dossier_liens_publics",
-  "dossier_liens_restreints",
-  "dossier_liens_restreints_croises",
   "agenda_publics",
-  "agenda_restreints",
   "messages_publics",
-  "messages_restreints",
   "messages_a_classer",
   "messages_nominatifs",
   "messages_boites_partagees",
-  "suggestions_restreintes",
   "comptes_nominatifs",
   "comptes_partages",
   "invitations_titulaire",
   "brouillons_titulaire",
 ];
 
-/** Extrait le bloc YAML d'un flux nommé (clés de flux : exactement 2 espaces). */
+/** Tables d'un dossier que ses seuls membres reçoivent quand il est restreint. */
+const TABLES_RESTREINTES = [
+  "journal_modifications",
+  "dossiers",
+  "parties",
+  "repertoires",
+  "documents",
+  "document_versions",
+  "temps_saisis",
+  "diligences",
+  "conventions_honoraires",
+  "brouillons_facture",
+  "taux_horaires",
+  "intercalaires_personnalises",
+  "intercalaire_elements",
+  "dossier_instances",
+  "factures",
+  "facture_encaissements",
+  "envois_plateforme",
+  "dossier_intervenants",
+  "dossier_liens",
+  "agenda_elements",
+  "messages",
+  "suggestions_restreintes",
+];
+
+/** Bloc d'un flux, ou, pour `restreint:<table>`, sa requête dans le flux `dossiers_restreints`. */
 function blocFlux(nom, config = yaml) {
-  const re = new RegExp(`^  ${nom}:[ \\t]*\\r?\\n([\\s\\S]*?)(?=^  [a-z_]+:|(?![\\s\\S]))`, "m");
-  const m = config.match(re);
-  if (!m) fail(`flux ${nom} absent`);
-  return m[1];
+  const [genre, table] = nom.split(":");
+  const bloc = genre === "restreint" ? requetesRestreintes(config).get(table) : blocDe(config, nom);
+  if (bloc === undefined) fail(`flux ${nom} absent`);
+  return bloc;
 }
 
 for (const nom of fluxAttendus) {
   if (!new RegExp(`^  ${nom}:`, "m").test(yaml)) fail(`flux ${nom} absent`);
   const bloc = blocFlux(nom);
   if (!/auto_subscribe:\s*true/.test(bloc)) fail(`${nom} : auto_subscribe: true requis`);
+}
+
+/**
+ * Le nombre de seaux d'un membre ne dépend que du nombre de ses groupes : toutes les requêtes par groupe sont dans un seul
+ * flux, avec la même clé. Une requête à part, ou une autre clé, ajouterait un seau par groupe.
+ */
+function manquementsSeaux(config) {
+  const manques = [];
+  const requetes = requetesRestreintes(config);
+  const tables = [...requetes.keys()].sort();
+  if (JSON.stringify(tables) !== JSON.stringify([...TABLES_RESTREINTES].sort())) manques.push(`tables : ${tables.join(", ")}`);
+  const total = config.match(/\bJOIN groupe_acces_membres\b/g)?.length ?? 0;
+  if (total !== requetes.size) manques.push(`${total - requetes.size} jointure(s) groupe_acces_membres hors de dossiers_restreints`);
+  for (const [table, sql] of requetes) {
+    if (!/\bON \w+\.\w*groupe\w* = groupe_acces_membres\.groupe_id\n\s+WHERE groupe_acces_membres\.utilisateur_texte = auth\.user_id\(\)/.test(sql)) {
+      manques.push(`${table} : clé différente du groupe d'accès`);
+    }
+    if ((sql.match(/\bauth\./g) ?? []).length !== 1) manques.push(`${table} : autre paramètre que l'utilisateur`);
+  }
+  return manques;
+}
+{
+  const reel = manquementsSeaux(yaml);
+  if (reel.length > 0) fail(`dossiers_restreints : ${reel.join(" ; ")}`);
+  const requete = blocFlux("restreint:parties");
+  const derives = {
+    "requête dans son propre flux": `${yaml.replace(`      - |\n${requete}`, "")}\n  parties_restreints:\n    auto_subscribe: true\n    query: |\n${requete}`,
+    "table oubliée": yaml.replace(`      - |\n${requete}`, ""),
+    "clé par dossier": yaml.replace("ON parties.groupe_acces = groupe_acces_membres.groupe_id", "ON parties.dossier_id = groupe_acces_membres.groupe_id"),
+    "clé de plus": yaml.replace(requete, `${requete.trimEnd()} AND parties.cabinet_id::text = auth.parameter('cabinet_id')\n`),
+  };
+  for (const [nom, config] of Object.entries(derives)) {
+    if (config === yaml) fail(`essai négatif seaux (${nom}) : dérive non appliquée`);
+    if (manquementsSeaux(config).length === 0) fail(`essai négatif seaux (${nom}) : le contrôle n'a pas refusé la dérive`);
+  }
 }
 
 const global = blocFlux("cabinet_global");
@@ -146,15 +187,15 @@ if (!/auth\.parameter\('cabinet_id'\)/.test(journalPublics)) {
   fail("journal_publics : auth.parameter('cabinet_id') requis");
 }
 
-const journalRestreints = blocFlux("journal_restreints");
+const journalRestreints = blocFlux("restreint:journal_modifications");
 if (!/INNER JOIN groupe_acces_membres/i.test(journalRestreints)) {
-  fail("journal_restreints : JOIN groupe_acces_membres requis");
+  fail("restreint:journal_modifications : JOIN groupe_acces_membres requis");
 }
 if (/JOIN\s+dossier_acces/i.test(journalRestreints)) {
-  fail("journal_restreints : JOIN dossier_acces interdit (un bucket par dossier)");
+  fail("restreint:journal_modifications : JOIN dossier_acces interdit (un bucket par dossier)");
 }
 if (!/auth\.user_id\(\)/.test(journalRestreints)) {
-  fail("journal_restreints : auth.user_id() requis");
+  fail("restreint:journal_modifications : auth.user_id() requis");
 }
 
 const dossiersPublics = blocFlux("dossiers_publics");
@@ -166,18 +207,18 @@ if (!/\breference\b/.test(dossiersPublics)) {
   fail("dossiers_publics : colonne reference requise (§ 3.4)");
 }
 
-const dossiersRestreints = blocFlux("dossiers_restreints");
+const dossiersRestreints = blocFlux("restreint:dossiers");
 if (!/INNER JOIN groupe_acces_membres/i.test(dossiersRestreints)) {
-  fail("dossiers_restreints : JOIN groupe_acces_membres requis");
+  fail("restreint:dossiers : JOIN groupe_acces_membres requis");
 }
 if (/JOIN\s+dossier_acces/i.test(dossiersRestreints)) {
-  fail("dossiers_restreints : JOIN dossier_acces interdit (un bucket par dossier)");
+  fail("restreint:dossiers : JOIN dossier_acces interdit (un bucket par dossier)");
 }
 if (!/auth\.user_id\(\)/.test(dossiersRestreints)) {
-  fail("dossiers_restreints : auth.user_id() requis");
+  fail("restreint:dossiers : auth.user_id() requis");
 }
 if (!/\breference\b/.test(dossiersRestreints)) {
-  fail("dossiers_restreints : colonne reference requise (§ 3.4)");
+  fail("restreint:dossiers : colonne reference requise (§ 3.4)");
 }
 
 // Un JOIN dossiers crée un bucket PowerSync par dossier (PSYNC_S2305, limite 1000).
@@ -219,23 +260,22 @@ if (!/intercalaire_elements\.cabinet_id/.test(elementsPublics)) {
 }
 
 for (const nom of [
-  "parties_restreints",
-  "repertoires_restreints",
-  "documents_restreints",
-  "document_versions_restreints",
-  "temps_restreints",
-  "conventions_restreints",
-  "brouillons_restreints",
-  "taux_restreints",
-  "intercalaires_restreints",
-  "intercalaire_elements_restreints",
-  "dossier_liens_restreints",
-  "dossier_liens_restreints_croises",
-  "agenda_restreints",
-  "messages_restreints",
-  "intervenants_restreints",
-  "factures_restreints",
-  "encaissements_restreints",
+  "restreint:parties",
+  "restreint:repertoires",
+  "restreint:documents",
+  "restreint:document_versions",
+  "restreint:temps_saisis",
+  "restreint:conventions_honoraires",
+  "restreint:brouillons_facture",
+  "restreint:taux_horaires",
+  "restreint:intercalaires_personnalises",
+  "restreint:intercalaire_elements",
+  "restreint:dossier_liens",
+  "restreint:agenda_elements",
+  "restreint:messages",
+  "restreint:dossier_intervenants",
+  "restreint:factures",
+  "restreint:facture_encaissements",
 ]) {
   const bloc = blocFlux(nom);
   if (!/INNER JOIN groupe_acces_membres/i.test(bloc)) {
@@ -296,15 +336,15 @@ if (/JOIN\s+dossiers/i.test(instancesPublics)) {
 if (!/visibilite\s*=\s*'public'/.test(instancesPublics)) {
   fail("dossier_instances_publics : filtre public requis");
 }
-const instancesRestreints = blocFlux("dossier_instances_restreints");
+const instancesRestreints = blocFlux("restreint:dossier_instances");
 if (/JOIN\s+dossiers/i.test(instancesRestreints)) {
-  fail("dossier_instances_restreints : JOIN dossiers interdit");
+  fail("restreint:dossier_instances : JOIN dossiers interdit");
 }
 if (!/groupe_acces_membres/.test(instancesRestreints)) {
-  fail("dossier_instances_restreints : JOIN groupe_acces_membres requis");
+  fail("restreint:dossier_instances : JOIN groupe_acces_membres requis");
 }
 if (!/auth\.user_id\(\)/.test(instancesRestreints)) {
-  fail("dossier_instances_restreints : auth.user_id() requis");
+  fail("restreint:dossier_instances : auth.user_id() requis");
 }
 if (/secret_ref|mot_de_passe|imap_password/i.test(yaml)) {
   fail("sync-config : identifiant de messagerie exposé");
@@ -321,7 +361,7 @@ if (/etat_connexion|derniere_releve|serveur_indisponible|corps_indexes|empreinte
   fail("comptes_nominatifs : état technique interdit dans le flux (GET /messagerie/sante)");
 }
 
-for (const nom of ["messages_publics", "messages_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
+for (const nom of ["messages_publics", "restreint:messages", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
   if (!/texte_brut/.test(blocFlux(nom))) fail(`${nom} : texte_brut requis`);
 }
 const messagesPublics = blocFlux("messages_publics");
@@ -354,12 +394,12 @@ if (/secret|hote|empreinte_refus/.test(comptesPartages)) fail("comptes_partages 
 if (/etat_connexion|derniere_releve|serveur_indisponible|corps_indexes/.test(comptesPartages)) {
   fail("comptes_partages : état technique interdit dans le flux (GET /messagerie/sante)");
 }
-for (const nom of ["messages_publics", "messages_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
+for (const nom of ["messages_publics", "restreint:messages", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
   if (!/messages\.arrivee_seq, messages\.arrivee_notifiable/.test(blocFlux(nom))) {
     fail(`${nom} : colonnes d'arrivée (notification de bureau) requises`);
   }
 }
-for (const nom of ["messages_publics", "messages_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
+for (const nom of ["messages_publics", "restreint:messages", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
   if (!/messages\.date_entete::text AS date_entete/.test(blocFlux(nom))) {
     fail(`${nom} : date d'en-tête (messages.date_entete) requise, distincte de cree_le (arrivée)`);
   }
@@ -411,7 +451,7 @@ const colonnesLocales = [
   ),
 ].map((m) => m[1]);
 if (colonnesLocales.length === 0) fail("AppSchema : colonnes d'agenda_elements illisibles");
-for (const flux of ["agenda_publics", "agenda_restreints"]) {
+for (const flux of ["agenda_publics", "restreint:agenda_elements"]) {
   const selection = (blocFlux(flux).match(/SELECT([\s\S]*?)\bFROM\b/i) ?? ["", ""])[1];
   const colonnes = selection.split(",").map((c) => c.trim().match(/(\w+)$/)?.[1]);
   const attendues = ["id", ...colonnesLocales];
@@ -590,7 +630,8 @@ const requetes = [...yaml.matchAll(/(?:^|\n)\s{4,}-\s*(SELECT[\s\S]*?)(?=\n\s{4}
       (m) => (m[1] ?? m[2] ?? "").trim(),
     ),
   )
-  .filter((q) => /\bSELECT\b/i.test(q));
+  .filter((q) => /\bSELECT\b/i.test(q))
+  .concat([...requetesRestreintes(yaml).values()]);
 
 if (requetes.length < 25) fail(`requêtes Sync Streams insuffisantes (${requetes.length})`);
 for (const sql of requetes) {
@@ -717,7 +758,7 @@ const identiteCabinet = blocFlux("identite_cabinet_cabinet");
 if (/\bFROM facture_mentions\b/.test(yaml)) {
   fail("sync-config : les copies figées des identités d'une facture (facture_mentions) ne se synchronisent pas");
 }
-for (const nom of ["factures_publics", "factures_restreints"]) {
+for (const nom of ["factures_publics", "restreint:factures"]) {
   const bloc = blocFlux(nom);
   for (const colonne of ["objet", "date_emission", "date_echeance"]) {
     if (!new RegExp(`\\b${colonne}\\b`).test(bloc)) fail(`${nom} : colonne ${colonne} requise (date et objet vers le poste)`);
@@ -727,13 +768,18 @@ for (const nom of ["factures_publics", "factures_restreints"]) {
 /** Boîte à classer, lue par tout le cabinet : l'identifiant d'un dossier restreint ne va qu'à ses membres. */
 const SUGGESTION_TUE =
   "CASE WHEN messages.suggestion_restreinte THEN NULL ELSE messages.suggestion_dossier_id END AS suggestion_dossier_id";
+/** L'état « suggestion » sans dossier dirait encore qu'il y en a un de fermé. */
+const ETAT_TU = "CASE WHEN messages.suggestion_restreinte THEN 'a_classer' ELSE messages.etat_classement END AS etat_classement";
 function manquementsSuggestion(config) {
   const manques = [];
-  for (const nom of ["messages_publics", "messages_restreints", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
-    const reste = blocFlux(nom, config).replace(SUGGESTION_TUE, "");
-    if (reste === blocFlux(nom, config) || /suggestion/.test(reste)) manques.push(`${nom} : dossier restreint suggéré envoyé en clair`);
+  for (const nom of ["messages_publics", "restreint:messages", "messages_a_classer", "messages_nominatifs", "messages_boites_partagees"]) {
+    const bloc = blocFlux(nom, config);
+    const reste = bloc.replace(SUGGESTION_TUE, "").replace(ETAT_TU, "");
+    if (!bloc.includes(SUGGESTION_TUE) || !bloc.includes(ETAT_TU) || /suggestion|etat_classement/.test(reste)) {
+      manques.push(`${nom} : dossier restreint suggéré envoyé en clair, ou son existence`);
+    }
   }
-  const suggestions = blocFlux("suggestions_restreintes", config);
+  const suggestions = blocFlux("restreint:suggestions_restreintes", config);
   for (const [requis, cause] of [
     [/INNER JOIN groupe_acces_membres ON suggestions_restreintes\.suggestion_groupe = groupe_acces_membres\.groupe_id/, "groupe du dossier suggéré"],
     [/groupe_acces_membres\.utilisateur_texte = auth\.user_id\(\)/, "membre du groupe"],
@@ -749,8 +795,9 @@ function manquementsSuggestion(config) {
   if (reel.length > 0) fail(reel.join(" ; "));
   const derives = {
     "suggestion en clair": yaml.replace(SUGGESTION_TUE, "messages.suggestion_dossier_id"),
-    "sans membre": yaml.replace(/(suggestions_restreintes:[\s\S]*?)WHERE groupe_acces_membres\.utilisateur_texte = auth\.user_id\(\)/, "$1WHERE TRUE"),
-    "boîte nominative": yaml.replace("        AND suggestions_restreintes.titulaire_id IS NULL\n", ""),
+    "état de suggestion en clair": yaml.replace(ETAT_TU, "messages.etat_classement"),
+    "sans membre": yaml.replace(/(AS "suggestions_restreintes"[\s\S]*?)WHERE groupe_acces_membres\.utilisateur_texte = auth\.user_id\(\)/, "$1WHERE TRUE"),
+    "boîte nominative": yaml.replace(/\n\s+AND suggestions_restreintes\.titulaire_id IS NULL/, ""),
   };
   for (const [nom, config] of Object.entries(derives)) {
     if (config === yaml) fail(`essai négatif suggestion (${nom}) : dérive non appliquée`);

@@ -10,7 +10,7 @@ Sources : cahier § 3.4 (« dernière écriture gagnante par champ par défaut, 
 | `dossiers` | `nom`, `chemise`, `juridiction`, `numero_rg`, `type_dossier`, `etape` | `revision` (existe) | la référence, déjà figée par déclencheur |
 | `parties` | `role`, `nom` | `revision` (existe) | — |
 | `contacts` | `nom`, `siren`, `numero_tva`, `type_client` | `revision` | — |
-| `agenda_elements` | `titre`, `debut`, `rappel_le`, `origine_calcul`, `fait_le`, `debut_manuel`, `note`, `type_element` (une tâche sans calcul devient une échéance, rien d'autre) | `revision` | — |
+| `agenda_elements` | `titre`, `debut`, `rappel_le`, `origine_calcul`, `augmentation_mois`, `date_expedition_calcul`, `date_remise_calcul`, `fait_le`, `debut_manuel`, `note`, `type_element` (une tâche sans calcul devient une échéance, rien d'autre) | `revision` | — |
 | `temps_saisis` | `minutes`, `libelle`, `taux_centimes_heure` (`ht_centimes` recalculé par le serveur) | `revision` (à ajouter) | dès qu'un brouillon numéroté le référence (validé par l'architecte le 27/09/2026) |
 | `brouillons_facture` | `libelle`, `taux_centimes_heure` (`ht_centimes` recalculé par le serveur) | `revision` (à ajouter) | dès que `numero` n'est plus nul |
 | `taux_horaires` | `centimes_par_heure` | `revision` (à ajouter) | — |
@@ -39,7 +39,7 @@ Restent hors de ce jalon : la visibilité d'un dossier (changement de droits, ac
 - Trois flux PowerSync, à la place de la requête du journal dans `cabinet_global` :
   - `journal_cabinet` : `dossier_id IS NULL` et cabinet du jeton ;
   - `journal_publics` : jointure `dossiers` sur `dossier_id`, dossier public du cabinet du jeton ;
-  - `journal_restreints` : jointure `dossier_acces` sur `dossier_id`, utilisateur du jeton.
+  - `dossiers_restreints` : jointure `groupe_acces_membres` sur `groupe_acces`, utilisateur du jeton.
 - Bloquant : ces flux sont en place avant qu'une autre table que `cabinets` n'alimente le journal.
 - Le journal ne contient que des valeurs de champs métier déjà visibles des mêmes utilisateurs ; les journaux techniques de l'API n'en reprennent jamais le contenu (identifiants seulement).
 

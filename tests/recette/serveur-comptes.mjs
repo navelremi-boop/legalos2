@@ -68,6 +68,7 @@ async function invitation({ jeton }) {
   verifier("invité, pas encore actif", (await etat()) === "invite");
   const actifs = await attendu("liste des actifs", 200, "GET", "/collaborateurs", undefined, jeton);
   verifier("absent des collaborateurs actifs", actifs.every((c) => c.id !== invite.utilisateur_id));
+  await attendu("e-mail accentué", 400, "POST", "/collaborateurs", { ...corps, email: `élise-${email}` }, jeton);
   await attendu("e-mail connu", 409, "POST", "/collaborateurs", { ...corps, email }, jeton);
   await attendu("e-mail connu dans un autre cabinet", 409, "POST", "/collaborateurs", { ...corps, email: demoEmail }, jeton);
 
@@ -99,9 +100,38 @@ async function motDePasse(compte) {
   ok("mot de passe : ancien et second facteur exigés, les autres sessions tombent, celle du poste continue");
 }
 
-async function reinitialisation({ jeton }, compte) {
+async function codesDeSecours(compte) {
+  const { access_token: acces } = await ouvrir(compte);
+  const regenerer = (quoi, statut, corps) => attendu(`codes de secours : ${quoi}`, statut, "POST", "/auth/codes-secours", corps, acces);
+  const seul = await apiJson(acces, "POST", "/auth/codes-secours", {});
+  verifier("codes de secours : le jeton d'accès seul ne suffit pas", seul.status >= 400 && seul.status < 500, String(seul.status));
+  const preuve = { mot_de_passe: compte.password, code_totp: totpNow(compte.secret) };
+  await regenerer("mot de passe faux", 403, { ...preuve, mot_de_passe: "mauvais" });
+  await regenerer("un code de secours n'en donne pas d'autres", 403, { ...preuve, code_totp: compte.codesSecours[0] });
+  const { codes } = await regenerer("mot de passe et code", 200, preuve);
+  secrets.push(...codes);
+  verifier("dix codes neufs", codes.length === 10 && codes.every((code) => !compte.codesSecours.includes(code)));
+  compte.codesSecours = codes;
+  ok("codes de secours : régénérés contre le mot de passe et un code du second facteur seulement");
+}
+
+/** Un accès pris avant la réinitialisation ne donne ni ne retire plus d'accès à personne, même s'il n'est pas échu. */
+async function accesVole(jeton, complice) {
+  const id = randomUUID();
+  const dossier = { id, idempotence_cle: `vole-${id}`, nom: "Affaire fictive", chemise: "kraft", juridiction: "TJ fictif", numero_rg: "26/00001", restreint: true };
+  await attendu("dossier restreint par un accès volé", 401, "POST", "/dossiers", dossier, jeton);
+  const boite = { id: randomUUID(), adresse: `volee-${marque}@cabinet-fictif.example`, hote: "127.0.0.1", port: 1, utilisateur: "volee", mot_de_passe: "Fictif", membres: [complice] };
+  await attendu("boîte partagée par un accès volé", 401, "POST", "/messagerie/boites-partagees", boite, jeton);
+}
+
+async function reinitialisation({ admin, jeton }, compte) {
   const jetons = await ouvrir(compte);
-  const emis = await attendu("réinitialisation", 200, "POST", `/utilisateurs/${compte.id}/reinitialiser`, undefined, jeton);
+  const operer = (verbe) => attendu(verbe, 200, "POST", `/utilisateurs/${compte.id}/${verbe}`, undefined, jeton);
+  secrets.push((await operer("reinitialiser")).code);
+  await accesVole(jetons.access_token, admin.id);
+  await operer("desactiver");
+  verifier("réactivé sans mot de passe : en réinitialisation, pas actif", (await operer("reactiver")).etat === "reinitialisation");
+  const emis = await operer("reinitialiser");
   secrets.push(emis.code);
   verifier("un code, ni mot de passe ni secret", Object.keys(emis).sort().join() === "code,email,expire_le,role,utilisateur_id");
   await renouveler(jetons, 401);
@@ -157,7 +187,7 @@ async function journaux({ cabinet }) {
   const operations = await sqlServeur(`SELECT string_agg(operation, ',' ORDER BY cree_le, id) FROM journal_comptes WHERE cabinet_id = '${cabinet}'`);
   verifier(
     "journal des opérations",
-    operations === "invitation,activation,mot_de_passe,reinitialisation,activation,desactivation,reactivation,role_administrateur,role_collaborateur,invitation,activation",
+    operations === "invitation,activation,mot_de_passe,reinitialisation,desactivation,reactivation,reinitialisation,activation,desactivation,reactivation,role_administrateur,role_collaborateur,invitation,activation",
     operations,
   );
   const lignes = await sqlServeur(`SELECT string_agg(j::text, ' ') FROM journal_comptes j WHERE cabinet_id = '${cabinet}'`);
@@ -174,6 +204,7 @@ try {
   const cabinet = await monterCabinet();
   const compte = await invitation(cabinet);
   await motDePasse(compte);
+  await codesDeSecours(compte);
   await reinitialisation(cabinet, compte);
   await desactivation(cabinet, compte);
   // L'aide des recettes, par le compte devenu administrateur.

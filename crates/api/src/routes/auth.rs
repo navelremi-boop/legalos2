@@ -103,6 +103,13 @@ pub struct CodeSecoursRequest {
     pub code: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct RegenererCodesSecoursRequest {
+    pub mot_de_passe: String,
+    /// Code du second facteur ; un code de secours n'en donne pas d'autres.
+    pub code_totp: String,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CodesSecoursResponse {
     /// Dix codes, affichés une seule fois. Les précédents ne valent plus.
@@ -135,16 +142,29 @@ pub async fn totp_secours(
     path = "/auth/codes-secours",
     tag = "auth",
     security(("bearer_auth" = [])),
+    request_body = RegenererCodesSecoursRequest,
     responses(
-        (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
-        (status = 200, description = "Nouveaux codes, affichés une seule fois", body = CodesSecoursResponse)
+        (status = 200, description = "Nouveaux codes, affichés une seule fois", body = CodesSecoursResponse),
+        (status = 400, description = "Le compte n'a pas de second facteur", body = crate::error::ApiErrorBody),
+        (status = 401, description = "Non authentifié, session fermée ou poste révoqué", body = crate::error::ApiErrorBody),
+        (status = 403, description = "Mot de passe ou code faux, sans dire lequel", body = crate::error::ApiErrorBody),
+        (status = 429, description = "Trop d'essais", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn regenerer_codes_secours(
     State(state): State<Arc<AppState>>,
     AuthAccess(claims): AuthAccess,
+    adresse: Adresse,
+    Json(body): Json<RegenererCodesSecoursRequest>,
 ) -> Result<Json<CodesSecoursResponse>, ApiError> {
-    let codes = service::regenerer_codes_secours(&state, &claims).await?;
+    let codes = comptes::regenerer_codes_secours(
+        &state,
+        &adresse,
+        &claims,
+        &body.mot_de_passe,
+        body.code_totp,
+    )
+    .await?;
     Ok(Json(CodesSecoursResponse { codes }))
 }
 

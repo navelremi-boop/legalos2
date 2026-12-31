@@ -221,10 +221,12 @@ pub async fn lister_messages(
             String,
         ),
     >(concat!(
-        "SELECT id, dossier_id, etat_classement, CASE WHEN ",
+        // Suggestion hors de ses droits : le message se lit comme s'il n'en avait pas.
+        "SELECT id, dossier_id, CASE WHEN m.etat_classement = 'suggestion' AND suggere IS NULL THEN 'a_classer' \
+         ELSE etat_classement END, suggere, objet, expediteur, message_id \
+         FROM messages m CROSS JOIN LATERAL (SELECT CASE WHEN ",
         dossier_ouvert!("m.suggestion_dossier_id", "$1", "$2"),
-        r#" THEN suggestion_dossier_id END, objet, expediteur, message_id
-        FROM messages m
+        r#" THEN m.suggestion_dossier_id END AS suggere) AS s
         WHERE cabinet_id = $1 AND message_lisible_par(compte_id, dossier_id, $2)
         ORDER BY cree_le ASC
         "#

@@ -21,3 +21,10 @@ client_auth:
 
 sync_config:
   path: /config/sync-config.yaml
+
+# Valeurs par défaut, écrites parce que l'API en dépend (`GROUPES_PAR_PERSONNE`, docs/sync-streams.md § 2) : au-delà, le
+# service refuse toute la synchronisation d'un utilisateur.
+api:
+  parameters:
+    max_buckets_per_connection: 1000
+    max_parameter_query_results: 1000

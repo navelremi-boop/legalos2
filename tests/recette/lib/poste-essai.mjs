@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { cliquer, taperDans } from "./cliquer.mjs";
+import { cliquer, presser, taperDans } from "./cliquer.mjs";
 import { effacerPosteLocal, entreesPresentes, lieuxPoste } from "./effacer-poste.mjs";
 import { sleep } from "./poste-session.mjs";
 
@@ -79,6 +79,37 @@ export function creerPosteEssai(session, { id, port, instance }) {
   const clic = (selecteur, options) => cliquer(send, selecteur, options);
   const taper = (selecteur, valeur, options) => taperDans(send, selecteur, valeur, options);
 
+  const champ = (id) => `[id="${id}"], [data-testid="${id}"]`;
+  const valeur = (id) => js(`document.querySelector(${JSON.stringify(champ(id))})?.value ?? null`);
+
+  /** Champ date ou heure, au clavier, depuis sa première partie. */
+  async function saisirDate(id, attendu) {
+    const essais = attendu.includes("-")
+      ? [attendu.split("-").reverse().join(""), `${attendu.slice(5, 7)}${attendu.slice(8)}${attendu.slice(0, 4)}`]
+      : [attendu.replace(":", ""), `${String(Number(attendu.slice(0, 2)) % 12 || 12).padStart(2, "0")}${attendu.slice(3)}${Number(attendu.slice(0, 2)) < 12 ? "A" : "P"}`];
+    for (const frappe of essais) {
+      await clic(champ(id));
+      for (let i = 0; i < 4; i += 1) await presser(send, "ArrowLeft", 37);
+      for (const touche of frappe) {
+        await send("Input.dispatchKeyEvent", { type: "keyDown", key: touche, text: touche });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", key: touche });
+      }
+      await sleep(150);
+      if ((await valeur(id)) === attendu) return;
+    }
+    session.fail(`champ ${id} : ${attendu} attendu, ${String(await valeur(id))} obtenu`);
+  }
+
+  async function choisirOption(id, attendu) {
+    const rang = await js(`[...(document.getElementById(${JSON.stringify(id)})?.options ?? [])].findIndex((o) => o.value === ${JSON.stringify(attendu)})`);
+    if (rang < 0) session.fail(`liste ${id} : choix ${attendu} absent`);
+    await js(`document.getElementById(${JSON.stringify(id)}).scrollIntoView({ block: "center" })`);
+    await js(`document.getElementById(${JSON.stringify(id)}).focus()`);
+    await presser(send, "Home", 36);
+    for (let i = 0; i < rang; i += 1) await presser(send, "ArrowDown", 40);
+    if ((await valeur(id)) !== attendu) session.fail(`liste ${id} : ${attendu} attendu, ${String(await valeur(id))} obtenu`);
+  }
+
   async function attendre(description, condition, delaiMs = 30_000) {
     const debut = Date.now();
     let dernier;
@@ -139,6 +170,9 @@ export function creerPosteEssai(session, { id, port, instance }) {
     texteDe,
     clic,
     taper,
+    valeur,
+    saisirDate,
+    choisirOption,
     attendre,
     tenirPendant,
     commande,

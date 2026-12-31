@@ -681,3 +681,161 @@ async fn un_rejeu_ne_rend_pas_un_element_d_un_dossier_restreint() {
         "modification rejouée : {reponse}"
     );
 }
+
+/// Un mois à compter du 1er décembre 2026, partie en outre-mer devant une juridiction métropolitaine.
+fn calcul_outre_mer() -> Value {
+    json!({
+        "type_element": "echeance", "debut": "2027-02-01T08:00:00Z", "origine_calcul": "2026-12-01",
+        "jours_calcul": 0, "mois_calcul": 1, "annees_calcul": 0, "augmentation_mois": 1,
+        "type_delai_calcul": "appel-538", "regime_distance_calcul": "oui", "siege_calcul": "metropole",
+        "lieu_partie_calcul": "outre-mer", "departement_partie_calcul": " 976 ",
+        "role_partie_calcul": "expediteur", "date_expedition_calcul": "2026-12-01",
+        "date_remise_calcul": "2026-12-09"
+    })
+}
+
+const PARAMETRES: [&str; 9] = [
+    "type_delai_calcul",
+    "regime_distance_calcul",
+    "siege_calcul",
+    "departement_siege_calcul",
+    "lieu_partie_calcul",
+    "departement_partie_calcul",
+    "role_partie_calcul",
+    "date_expedition_calcul",
+    "date_remise_calcul",
+];
+
+#[tokio::test]
+async fn les_parametres_du_calcul_sont_enregistres_et_rendus() {
+    let banc = Banc::nouveau().await;
+    let id = Uuid::now_v7();
+    let mut attendu = calcul_outre_mer();
+    let (statut, reponse) = banc.creer(id, attendu.clone()).await;
+    assert_eq!(statut, StatusCode::OK, "{reponse}");
+    attendu["departement_partie_calcul"] = json!("976");
+    let ligne = banc.ligne(id).await;
+    for champ in PARAMETRES {
+        assert_eq!(ligne[champ], attendu[champ], "{champ} en base");
+        assert_eq!(reponse[champ], attendu[champ], "{champ} rendu");
+    }
+    assert_eq!(ligne["departement_siege_calcul"], Value::Null);
+
+    // Une échéance envoyée sans paramètres n'en reçoit aucun : ni métropole, ni autre défaut.
+    let ancienne = Uuid::now_v7();
+    let (statut, reponse) = banc
+        .creer(
+            ancienne,
+            json!({ "type_element": "echeance", "origine_calcul": "2026-12-01", "mois_calcul": 1 }),
+        )
+        .await;
+    assert_eq!(statut, StatusCode::OK, "{reponse}");
+    let ligne = banc.ligne(ancienne).await;
+    for champ in PARAMETRES {
+        assert_eq!(ligne[champ], Value::Null, "{champ}");
+        assert_eq!(reponse[champ], Value::Null, "{champ}");
+    }
+}
+
+#[tokio::test]
+async fn des_parametres_incomplets_ou_inconnus_sont_refuses_et_rien_n_est_ecrit() {
+    let banc = Banc::nouveau().await;
+    for (champ, valeur) in [
+        ("siege_calcul", Value::Null),
+        ("lieu_partie_calcul", Value::Null),
+        ("regime_distance_calcul", Value::Null),
+        ("type_delai_calcul", Value::Null),
+        ("origine_calcul", Value::Null),
+        ("origine_calcul", json!("2026-02-30")),
+        ("mois_calcul", json!(0)),
+        ("mois_calcul", json!(-1)),
+        ("siege_calcul", json!("mars")),
+        ("lieu_partie_calcul", json!("lune")),
+        ("regime_distance_calcul", json!("peut-être")),
+        ("role_partie_calcul", json!("témoin")),
+        ("date_expedition_calcul", json!("01/12/2026")),
+        ("date_remise_calcul", json!("2026-13-01")),
+    ] {
+        let contexte = format!("{champ} = {valeur}");
+        let id = Uuid::now_v7();
+        let mut corps = calcul_outre_mer();
+        corps[champ] = valeur;
+        let (statut, reponse) = banc.creer(id, corps).await;
+        assert_eq!(statut, StatusCode::BAD_REQUEST, "{contexte} : {reponse}");
+        assert_phrase(&reponse, "calcul_", &contexte);
+        assert_eq!(banc.ligne(id).await, Value::Null, "{contexte}");
+    }
+    // Rôle ou dates sans les autres paramètres : un calcul dont on ne sait pas s'il est métropolitain.
+    let id = Uuid::now_v7();
+    let (statut, reponse) = banc
+        .creer(id, json!({ "origine_calcul": "2026-12-01", "mois_calcul": 1, "date_remise_calcul": "2026-12-01" }))
+        .await;
+    assert_eq!(statut, StatusCode::BAD_REQUEST, "{reponse}");
+}
+
+#[tokio::test]
+async fn un_recalcul_au_point_de_depart_illisible_est_refuse() {
+    let banc = Banc::nouveau().await;
+    let id = Uuid::now_v7();
+    let (statut, reponse) = banc.creer(id, calcul_outre_mer()).await;
+    assert_eq!(statut, StatusCode::OK, "{reponse}");
+    let avant = banc.ligne(id).await;
+    for origine in ["2026-02-30", "demain", "2026-12-15T08:00:00Z"] {
+        let (statut, reponse) = banc
+            .modifier(id, origine, json!({ "origine_calcul": origine }))
+            .await;
+        assert_eq!(statut, StatusCode::BAD_REQUEST, "{origine} : {reponse}");
+    }
+    assert_eq!(banc.ligne(id).await, avant, "rien n'est écrit");
+}
+
+#[tokio::test]
+async fn un_recalcul_enregistre_l_augmentation_et_la_date_de_notification_dont_il_part() {
+    let banc = Banc::nouveau().await;
+    let id = Uuid::now_v7();
+    let (statut, reponse) = banc.creer(id, calcul_outre_mer()).await;
+    assert_eq!(statut, StatusCode::OK, "{reponse}");
+    let mut attendu = banc.ligne(id).await;
+    let champs = json!({
+        "origine_calcul": "2026-12-15", "debut": "2027-02-15T08:00:00Z", "augmentation_mois": 2,
+        "date_expedition_calcul": "2026-12-15"
+    });
+    let (statut, reponse) = banc.modifier(id, "recalcul", champs.clone()).await;
+    assert_eq!(statut, StatusCode::OK, "{reponse}");
+    fusionner(&mut attendu, champs);
+    attendu["revision"] = json!(5);
+    assert_eq!(banc.ligne(id).await, attendu, "rien d'autre ne change");
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT champ FROM journal_modifications WHERE enregistrement_id = $1 ORDER BY champ",
+    )
+    .bind(id)
+    .fetch_all(&banc.pool)
+    .await
+    .expect("journal");
+    assert_eq!(
+        journal,
+        [
+            "augmentation_mois",
+            "date_expedition_calcul",
+            "debut",
+            "origine_calcul"
+        ]
+    );
+
+    for (champ, valeur) in [
+        ("augmentation_mois", json!(3)),
+        ("date_expedition_calcul", json!("2026-02-30")),
+        ("date_remise_calcul", json!("demain")),
+    ] {
+        let (statut, reponse) = banc.modifier(id, champ, json!({ champ: valeur })).await;
+        assert_eq!(statut, StatusCode::BAD_REQUEST, "{champ} : {reponse}");
+        assert_eq!(banc.ligne(id).await, attendu, "{champ}");
+    }
+
+    // Une date de notification s'enlève.
+    let (statut, reponse) = banc
+        .modifier(id, "sans remise", json!({ "date_remise_calcul": null }))
+        .await;
+    assert_eq!(statut, StatusCode::OK, "{reponse}");
+    assert_eq!(banc.ligne(id).await["date_remise_calcul"], Value::Null);
+}

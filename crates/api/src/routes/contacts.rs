@@ -16,6 +16,7 @@ use crate::conflits::{
 };
 use crate::droits::{dossier_ouvert, dossier_visible, exiger_dossier_visible};
 use crate::error::ApiError;
+use crate::routes::membres_dossier::{verrouiller_droits_du_cabinet, Charge, GROUPES_PAR_PERSONNE};
 use crate::state::AppState;
 
 const NATURES: &[&str] = &["physique", "morale"];
@@ -828,6 +829,7 @@ pub async fn historique_contact(
         (status = 400, description = "Requête invalide (clé d'idempotence, dossier lié à lui-même)", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable ou hors de vos droits", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Trop d'accès restreints différents pour l'un des membres communs", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn lier_dossiers(
@@ -872,6 +874,8 @@ pub async fn lier_dossiers(
             id_inverse: inverse.unwrap_or(body.id),
         }));
     }
+    verrouiller_droits_du_cabinet(&mut tx, claims.cabinet_id).await?;
+    let charge = Charge::lire(&mut tx, claims.cabinet_id, GROUPES_PAR_PERSONNE).await?;
     let id_inverse = Uuid::now_v7();
     inserer_lien(
         &mut tx,
@@ -916,6 +920,7 @@ pub async fn lier_dossiers(
         &body.lie_a_id.to_string(),
     )
     .await?;
+    charge.verifier(&mut tx).await?;
     tx.commit()
         .await
         .map_err(|_| ApiError::internal("Transaction"))?;

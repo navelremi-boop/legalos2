@@ -38,6 +38,8 @@ type TypeRow = {
   libelle: string;
   unite: string;
   prix_defaut_centimes: number;
+  /** 0 : archivé, plus proposé ; les diligences qui le portent gardent son libellé et sa nature. */
+  actif: number;
 };
 
 type DiligenceRow = {
@@ -119,8 +121,8 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, preparation, 
         .then(async (db) => {
           const [t, d, u, clients, mails, conventions] = await Promise.all([
             db.getAll<TypeRow>(
-              `SELECT id, code, categorie, libelle, unite, prix_defaut_centimes
-               FROM types_diligence WHERE actif = 1 ORDER BY categorie, libelle`,
+              `SELECT id, code, categorie, libelle, unite, prix_defaut_centimes, actif
+               FROM types_diligence ORDER BY categorie, libelle`,
             ),
             db.getAll<DiligenceRow>(
               `SELECT id, date_diligence, intervenant_id, description, type_id,
@@ -173,8 +175,9 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, preparation, 
           );
           setTauxTvaBp(2_000);
           setTypeId((actuel) => {
-            if (actuel) return actuel;
-            return t.find((x) => x.code === "temps_passe")?.id ?? t[0]?.id ?? "";
+            const proposes = t.filter((x) => x.actif === 1);
+            if (proposes.some((x) => x.id === actuel)) return actuel;
+            return proposes.find((x) => x.code === "temps_passe")?.id ?? proposes[0]?.id ?? "";
           });
         })
         .catch(() => {
@@ -438,6 +441,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, preparation, 
         categorie: natureCategorie(t?.categorie ?? "honoraires"),
         typeCode: t?.code ?? "",
         typeLibelle: t?.libelle ?? "",
+        unite: t?.unite ?? "",
         intervenantNom: nom,
         prixUnitaireCentimes: l.prix_unitaire_centimes,
         quantiteMilli: l.quantite_milli,
@@ -597,7 +601,7 @@ export function IntercalaireDiligences({ dossierId, onSaisirTemps, preparation, 
             }}
             aria-label={fr("Type de diligence")}
           >
-            {types.map((t) => (
+            {types.filter((t) => t.actif === 1).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.libelle}
               </option>

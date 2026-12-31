@@ -13,14 +13,14 @@ import { libelleQuand, libelleType } from "@/agenda/libellesAgenda";
 import type { LigneAgenda } from "@/agenda/lireAgenda";
 import { libelleRappel, saisieDe, type SaisieElement } from "@/agenda/saisieElement";
 import {
-  AUGMENTATIONS,
-  augmentationRetenue,
   changementDeDate,
-  dureeEnLettres,
+  contradictionDuCalcul,
   etatCalcul,
-  moisEnLettres,
+  lignesDuCalcul,
+  parametresDuCalcul,
+  SANS_PARAMETRES,
 } from "@/delais/echeanceCalculee";
-import { formatDateActe, formatDateLongue } from "@/lib/format";
+import { formatDateLongue } from "@/lib/format";
 import { fr } from "@/lib/fr";
 import { libelleReferenceDossier } from "@/lib/referenceDossier";
 
@@ -61,6 +61,8 @@ export function FicheElement({ ligne, dossier, aujourdhui, onOuvrirDossier, onSa
   const mur = composantesAffichees(ligne.debut);
   const surveille = aSurveiller([ligne], aujourdhui)[0];
   const calcul = calculee ? etatCalcul(ligne) : null;
+  const recalculable = parametresDuCalcul(ligne) !== null;
+  const contradiction = contradictionDuCalcul(ligne);
   const rappel = libelleRappel(ligne.debut, ligne.rappel_le, Number(aujourdhui.slice(0, 4)));
 
   function agir(action: Promise<void>, message: string) {
@@ -78,8 +80,8 @@ export function FicheElement({ ligne, dossier, aujourdhui, onOuvrirDossier, onSa
 
   function phraseAConfirmer(saisie: SaisieElement): string | null {
     if (!changementDeDate(ligne, saisie.jour).aConfirmer) return null;
-    if (augmentationRetenue(ligne) === null) {
-      return "Cette date vient d'un calcul dont l'augmentation pour distance n'a pas été enregistrée : l'application ne peut pas vérifier que la nouvelle date y correspond.";
+    if (calcul?.attendue === null) {
+      return "Cette date vient d'un calcul dont les paramètres n'ont pas été enregistrés : l'application ne peut pas vérifier que la nouvelle date y correspond.";
     }
     const ancienne = mur === null ? "illisible" : dateLongue(mur.jour, aujourdhui);
     return `Cette date vient d'un calcul. Ancienne date : ${ancienne}. Nouvelle date : ${dateLongue(saisie.jour, aujourdhui)}. Elle ne correspondra plus au calcul.`;
@@ -188,7 +190,7 @@ export function FicheElement({ ligne, dossier, aujourdhui, onOuvrirDossier, onSa
             >
               {fr(calculOuvert ? "Masquer le calcul" : "Voir le calcul")}
             </button>
-            {mode === "recalculer" ? null : (
+            {mode === "recalculer" || !recalculable ? null : (
               <button
                 type="button"
                 className="lien-action"
@@ -201,12 +203,22 @@ export function FicheElement({ ligne, dossier, aujourdhui, onOuvrirDossier, onSa
               </button>
             )}
           </p>
+          {recalculable ? null : (
+            <p className="mt-2" data-testid="echeance-sans-parametres">
+              {fr(`${SANS_PARAMETRES}. Pour la recalculer, refaites le calcul depuis son dossier.`)}
+            </p>
+          )}
+          {contradiction === null ? null : (
+            <p className="message-attention mt-2" role="status" data-testid="echeance-contradiction">
+              {fr(contradiction)}
+            </p>
+          )}
           {calculOuvert ? <Calcul ligne={ligne} attendue={calcul.attendue} aujourdhui={aujourdhui} /> : null}
           {mode === "recalculer" ? (
             <Recalcul
               ligne={ligne}
-              onRecalculer={(origine, augmentation) => {
-                agir(recalculerEcheance(ligne, origine, augmentation).then(onJour), "Échéance recalculée.");
+              onRecalculer={(origine) => {
+                agir(recalculerEcheance(ligne, origine).then(onJour), "Échéance recalculée.");
               }}
               onAnnuler={() => {
                 setMode("lire");
@@ -328,13 +340,7 @@ export function FicheElement({ ligne, dossier, aujourdhui, onOuvrirDossier, onSa
 }
 
 function Calcul({ ligne, attendue, aujourdhui }: { ligne: LigneAgenda; attendue: string | null; aujourdhui: string }) {
-  const augmentation = augmentationRetenue(ligne);
-  const lignes = [
-    ["Point de départ", formatDateActe(ligne.origine_calcul ?? "")],
-    ["Délai", dureeEnLettres(ligne)],
-    ...(augmentation === 0 ? [] : [["Pour la distance", augmentation === null ? "non enregistrée" : `${moisEnLettres(augmentation)} de plus`]]),
-    ...(attendue === null ? [] : [["Échéance", dateLongue(attendue, aujourdhui)]]),
-  ];
+  const lignes = [...lignesDuCalcul(ligne), ...(attendue === null ? [] : [["Échéance", dateLongue(attendue, aujourdhui)]])];
   return (
     <dl className="fiche-infos mt-2" data-testid="echeance-calcul">
       {lignes.map(([libelle, valeur]) => (
@@ -353,19 +359,17 @@ function Recalcul({
   onAnnuler,
 }: {
   ligne: LigneAgenda;
-  onRecalculer: (origine: string, augmentation: number) => void;
+  onRecalculer: (origine: string) => void;
   onAnnuler: () => void;
 }) {
   const [reprise, setReprise] = useState<string | null>(null);
   const origine = reprise ?? ligne.origine_calcul ?? "";
-  const connue = augmentationRetenue(ligne);
-  const [choisie, setChoisie] = useState("");
   return (
     <form
       className="mt-3"
       onSubmit={(event) => {
         event.preventDefault();
-        onRecalculer(origine, connue ?? Number(choisie));
+        onRecalculer(origine);
       }}
     >
       <label className="etiquette-champ" htmlFor="echeance-origine">
@@ -381,29 +385,6 @@ function Recalcul({
           setReprise(event.target.value);
         }}
       />
-      {connue === null ? (
-        <>
-          <label className="etiquette-champ" htmlFor="echeance-augmentation">
-            {fr("Augmentation pour distance")}
-          </label>
-          <select
-            id="echeance-augmentation"
-            required
-            className="champ mb-3"
-            value={choisie}
-            onChange={(event) => {
-              setChoisie(event.target.value);
-            }}
-          >
-            <option value="">{fr("Choisir : elle n'a pas été enregistrée")}</option>
-            {AUGMENTATIONS.map((mois) => (
-              <option key={mois} value={String(mois)}>
-                {fr(mois === 0 ? "Aucune" : `${moisEnLettres(mois)} de plus`)}
-              </option>
-            ))}
-          </select>
-        </>
-      ) : null}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className="bouton bouton--prim" data-testid="echeance-recalcul-valider">
           {fr("Recalculer l'échéance")}

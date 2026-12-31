@@ -4,6 +4,7 @@
 //! dossier restreint garde toujours un membre actif : tout changement prend d'abord le verrou des droits du cabinet, la
 //! désactivation d'un compte aussi (`auth/comptes.rs`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use crate::auth::access::AuthAccess;
 use crate::auth::jwt::AccessClaims;
-use crate::droits::exiger_dossier_visible;
+use crate::droits::{compte_ouvert, exiger_dossier_visible, exiger_session};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -33,7 +34,7 @@ pub struct MembreDossier {
     pub prenom: Option<String>,
     pub nom: Option<String>,
     pub email: String,
-    /// Faux : compte désactivé, qui ne peut plus ouvrir le dossier.
+    /// Faux : compte désactivé ou en réinitialisation, qui ne peut pas ouvrir le dossier.
     pub actif: bool,
 }
 
@@ -50,18 +51,14 @@ fn erreur_base(_: sqlx::Error) -> ApiError {
 }
 
 /// À prendre avant tout verrou de dossier. L'accès peut survivre quelques minutes au compte : un compte désactivé ne
-/// doit pas devenir le seul membre d'un dossier.
+/// doit pas devenir le seul membre d'un dossier. Le compte avant les droits, comme une désactivation : dans l'autre
+/// ordre, les deux s'attendraient.
 pub(crate) async fn verrouiller_droits(
     tx: &mut PgConnection,
     claims: &AccessClaims,
 ) -> Result<(), ApiError> {
-    verrouiller_droits_du_cabinet(tx, claims.cabinet_id).await?;
-    if sont_actifs(tx, claims.cabinet_id, &[claims.sub]).await? {
-        Ok(())
-    } else {
-        // 401 : le compte du jeton est désactivé, quel que soit le dossier demandé
-        Err(ApiError::unauthorized("Session expirée ou invalide"))
-    }
+    exiger_session(&mut *tx, claims).await?;
+    verrouiller_droits_du_cabinet(tx, claims.cabinet_id).await
 }
 
 pub(crate) async fn verrouiller_droits_du_cabinet(
@@ -76,16 +73,78 @@ pub(crate) async fn verrouiller_droits_du_cabinet(
     Ok(())
 }
 
-/// Tous actifs et du cabinet.
+/// Groupes d'accès différents d'une même personne. Chacun est un seau de plus pour son poste, et le service de
+/// synchronisation refuse tout au-delà de 1 000 seaux, retraits compris (`docs/sync-streams.md`, § 2). Ce qui donne un
+/// accès s'arrête à la première limite ; un retrait, qui peut laisser un groupe de plus à ceux qui restent, à la seconde.
+pub(crate) const GROUPES_PAR_PERSONNE: i64 = 500;
+const GROUPES_PAR_PERSONNE_AU_RETRAIT: i64 = 800;
+
+/// Personnes déjà à la limite avant un changement. Sous le verrou des droits.
+pub(crate) struct Charge {
+    cabinet_id: Uuid,
+    limite: i64,
+    avant: HashMap<String, i64>,
+}
+
+impl Charge {
+    pub(crate) async fn lire(
+        tx: &mut PgConnection,
+        cabinet_id: Uuid,
+        limite: i64,
+    ) -> Result<Self, ApiError> {
+        Ok(Self {
+            cabinet_id,
+            limite,
+            avant: personnes_a_la_limite(tx, cabinet_id, limite).await?,
+        })
+    }
+
+    /// Le changement n'a fait passer la limite à personne ; ceux qui l'avaient déjà passée n'ont rien de plus.
+    pub(crate) async fn verifier(self, tx: &mut PgConnection) -> Result<(), ApiError> {
+        let apres = personnes_a_la_limite(tx, self.cabinet_id, self.limite).await?;
+        let depasse = apres
+            .iter()
+            .any(|(personne, groupes)| groupes > self.avant.get(personne).unwrap_or(&self.limite));
+        if depasse {
+            Err(ApiError::conflict(
+                "Une des personnes concernées a déjà accès à trop de dossiers restreints différents : son poste ne \
+                 pourrait plus se synchroniser",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+async fn personnes_a_la_limite(
+    tx: &mut PgConnection,
+    cabinet_id: Uuid,
+    limite: i64,
+) -> Result<HashMap<String, i64>, ApiError> {
+    let lignes: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT m.utilisateur_texte, COUNT(*) FROM groupe_acces_membres m JOIN groupes_acces g ON g.id = m.groupe_id \
+         WHERE g.cabinet_id = $1 GROUP BY 1 HAVING COUNT(*) >= $2",
+    )
+    .bind(cabinet_id)
+    .bind(limite)
+    .fetch_all(tx)
+    .await
+    .map_err(erreur_base)?;
+    Ok(lignes.into_iter().collect())
+}
+
+/// Tous du cabinet, avec un compte que quelqu'un peut ouvrir.
 pub(crate) async fn sont_actifs(
     tx: &mut PgConnection,
     cabinet_id: Uuid,
     utilisateurs: &[Uuid],
 ) -> Result<bool, ApiError> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(concat!(
         "SELECT NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) AS voulu(id) WHERE NOT EXISTS \
-         (SELECT 1 FROM utilisateurs u WHERE u.id = voulu.id AND u.cabinet_id = $2 AND u.actif))",
-    )
+         (SELECT 1 FROM utilisateurs u WHERE u.id = voulu.id AND u.cabinet_id = $2 AND ",
+        compte_ouvert!("u"),
+        "))"
+    ))
     .bind(utilisateurs)
     .bind(cabinet_id)
     .fetch_one(tx)
@@ -178,10 +237,12 @@ async fn reponse(
         .fetch_one(&mut *tx)
         .await
         .map_err(erreur_base)?;
-    let membres = sqlx::query_as(
-        "SELECT a.utilisateur_id, u.prenom, u.nom, u.email, u.actif FROM dossier_acces a \
+    let membres = sqlx::query_as(concat!(
+        "SELECT a.utilisateur_id, u.prenom, u.nom, u.email, ",
+        compte_ouvert!("u"),
+        " AS actif FROM dossier_acces a \
          JOIN utilisateurs u ON u.id = a.utilisateur_id WHERE a.dossier_id = $1 ORDER BY u.nom, u.prenom, u.id",
-    )
+    ))
     .bind(dossier_id)
     .fetch_all(tx)
     .await
@@ -198,12 +259,13 @@ pub(crate) async fn dossiers_sans_autre_membre(
     tx: &mut PgConnection,
     utilisateur_id: Uuid,
 ) -> Result<Vec<Uuid>, ApiError> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(concat!(
         "SELECT a.dossier_id FROM dossier_acces a JOIN dossiers d ON d.id = a.dossier_id AND d.restreint \
          WHERE a.utilisateur_id = $1 AND NOT EXISTS (SELECT 1 FROM dossier_acces autre \
-         JOIN utilisateurs u ON u.id = autre.utilisateur_id AND u.actif \
-         WHERE autre.dossier_id = a.dossier_id AND autre.utilisateur_id <> $1) ORDER BY 1",
-    )
+         JOIN utilisateurs u ON u.id = autre.utilisateur_id AND ",
+        compte_ouvert!("u"),
+        " WHERE autre.dossier_id = a.dossier_id AND autre.utilisateur_id <> $1) ORDER BY 1",
+    ))
     .bind(utilisateur_id)
     .fetch_all(tx)
     .await
@@ -216,11 +278,12 @@ pub(crate) async fn transmettre(
     dossiers: &[Uuid],
     successeur_id: Uuid,
 ) -> Result<(), ApiError> {
+    let charge = Charge::lire(tx, claims.cabinet_id, GROUPES_PAR_PERSONNE).await?;
     for dossier_id in dossiers {
         ajouter(tx, *dossier_id, successeur_id).await?;
         journaliser(tx, claims, *dossier_id, Some(successeur_id), "succession").await?;
     }
-    Ok(())
+    charge.verifier(tx).await
 }
 
 #[utoipa::path(
@@ -262,7 +325,7 @@ pub async fn lire_membres(
         (status = 400, description = "Utilisateur inconnu, désactivé ou d'un autre cabinet", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable, ou dont vous n'êtes pas membre", body = crate::error::ApiErrorBody),
-        (status = 409, description = "Dossier ouvert à tout le cabinet", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Dossier ouvert à tout le cabinet, ou trop d'accès restreints différents pour l'un des membres", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn ajouter_membre(
@@ -273,9 +336,11 @@ pub async fn ajouter_membre(
     let (mut tx, restreint) = ouvrir_changement(&state, &claims, dossier_id).await?;
     exiger_restreint(restreint)?;
     exiger_actifs(&mut tx, claims.cabinet_id, &[utilisateur_id]).await?;
+    let charge = Charge::lire(&mut tx, claims.cabinet_id, GROUPES_PAR_PERSONNE).await?;
     if ajouter(&mut tx, dossier_id, utilisateur_id).await? {
         journaliser(&mut tx, &claims, dossier_id, Some(utilisateur_id), "ajout").await?;
     }
+    charge.verifier(&mut tx).await?;
     let membres = reponse(&mut tx, dossier_id).await?;
     valider(tx).await?;
     Ok(Json(membres))
@@ -304,7 +369,7 @@ fn exiger_restreint(restreint: bool) -> Result<(), ApiError> {
         (status = 204, description = "Membre retiré, ou déjà absent"),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable, ou dont vous n'êtes pas membre", body = crate::error::ApiErrorBody),
-        (status = 409, description = "Dernier membre actif, ou dossier ouvert à tout le cabinet", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Dernier membre actif, dossier ouvert à tout le cabinet, ou trop d'accès restreints différents pour l'un de ceux qui restent", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn retirer_membre(
@@ -314,6 +379,7 @@ pub async fn retirer_membre(
 ) -> Result<StatusCode, ApiError> {
     let (mut tx, restreint) = ouvrir_changement(&state, &claims, dossier_id).await?;
     exiger_restreint(restreint)?;
+    let charge = Charge::lire(&mut tx, claims.cabinet_id, GROUPES_PAR_PERSONNE_AU_RETRAIT).await?;
     let retires =
         sqlx::query("DELETE FROM dossier_acces WHERE dossier_id = $1 AND utilisateur_id = $2")
             .bind(dossier_id)
@@ -323,10 +389,13 @@ pub async fn retirer_membre(
             .map_err(erreur_base)?
             .rows_affected();
     if retires > 0 {
-        let reste: bool = sqlx::query_scalar(
+        charge.verifier(&mut tx).await?;
+        let reste: bool = sqlx::query_scalar(concat!(
             "SELECT EXISTS (SELECT 1 FROM dossier_acces a JOIN utilisateurs u ON u.id = a.utilisateur_id \
-             WHERE a.dossier_id = $1 AND u.actif)",
-        )
+             WHERE a.dossier_id = $1 AND ",
+            compte_ouvert!("u"),
+            ")"
+        ))
         .bind(dossier_id)
         .fetch_one(&mut *tx)
         .await
@@ -361,7 +430,7 @@ pub async fn retirer_membre(
         (status = 400, description = "Utilisateur inconnu, désactivé ou d'un autre cabinet", body = crate::error::ApiErrorBody),
         (status = 401, description = "Non authentifié", body = crate::error::ApiErrorBody),
         (status = 404, description = "Dossier introuvable, ou dont vous n'êtes pas membre", body = crate::error::ApiErrorBody),
-        (status = 409, description = "Dossier déjà restreint, avec d'autres membres", body = crate::error::ApiErrorBody),
+        (status = 409, description = "Dossier déjà restreint, avec d'autres membres, ou trop d'accès restreints différents pour l'un des membres", body = crate::error::ApiErrorBody),
     )
 )]
 pub async fn restreindre_dossier(
@@ -382,6 +451,7 @@ pub async fn restreindre_dossier(
         }
         return Ok(Json(membres));
     }
+    let charge = Charge::lire(&mut tx, claims.cabinet_id, GROUPES_PAR_PERSONNE).await?;
     journaliser(&mut tx, &claims, dossier_id, None, "restriction").await?;
     ajouter(&mut tx, dossier_id, claims.sub).await?;
     for membre in &corps.membres {
@@ -399,6 +469,7 @@ pub async fn restreindre_dossier(
     .execute(&mut *tx)
     .await
     .map_err(erreur_base)?;
+    charge.verifier(&mut tx).await?;
     let membres = reponse(&mut tx, dossier_id).await?;
     valider(tx).await?;
     Ok(Json(membres))
